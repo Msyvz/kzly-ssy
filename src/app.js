@@ -188,6 +188,7 @@ async function loadItems() {
 const MENU = [
   ['grp', 'Genel'],
   ['home', 'Ana Sayfa', '#/'],
+  ['chart', 'Yönetim Paneli', '#/panel'],
   ['task', 'Görevlerim', '#/gorevlerim', 'mine'],
   ['check', 'Aksiyonlar', '#/aksiyonlar'],
   ['clock', 'Zaman Planı', '#/zaman-plani'],
@@ -292,6 +293,7 @@ async function route() {
     else if (path === '/raporlar') await viewReports(main, q);
     else if (path === '/it-fatura') await viewITF(main, q);
     else if (path === '/bildirimler') await viewNotifs(main, q);
+    else if (path === '/panel') await viewDash(main);
     else if (path.startsWith('/yakinda/')) viewSoon(main, decodeURIComponent(path.split('/')[2]));
     else main.innerHTML = '<div class="empty">Sayfa bulunamadı.</div>';
   } catch (e) {
@@ -3418,7 +3420,7 @@ function itfParseIK(sheets) {
 async function itfAll(table, sel, f) {
   const out = []; const N = 1000;
   for (let from = 0; ; from += N) {
-    let q = f(sb.from(table).select(sel)).order('id').range(from, from + N - 1);
+    let q = f(sb.from(table).select(sel)); for (const c of table === 'itf_alloc' ? ['period_id', 'service_id', 'cost_center_id', 'cost_project_id', 'linked'] : ['id']) q = q.order(c, { nullsFirst: true }); q = q.range(from, from + N - 1);
     const { data, error } = await q; if (error) throw error;
     out.push(...data); if (data.length < N) break;
   }
@@ -3940,6 +3942,96 @@ async function viewNotifs(main, q) {
   $$('[data-n]', main).forEach((a) => (a.onclick = (e) => { e.preventDefault(); nOpen(a.dataset.n); }));
   if ($('#nra')) $('#nra').onclick = nReadAll;
   if ($('#nd2')) $('#nd2').onclick = async () => { await Notification.requestPermission(); route(); };
+}
+
+// ---------------------------------------------------------------- YÖNETİM PANELİ (tek ekran dashboard)
+async function viewDash(main) {
+  bindRepTip();
+  const mgr = isManager();
+  main.innerHTML = '<div class="loading">Panel hazırlanıyor…</div>';
+  await Promise.all([loadRefs(), loadItems(), loadActions().catch(() => {})]);
+  const [cost, pers] = await Promise.all([loadCost().catch(() => []), mgr ? itfPeriods().catch(() => []) : []]);
+  const Y = Number(sessionStorage.getItem('ssy_dash_y') || new Date().getFullYear());
+  const t = today(), yS = new Date(Y, 0, 1), yE = new Date(Y + 1, 0, 1);
+  const inY = (v) => { if (!v) return false; const d = dt(v); return d >= yS && d < yE; };
+  // IT faturası
+  const yPers = pers.filter((p) => dt(p.period).getFullYear() === Y).sort((a, b) => a.period.localeCompare(b.period));
+  const [alloc, lastLines, prevLines] = mgr && pers.length ? await Promise.all([
+    yPers.length ? itfAll('itf_alloc', '*', (q) => q.in('period_id', yPers.map((p) => p.id))) : [],
+    itfAll('itf_lines', 'service_id,amount', (q) => q.eq('period_id', pers[0].id)),
+    pers[1] ? itfAll('itf_lines', 'service_id,amount', (q) => q.eq('period_id', pers[1].id)) : [],
+    itfServices().catch(() => []),
+  ]) : [[], [], []];
+  const invT = (p) => Number(p.invoice_total || 0);
+  const itfYear = yPers.reduce((a, p) => a + invT(p), 0);
+  const lastP = pers[0], prevP = pers[1];
+  // proje ve talep maliyetleri (gerçekleşen, bu yıl)
+  const realY = cost.filter((r) => r.phase === 'gerceklesen' && inY(r.cost_date));
+  const realT = realY.reduce((a, r) => a + Number(r.allocated_try || 0), 0);
+  const planY = cost.filter((r) => r.phase === 'planlanan' && inY(r.cost_date)).reduce((a, r) => a + Number(r.allocated_try || 0), 0);
+  const maint = cost.filter((r) => r.phase === 'yillik').reduce((a, r) => a + Number(r.allocated_try || 0), 0);
+  // aylık seri
+  const ms = Array.from({ length: 12 }, (_, i) => new Date(Y, i, 1));
+  const monthly = ms.map((m) => { const e = new Date(Y, m.getMonth() + 1, 1); const p = yPers.find((x) => dt(x.period).getMonth() === m.getMonth());
+    return { label: MON_TR[m.getMonth()].slice(0, 3), full: `${MON_TR[m.getMonth()]} ${Y}`, vals: [p ? invT(p) : 0, realY.filter((r) => { const d = dt(r.cost_date); return d >= m && d < e; }).reduce((a, r) => a + Number(r.allocated_try || 0), 0)] }; });
+  // masraf yeri bazında yıllık IT maliyeti
+  const ccSum = {}; const addCc = (id, v) => { const k = id || '_'; ccSum[k] = (ccSum[k] || 0) + v; };
+  alloc.forEach((r) => addCc(r.cost_center_id, Number(r.amount)));
+  realY.forEach((r) => addCc(r.cost_center_id, Number(r.allocated_try || 0)));
+  const ccRows = Object.entries(ccSum).filter(([k]) => k !== '_').map(([k, v]) => ({ label: ccL(k), v })).sort((a, b) => b.v - a.v).slice(0, 10);
+  const unalloc = ccSum._ || 0;
+  // hizmet grupları (son fatura)
+  const grp = {}; lastLines.forEach((l) => { const s = S.itfSvcMap?.[l.service_id] || {}; const g = s.service_group || (s.basis === 'ucuncu' ? '3. Parti' : 'Diğer'); grp[g] = (grp[g] || 0) + Number(l.amount); });
+  // portföy
+  const all = S.items || [], open = all.filter(OPEN), late = open.filter(isLate), blocked = open.filter((w) => w.is_blocked);
+  const acts = (S.actions || []).filter((a) => a.status === 'acik'), actLateL = acts.filter(actLate), appr = acts.filter((a) => a.action_type === 'onay');
+  const ctrs = (S.contracts || []).map((c) => ({ c, s: ctrState(c) }));
+  const ctrNeedL = ctrs.filter((x) => x.s.k === 'akt' && x.s.lvl >= 2);
+  const stK = Object.keys(STATUS).map((k) => ({ k, n: STATUS[k], c: STATUS_COLOR[k] }));
+  const kinds = ['plan', 'cr', 'talep'];
+  const crs = (await sb.from('change_requests').select('work_item_id,stage')).data || [];
+  // yaklaşan 30 gün
+  const lim = new Date(t); lim.setDate(lim.getDate() + 30);
+  const up = [];
+  acts.filter((a) => a.due_date && dt(a.due_date) <= lim && (mgr || a.assignee_id === S.me.id)).forEach((a) => { const w = itemById(a.work_item_id); up.push({ d: a.due_date, ic: a.action_type === 'onay' ? 'check' : 'task', t: a.title, s: `${ACT_T[a.action_type]} · ${pname(a.assignee_id)}${w ? ' · ' + rc(w) : ''}`, h: w ? '#/kayit/' + w.item_no : '#/aksiyonlar' }); });
+  open.filter((w) => w.due_date && dt(w.due_date) <= lim && (mgr || w.owner_id === S.me.id)).forEach((w) => up.push({ d: w.due_date, ic: 'folder', t: w.title, s: `${rc(w)} bitiş · ${pname(w.owner_id)}`, h: '#/kayit/' + w.item_no }));
+  ctrs.filter((x) => x.s.k === 'akt' && x.s.dl != null && x.s.dl <= 30).forEach((x) => up.push({ d: isoD(new Date(t.getTime() + x.s.dl * 864e5)), ic: 'doc', t: x.c.title, s: x.s.sub, h: '#/sozlesmeler' }));
+  up.sort((a, b) => a.d.localeCompare(b.d));
+  const dLbl = (d) => { const n = Math.round((dt(d) - t) / 864e5); return n < 0 ? `<span class="dn">${-n} gün gecikti</span>` : n === 0 ? '<span class="dn">bugün</span>' : n === 1 ? 'yarın' : `${n} gün`; };
+  const alerts = [
+    late.length && ['r', 'warn', `${late.length} kaydın bitiş tarihi geçti`, '#/kayitlar'],
+    blocked.length && ['r', 'lock', `${blocked.length} kayıt tıkalı`, '#/kayitlar'],
+    actLateL.length && ['r', 'clock', `${actLateL.length} aksiyon gecikmiş`, '#/aksiyonlar'],
+    appr.length && ['y', 'check', `${appr.length} onay bekliyor`, '#/aksiyonlar'],
+    ctrNeedL.length && ['y', 'doc', `${ctrNeedL.length} sözleşmede 30 gün içinde fesih / yenileme kararı gerekiyor`, '#/sozlesmeler'],
+    mgr && lastP && prevP && invT(prevP) && (invT(lastP) - invT(prevP)) / invT(prevP) > 0.03 && ['y', 'money', `IT faturası ${perL(lastP.period)} ayında %${nTR(((invT(lastP) - invT(prevP)) / invT(prevP)) * 100, 1)} arttı`, `#/it-fatura?t=ozet&d=${lastP.id}`],
+    mgr && unalloc > 1 && ['y', 'folder', `${money(Math.round(unalloc))} IT maliyeti masraf yerine dağıtılamadı`, '#/it-fatura?t=dagilim'],
+  ].filter(Boolean);
+  const years = [...new Set([new Date().getFullYear(), ...pers.map((p) => dt(p.period).getFullYear())])].sort((a, b) => b - a);
+  main.innerHTML = `<div class="ph noprint dph"><span class="sp"></span>
+      <select id="dy" class="isel" style="padding:8px 11px">${years.map((y) => `<option ${y === Y ? 'selected' : ''}>${y}</option>`).join('')}</select><button class="btn o" id="dprint">${ico('doc')}Yazdır / PDF</button></div>
+    <div class="rep dash" id="rep">${repHead('Yönetim Paneli', `IT maliyetleri, proje ve talep portföyü, aksiyonlar ve sözleşmeler · ${Y} · ${new Date().toLocaleDateString('tr-TR')} itibarıyla`)}
+    <div class="kpis k6">
+      ${mgr ? repKpi('r', 'money', `${Y} IT Maliyeti`, moneyK(itfYear + realT), `<small>fatura ${moneyK(itfYear)} · proje/talep ${moneyK(realT)}</small>`) : repKpi('r', 'money', `${Y} Proje / Talep Maliyeti`, moneyK(realT), '<small>gerçekleşen</small>')}
+      ${mgr ? repKpi('b', 'device', 'Son IT Faturası', lastP ? moneyK(invT(lastP)) : '—', lastP ? `<small>${perL(lastP.period)}${prevP ? ' · ' + dlt(invT(lastP), invT(prevP), { money: true }) : ''}</small>` : '<small>fatura yüklenmedi</small>') : repKpi('b', 'chart', 'Planlanan Maliyet', moneyK(planY), `<small>${Y} talepleri</small>`)}
+      ${repKpi('b', 'list', 'Açık Kayıt', open.length, `<small>${open.filter((w) => kindOf(w) === 'plan').length} proje/plan · ${open.filter((w) => w.item_type === 'cr').length} talep</small>`)}
+      ${repKpi(late.length ? 'r' : 'g', 'warn', 'Geciken Kayıt', late.length, blocked.length ? `<span class="dn">${blocked.length} tıkalı</span>` : '<small>tıkalı kayıt yok</small>')}
+      ${repKpi(actLateL.length ? 'r' : 'g', 'check', 'Açık Aksiyon', acts.length, `<small>${actLateL.length} gecikmiş · ${appr.length} onay</small>`)}
+      ${repKpi(ctrNeedL.length ? 'y' : 'g', 'doc', 'Karar Bekleyen Sözleşme', ctrNeedL.length, `<small>${ctrs.filter((x) => x.s.k === 'akt' || x.s.k === 'sur').length} aktif sözleşme</small>`)}
+    </div>
+    <div class="rgrid dgrid">
+      ${repSec('Dikkat Gerektirenler', alerts.length ? `<div class="dal">${alerts.map(([c, i, txt, h]) => `<a class="dali" href="${h}"><span class="ic ${c}">${ico(i)}</span><span>${txt}</span>${ico('right')}</a>`).join('')}</div>` : '<div class="empty" style="padding:14px">Her şey yolunda.</div>', { icon: 'warn' })}
+      ${repSec('Önümüzdeki 30 Gün', up.length ? `<div class="dup">${up.slice(0, 10).map((x) => `<a href="${x.h}"><span class="ic b">${ico(x.ic)}</span><div><b>${esc(x.t)}</b><small>${esc(x.s)}</small></div><em>${dLbl(x.d)}</em></a>`).join('')}${up.length > 10 ? `<p class="muted" style="font-size:12px;margin:6px 0 0">+${up.length - 10} kayıt daha</p>` : ''}</div>` : '<div class="empty" style="padding:14px">30 gün içinde tarih yok.</div>', { icon: 'clock' })}
+      ${repSec(`${Y} Aylık Maliyet`, colChart(mgr ? monthly : monthly.map((m) => ({ ...m, vals: [m.vals[1]] })), mgr ? [{ name: 'IT Faturası', color: SER[0] }, { name: 'Proje ve Talepler (gerçekleşen)', color: SER[1] }] : [{ name: 'Proje ve Talepler (gerçekleşen)', color: SER[0] }], { money: true }), { icon: 'chart', cls: 'wide' })}
+      ${mgr ? repSec(`${Y} IT Maliyeti · Masraf Yeri (ilk 10)`, hbars(ccRows, { money: true, empty: 'Masraf yerine dağıtılmış maliyet yok.' }) + (unalloc > 1 ? `<p class="muted" style="font-size:12px;margin:8px 0 0">Dağıtılamayan: ${money(Math.round(unalloc))} · <a href="#/it-fatura?t=dagilim">ayrıntı</a></p>` : ''), { icon: 'folder' }) : ''}
+      ${mgr ? repSec(`IT Faturası · Hizmet Grubu${lastP ? ' (' + perL(lastP.period) + ')' : ''}`, hbars(Object.entries(grp).sort((a, b) => b[1] - a[1]).map(([k, v]) => ({ label: k, v })), { money: true, empty: 'Henüz fatura yüklenmedi.' }), { icon: 'device' }) : ''}
+      ${repSec('Portföy Durumu', sbars(kinds.map((k) => ({ label: KIND_L[k], href: k === 'plan' ? '#/kayitlar' : `#/kayitlar?tur=${k}`, p: Object.fromEntries(Object.keys(STATUS).map((s) => [s, all.filter((w) => kindOf(w) === k && w.status === s).length])) })), stK), { icon: 'list' })}
+      ${repSec('Talep Aşamaları', hbars(Object.entries(CR_STAGES).map(([k, l]) => ({ label: l, v: crs.filter((c) => c.stage === k && OPEN(itemById(c.work_item_id) || {})).length })).filter((x) => x.v), { empty: 'Açık talep yok.' }), { icon: 'cr' })}
+      ${repSec('Maliyet Özeti', `<div class="rsum dsum"><div><small>Planlanan (${Y})</small><b>${moneyK(planY)}</b></div><div><small>Gerçekleşen (${Y})</small><b>${moneyK(realT)}</b></div><div><small>Yıllık bakım</small><b>${moneyK(maint)}</b></div>${mgr ? `<div><small>IT faturası (${Y})</small><b>${moneyK(itfYear)}</b><em>${yPers.length} ay</em></div><div><small>Tahmini yıllık IT faturası</small><b>${yPers.length ? moneyK((itfYear / yPers.length) * 12) : '—'}</b><em><a href="#/it-fatura?t=butce">bütçe tahmini →</a></em></div>` : ''}</div>`, { icon: 'money', cls: 'wide' })}
+    </div></div>`;
+  $('#dy').onchange = (e) => { sessionStorage.setItem('ssy_dash_y', e.target.value); route(); };
+  $('#dprint').onclick = () => window.print();
+  renderCharts($('#rep'));
 }
 
 // ---------------------------------------------------------------- KİŞİ EKLE

@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 import { parseMail } from './mail.js';
+import { readXlsx, xlDate } from './xlsx.js';
 
 // ---------------------------------------------------------------- ayarlar
 const SUPABASE_URL = 'https://wjuzgxgezhzplmzbywtm.supabase.co';
@@ -202,6 +203,7 @@ const MENU = [
   ['doc', 'Sözleşmeler', '#/sozlesmeler', 'ctr'],
   ['money', 'Masraf Merkezleri', '#/masraf-merkezleri'],
   ['chart', 'Maliyetler', '#/maliyetler'],
+  ['device', 'IT Fatura Kontrolü', '#/it-fatura', 'mgr'],
   ['grp', 'Diğer'],
   ['chart', 'Raporlar', '#/raporlar'],
   ['users', 'Kullanıcılar', '#/kullanicilar', 'admin'],
@@ -247,7 +249,7 @@ function renderSide() {
   const h = location.hash || '#/';
   const blocked = (S.items || []).filter((w) => OPEN(w) && w.is_blocked && PLAN_TYPES.includes(w.item_type)).length;
   const ctrN = (S.contracts || []).filter(ctrNeed).length;
-  $('#side').innerHTML = MENU.filter((m) => m[3] !== 'admin' || isAdmin()).map((m) => {
+  $('#side').innerHTML = MENU.filter((m) => (m[3] !== 'admin' || isAdmin()) && (m[3] !== 'mgr' || isManager())).map((m) => {
     if (m[0] === 'grp') return `<div class="grp">${m[1]}</div>`;
     const on = m[2] === '#/' ? h === '#/' || h === '' || h.startsWith('#/?') : m[2] === '#/tedarikciler' ? h.startsWith('#/tedarikci') : h === m[2] || (m[2] === '#/kayitlar' && h.startsWith('#/kayitlar') && !/tur=(cr|talep|hepsi)/.test(h)) || (h.startsWith(m[2]) && m[2] !== '#/kayitlar');
     const mineN = myOpenActions().filter((a) => a.action_type === 'onay' || actLate(a) || (a.due_date && dt(a.due_date) <= today())).length;
@@ -286,6 +288,7 @@ async function route() {
     else if (path === '/sozlesmeler') await viewContracts(main);
     else if (path === '/arsiv') await viewDocs(main);
     else if (path === '/raporlar') await viewReports(main, q);
+    else if (path === '/it-fatura') await viewITF(main, q);
     else if (path.startsWith('/yakinda/')) viewSoon(main, decodeURIComponent(path.split('/')[2]));
     else main.innerHTML = '<div class="empty">Sayfa bulunamadı.</div>';
   } catch (e) {
@@ -3264,6 +3267,582 @@ const REP_FN = {
     ctx.xls = () => csvDl('Sözleşme Takvimi', [['Tarih', (e) => fD(e.d)], ['Olay', (e) => e.l], ['Sözleşme', (e) => e.c.title], ['Tedarikçi', (e) => (e.c.vendor_id ? vendName(e.c.vendor_id) : '')], ['Kalan Gün', (e) => dayDiff(t, e.d)], ['Yıllık Bedel (TL)', (e) => numTR(ctrYearTry(e.c))], ['Sorumlu', (e) => (e.c.owner_id ? pname(e.c.owner_id) : '')]], ev);
   },
 };
+
+// ---------------------------------------------------------------- IT FATURA KONTROLÜ (ITaaS)
+const ITF_TABS = { ozet: ['chart', 'Dönem Özeti'], kontrol: ['shield', 'Kontroller'], aylik: ['clock', 'Aylık Karşılaştırma'], fiyat: ['money', 'Birim Fiyatlar'], dagilim: ['folder', 'Masraf Yeri Dağılımı'], bilet: ['cr', 'İş Gücü ve 3. Parti'], butce: ['chart', 'Bütçe Tahmini'], hizmet: ['gear', 'Hizmet Kataloğu'] };
+const ITF_BASIS = { kisi: 'Kullanıcı listesi', calisan: 'Çalışan listesi (HR)', cihaz: 'Kullanıcı cihazı listesi', kira: 'Kiralık cihaz listesi', isgucu: 'İş gücü biletleri', ucuncu: '3. parti biletleri', dogrudan: 'Doğrudan (masraf yeri seçilir)', diger: 'Diğer (masraf yeri seçilir)' };
+const ITF_LISTS = { AD: 'Kullanıcı Hizmetleri (AD)', FI: 'FI', MM: 'MM', EWM: 'EWM', PM: 'PM', RE: 'RE', SD: 'SD', TM: 'TM', HR: 'HR (çalışan)', GIS: 'GIS', KYS: 'KYS (Sözleşme Takip)', EIS: 'EIS (Entegre İletişim)', CIHAZ: 'Kullanıcı cihazları', KIRA: 'Kiralık cihazlar' };
+const ITF_MOD = ['EIS', 'GIS', 'KYS', 'PM', 'SD', 'TM', 'MM', 'FI', 'HR', 'RE', 'EWM'];
+const ITF_STATUS = { taslak: 'Taslak', kontrol: 'Kontrolde', onaylandi: 'Onaylandı' };
+const ITF_FT = { fatura: 'Fatura eki (hizmet listesi)', liste: 'Kullanıcı listeleri (Dump)', referans: 'Referans liste (masraf yerleri)', cihaz: 'Kullanıcı cihaz listesi', kira: 'Kiralık cihaz listesi', ik: 'İK personel listesi', yok: '— Aktarılmayacak' };
+const MON_TR = ['Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran', 'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık'];
+const perL = (d) => { const x = dt(d); return x ? `${MON_TR[x.getMonth()]} ${x.getFullYear()}` : '—'; };
+const perSh = (d) => { const x = dt(d); return x ? `${MON_TR[x.getMonth()].slice(0, 3)} ${String(x.getFullYear()).slice(2)}` : '—'; };
+const nrm = (s) => String(s ?? '').toLocaleLowerCase('tr').replace(/ı/g, 'i').replace(/ğ/g, 'g').replace(/ü/g, 'u').replace(/ş/g, 's').replace(/ö/g, 'o').replace(/ç/g, 'c').normalize('NFD').replace(/[^a-z0-9]/g, '');
+const sicilN = (v) => (v == null || v === '' ? '' : typeof v === 'number' ? String(Math.round(v)) : String(v).trim().replace(/\.0+$/, ''));
+const numX = (v) => { if (v == null || v === '') return null; if (typeof v === 'number') return v; const s = String(v).trim(); const n = Number(/,/.test(s) ? s.replace(/\./g, '').replace(',', '.') : s); return isNaN(n) ? null : n; };
+const strX = (v) => (v == null || v === '' || v === '-' ? null : String(v).trim() || null);
+const r2 = (v) => Math.round(Number(v || 0) * 100) / 100;
+const findHdr = (rows, keys, max = 15) => { for (let i = 0; i < Math.min(rows.length, max); i++) { const h = (rows[i] || []).map(nrm); if (keys.every((k) => h.some((x) => x.includes(k)))) return i; } return -1; };
+const colOf = (h, ...ks) => { for (const k of ks) { const i = h.findIndex((x) => (k instanceof RegExp ? k.test(x) : x.includes(k))); if (i >= 0) return i; } return -1; };
+const keyOf = (k) => { const s = sicilN(k); if (s.includes('@')) return { sicil: null, email: s.toLowerCase() }; if (/^\d+$/.test(s)) return { sicil: s, email: null }; return { sicil: null, email: null }; };
+const nameMail = (v) => { const s = strX(v) || ''; const m = s.match(/^(.*?)\s*\(([^)]+@[^)]+)\)\s*$/); return m ? { name: m[1].trim(), email: m[2].trim().toLowerCase() } : { name: s || null, email: null }; };
+
+// ---- dosya türü tespiti
+function itfDetect(fname, sheets) {
+  if (sheets.some((s) => nrm(s.name).includes('hizmetlistesi'))) return 'fatura';
+  const ad = sheets.find((s) => nrm(s.name) === 'ad');
+  if (ad) return (ad.rows[0] || []).map(nrm).some((x) => x.includes('masrafyeri')) ? 'referans' : 'liste';
+  for (const s of sheets) { const hi = findHdr(s.rows, ['serino', 'hizmetadi']); if (hi >= 0) { const h = s.rows[hi].map(nrm); return h.some((x) => x.includes('zimmet') || x.includes('cagri')) || /kiral/i.test(fname) ? 'kira' : 'cihaz'; } }
+  if (sheets.some((s) => ITF_MOD.includes(String(s.name).trim().toUpperCase()))) return 'liste';
+  for (const s of sheets) if (findHdr(s.rows, ['sicil']) >= 0) return 'ik';
+  return 'yok';
+}
+
+// ---- ayrıştırıcılar
+function itfClassify(l) {
+  const g = nrm(l.group), n = nrm(l.name), u = nrm(l.unit);
+  if (/3\.?\s*parti/i.test(l.name)) return ['ucuncu', null];
+  if (g.includes('isgucu') || n.startsWith('isgucu')) return ['isgucu', null];
+  if (g.includes('kiralama')) return ['kira', 'KIRA'];
+  if (g.includes('kullanicicihaz')) return ['cihaz', 'CIHAZ'];
+  if (g.includes('kullanicihizmet')) return ['kisi', 'AD'];
+  if (g.includes('dogrudan')) return ['dogrudan', null];
+  if (u.includes('calisan')) return ['calisan', 'HR'];
+  const m = String(l.name).match(/\(([A-Z]{2,4})\b/);
+  if (m && ['FI', 'MM', 'EWM', 'PM', 'RE', 'SD', 'TM', 'HR'].includes(m[1])) return ['kisi', m[1]];
+  if (/\bgis\b/i.test(l.name)) return ['kisi', 'GIS'];
+  if (n.includes('sozlesmeveprotokol')) return ['kisi', 'KYS'];
+  if (n.includes('entegreiletisim')) return ['kisi', 'EIS'];
+  return ['diger', null];
+}
+function itfParseFatura(sheets) {
+  const s = sheets.find((x) => nrm(x.name).includes('hizmetlistesi'));
+  const hi = findHdr(s.rows, ['sno', 'hizmetadi']); if (hi < 0) throw new Error('Hizmet listesinde başlık satırı bulunamadı (S.No / Hizmet Adı).');
+  const h = s.rows[hi].map(nrm);
+  const c = { sno: colOf(h, /^sno$/), name: colOf(h, 'hizmetadi'), unit: colOf(h, /^birim$/), price: colOf(h, /^birimfiyat/), disc: colOf(h, /^indirimtl/, /^indirim$/), net: colOf(h, 'indirimlibirimfiyat'), owner: colOf(h, 'metriksorumlu'), grp: colOf(h, 'hizmetgrubu'), out: colOf(h, 'plansizkesinti'), sla: colOf(h, /^sla$/) };
+  const kl = h.map((x, i) => [x, i]).filter(([x]) => x.includes('kizilay') || x.includes('lojistik')).map((x) => x[1]);
+  c.qty = kl.length >= 2 ? kl[0] : c.sla + 1; c.amt = kl.length >= 2 ? kl[1] : c.sla + 2;
+  const lines = []; let total = null;
+  for (const r of s.rows.slice(hi + 1)) {
+    const name = strX(r[c.name]);
+    if (!name) { if (numX(r[c.amt]) != null && lines.length) total = numX(r[c.amt]); continue; }
+    const l = { sno: numX(r[c.sno]) != null ? Math.round(numX(r[c.sno])) : null, name, unit: strX(r[c.unit]), unit_price: numX(r[c.price]), discount: numX(r[c.disc]) || 0, net_price: numX(r[c.net]), metric_owner: strX(r[c.owner]), group: strX(r[c.grp]), outage_min: numX(r[c.out]), sla: numX(r[c.sla]), qty: numX(r[c.qty]) || 0, amount: r2(numX(r[c.amt])) };
+    if (l.net_price == null) l.net_price = l.unit_price;
+    lines.push(l);
+  }
+  const tickets = [];
+  const lab = sheets.find((x) => nrm(x.name).includes('isgucu'));
+  if (lab) {
+    const i = findHdr(lab.rows, ['talepno']);
+    if (i >= 0) { const hh = lab.rows[i].map(nrm); const k = { no: colOf(hh, 'talepno'), t: colOf(hh, 'talepadi'), u: colOf(hh, /^birim$/), qr: colOf(hh, 'uzaktan'), qo: colOf(hh, 'yerinde'), a: colOf(hh, 'toplam') };
+      for (const r of lab.rows.slice(i + 1)) { const no = strX(r[k.no]); const a = numX(r[k.a]); if (!no || !a) continue; const q = (numX(r[k.qr]) || 0) + (numX(r[k.qo]) || 0);
+        tickets.push({ kind: 'isgucu', ticket_no: no, title: strX(r[k.t]), unit: strX(r[k.u]), qty_remote: numX(r[k.qr]), qty_onsite: numX(r[k.qo]), qty: r2(q), unit_price: q ? r2(a / q) : null, amount: r2(a) }); } }
+  }
+  const tp = sheets.find((x) => nrm(x.name).includes('3parti'));
+  if (tp) {
+    const i = findHdr(tp.rows, ['talepno']);
+    if (i >= 0) { const hh = tp.rows[i].map(nrm); const k = { no: colOf(hh, 'talepno'), t: colOf(hh, /^talep.*adi/, 'isinadi'), s: colOf(hh, 'tedarikci'), p: colOf(hh, /^birimfiyati/), q: colOf(hh, /^adet/), a: colOf(hh, 'toplamfiyat') };
+      for (const r of tp.rows.slice(i + 1)) { const no = strX(r[k.no]); const a = numX(r[k.a]); if (!no || !a) continue;
+        tickets.push({ kind: 'ucuncu', ticket_no: no, title: strX(r[k.t]), supplier: strX(r[k.s]), unit: 'Adet', qty: numX(r[k.q]), unit_price: numX(r[k.p]), amount: r2(a) }); } }
+  }
+  if (total == null) total = r2(lines.reduce((a, l) => a + l.amount, 0));
+  return { lines, tickets, total };
+}
+function itfParseListe(sheets) {
+  const out = [], codes = [];
+  for (const s of sheets) {
+    const code = String(s.name).trim().toUpperCase();
+    if (!(code === 'AD' || ITF_MOD.includes(code))) continue;
+    const hi = findHdr(s.rows, ['sicil']); if (hi < 0) continue;
+    const h = s.rows[hi].map(nrm);
+    const c = { k: colOf(h, 'sicil'), n: colOf(h, 'metrikicerigi', 'adsoyad'), m: colOf(h, 'emailaddress', 'mail'), d: colOf(h, 'department', 'departman'), o: colOf(h, /^office$/), co: colOf(h, /^company$/) };
+    let n = 0;
+    for (const r of s.rows.slice(hi + 1)) {
+      const raw = sicilN(r[c.k]); if (!raw) continue;
+      const k = keyOf(raw); const em = c.m >= 0 ? strX(r[c.m])?.toLowerCase() : null;
+      out.push({ list_code: code, raw_key: raw, sicil: k.sicil, email: k.email || em || null, name: strX(r[c.n]), department: c.d >= 0 ? strX(r[c.d]) : null, info: c.o >= 0 || c.co >= 0 ? { ofis: strX(r[c.o]), sirket: strX(r[c.co]) } : null });
+      n++;
+    }
+    if (n) codes.push(code);
+  }
+  return { rows: out, codes };
+}
+function itfParseRef(sheets) {
+  const s = sheets.find((x) => nrm(x.name) === 'ad' && findHdr(x.rows, ['masrafyeri']) >= 0) || sheets.find((x) => findHdr(x.rows, ['sicil', 'masrafyeri']) >= 0);
+  if (!s) throw new Error('Referans listede “Sicil” ve “Masraf Yeri” sütunları bulunamadı.');
+  const hi = findHdr(s.rows, ['sicil', 'masrafyeri']); const raw = s.rows[hi]; const h = raw.map(nrm);
+  const c = { k: colOf(h, 'sicil'), n: colOf(h, 'metrikicerigi', 'adsoyad', 'isim'), m: colOf(h, 'emailaddress', 'mail'), d: colOf(h, /^department/, 'departman'), o: colOf(h, /^office$/, 'ofis'), co: colOf(h, /^company$/, 'sirket'), mm: colOf(h, 'malimerkez'), my: colOf(h, 'masrafyeri'), km: colOf(h, 'karmerkez'), pj: colOf(h, 'projenumara', 'projekodu', 'pyi'), dr: colOf(h, 'direktorluk') };
+  const flagCols = raw.map((x, i) => [String(x ?? '').trim().toUpperCase(), i]).filter(([x]) => ITF_MOD.includes(x));
+  const seen = new Set(); const rows = []; let dup = 0;
+  for (const r of s.rows.slice(hi + 1)) {
+    const sic = sicilN(r[c.k]); if (!sic) continue;
+    if (seen.has(sic)) { dup++; continue; } seen.add(sic);
+    rows.push({ sicil: sic, name: strX(r[c.n]), email: strX(r[c.m])?.toLowerCase() || null, department: strX(r[c.d]), office: strX(r[c.o]), company: strX(r[c.co]), fin_center: strX(r[c.mm]), cost_center_code: sicilN(r[c.my]) || null, profit_center: strX(r[c.km]), project_code: sicilN(r[c.pj]) || null, directorate: strX(r[c.dr]), flags: flagCols.filter(([, i]) => Number(r[i]) === 1).map(([x]) => x) });
+  }
+  return { rows, dup };
+}
+function itfParseDevices(sheets, kind) {
+  const s = sheets.find((x) => findHdr(x.rows, ['serino', 'hizmetadi']) >= 0);
+  const hi = findHdr(s.rows, ['serino', 'hizmetadi']); const h = s.rows[hi].map(nrm);
+  const c = { svc: colOf(h, 'hizmetadi'), tur: colOf(h, 'cihazturu'), mk: colOf(h, 'markasi', 'marka'), md: colOf(h, 'modeli', 'model'), sn: colOf(h, 'serino'), ow: colOf(h, 'sahibi'), nm: colOf(h, 'adisoyadi', 'adsoyad'), sc: colOf(h, 'sicil'), dp: colOf(h, 'departman'), lc: colOf(h, 'lokasyon'), ct: colOf(h, 'sehri', 'sehir'), zt: colOf(h, 'zimmet'), cg: colOf(h, 'cagri') };
+  const g = (r, i) => (i >= 0 ? strX(r[i]) : null);
+  const rows = [];
+  for (const r of s.rows.slice(hi + 1)) {
+    const svc = g(r, c.svc); if (!svc) continue;
+    const nm = nameMail(r[c.nm]); const sic = sicilN(r[c.sc]) || null; const sn = g(r, c.sn);
+    const zt = c.zt >= 0 ? xlDate(r[c.zt]) : null;
+    rows.push({ list_code: kind === 'kira' ? 'KIRA' : 'CIHAZ', raw_key: sic || nm.email || sn || '?', sicil: sic && /^\d+$/.test(sic) ? sic : null, email: nm.email, name: nm.name, department: g(r, c.dp), _svc: svc,
+      info: { hizmet: svc, tur: g(r, c.tur), marka: g(r, c.mk), model: g(r, c.md), seri: sn, sahibi: g(r, c.ow), lokasyon: g(r, c.lc), sehir: g(r, c.ct), zimmet: zt ? isoD(zt) : null, cagri: g(r, c.cg) } });
+  }
+  return { rows };
+}
+function itfParseIK(sheets) {
+  const s = sheets.find((x) => findHdr(x.rows, ['sicil']) >= 0);
+  const hi = findHdr(s.rows, ['sicil']); const h = s.rows[hi].map(nrm);
+  const c = { k: colOf(h, 'sicil'), n: colOf(h, 'adsoyad', 'adisoyadi', 'isimsoyisim', 'personeladi', /^isim$/, 'metrikicerigi'), a: colOf(h, /^ad$/, /^adi$/), sa: colOf(h, /^soyad/), d: colOf(h, 'departman', 'direktorluk', 'mudurluk', 'bolum', 'birim'), t: colOf(h, 'unvan', 'pozisyon', 'gorev'), st: colOf(h, 'durum', 'statu'), x: colOf(h, 'cikis', 'ayrilis', 'istenayr') };
+  const seen = new Set(); const rows = [];
+  for (const r of s.rows.slice(hi + 1)) {
+    const sic = sicilN(r[c.k]); if (!sic || seen.has(sic)) continue; seen.add(sic);
+    const nm = c.n >= 0 ? strX(r[c.n]) : [strX(r[c.a]), strX(r[c.sa])].filter(Boolean).join(' ') || null;
+    const x = c.x >= 0 ? xlDate(r[c.x]) : null;
+    rows.push({ sicil: sic, name: nm, department: c.d >= 0 ? strX(r[c.d]) : null, title: c.t >= 0 ? strX(r[c.t]) : null, status: c.st >= 0 ? strX(r[c.st]) : null, exit_date: x ? isoD(x) : null });
+  }
+  return { rows };
+}
+
+// ---- veri erişimi
+async function itfAll(table, sel, f) {
+  const out = []; const N = 1000;
+  for (let from = 0; ; from += N) {
+    let q = sb.from(table).select(sel).range(from, from + N - 1); q = f(q);
+    const { data, error } = await q; if (error) throw error;
+    out.push(...data); if (data.length < N) break;
+  }
+  return out;
+}
+async function itfIns(table, rows) { for (let i = 0; i < rows.length; i += 500) { const { error } = await sb.from(table).insert(rows.slice(i, i + 500)); if (error) throw error; } }
+async function itfPeriods() { const { data, error } = await sb.from('itf_periods').select('*').order('period', { ascending: false }); if (error) throw error; return (S.itfPer = data || []); }
+async function itfServices() { const { data, error } = await sb.from('itf_services').select('*').order('sno', { nullsFirst: false }); if (error) throw error; S.itfSvc = data || []; S.itfSvcMap = Object.fromEntries(S.itfSvc.map((s) => [s.id, s])); return S.itfSvc; }
+const itfCache = new Map();
+async function itfLoad(pid, parts = ['lines', 'people', 'usage', 'hr', 'tickets']) {
+  const key = pid + ':' + parts.join(',');
+  if (itfCache.has(key)) return itfCache.get(key);
+  const by = (q) => q.eq('period_id', pid);
+  const T = { lines: () => itfAll('itf_lines', '*', by), people: () => itfAll('itf_people', '*', by), usage: () => itfAll('itf_usage', '*', by), hr: () => itfAll('itf_hr', '*', by), tickets: () => itfAll('itf_tickets', '*', by) };
+  const vals = await Promise.all(parts.map((p) => T[p]()));
+  const d = Object.fromEntries(parts.map((p, i) => [p, vals[i]]));
+  itfCache.set(key, d); return d;
+}
+const itfSvcOfLine = (l) => S.itfSvcMap?.[l.service_id] || {};
+const itfDevMatch = (svcs, name) => { const n = nrm(name); return svcs.find((s) => nrm(s.name) === n) || svcs.find((s) => nrm(s.name).startsWith(n) || n.startsWith(nrm(s.name))); };
+
+// ---- içe aktarma
+async function itfImport(periodISO, files, log) {
+  let { data: per } = await sb.from('itf_periods').select('*').eq('period', periodISO).maybeSingle();
+  if (per?.status === 'onaylandi') throw new Error(`${perL(periodISO)} dönemi onaylanmış; önce durumunu “Kontrolde” yapın.`);
+  if (!per) { const r = await sb.from('itf_periods').insert({ period: periodISO }).select('*').single(); if (r.error) throw r.error; per = r.data; log(`${perL(periodISO)} dönemi oluşturuldu.`); }
+  const pid = per.id; const meta = { ...(per.files || {}) }; const res = {};
+  await itfServices();
+  const stamp = (t, f, n) => (meta[t] = { name: f.name, at: new Date().toISOString(), n });
+  for (const f of files.filter((x) => x.type === 'fatura')) {
+    const p = itfParseFatura(f.sheets);
+    const ids = [];
+    for (const l of p.lines) {
+      let s = l.sno != null ? S.itfSvc.find((x) => x.sno === l.sno) : S.itfSvc.find((x) => x.sno == null && x.name.toLocaleLowerCase('tr') === l.name.toLocaleLowerCase('tr'));
+      const base = { name: l.name, unit: l.unit, service_group: l.group, metric_owner: l.metric_owner };
+      if (!s) { const [basis, list_code] = itfClassify(l); const r = await sb.from('itf_services').insert({ ...base, sno: l.sno, basis, list_code }).select('*').single(); if (r.error) throw r.error; s = r.data; S.itfSvc.push(s); }
+      else if (s.name !== l.name || s.unit !== l.unit || s.service_group !== l.group || s.metric_owner !== l.metric_owner) { const r = await sb.from('itf_services').update(base).eq('id', s.id).select('*').single(); if (r.error) throw r.error; Object.assign(s, r.data); }
+      ids.push(s.id);
+    }
+    const old = await itfAll('itf_lines', 'service_id,cost_center_id', (q) => q.eq('period_id', pid));
+    const keepCc = Object.fromEntries(old.filter((x) => x.cost_center_id).map((x) => [x.service_id, x.cost_center_id]));
+    let e = (await sb.from('itf_lines').delete().eq('period_id', pid)).error; if (e) throw e;
+    const seen = new Set(); const rows = [];
+    p.lines.forEach((l, i) => { if (seen.has(ids[i])) return; seen.add(ids[i]); rows.push({ period_id: pid, service_id: ids[i], unit_price: l.unit_price, discount: l.discount, net_price: l.net_price, qty: l.qty, amount: l.amount, outage_min: l.outage_min, sla: l.sla, cost_center_id: keepCc[ids[i]] || null }); });
+    await itfIns('itf_lines', rows);
+    const oldT = await itfAll('itf_tickets', 'kind,ticket_no,work_item_id,cost_center_id,note,auto_created', (q) => q.eq('period_id', pid));
+    const tk = (t) => t.kind + '|' + String(t.ticket_no || '').trim().toUpperCase();
+    const keepT = Object.fromEntries(oldT.map((t) => [tk(t), t]));
+    e = (await sb.from('itf_tickets').delete().eq('period_id', pid)).error; if (e) throw e;
+    await itfIns('itf_tickets', p.tickets.map((t) => { const o = keepT[tk(t)] || {}; return { ...t, period_id: pid, work_item_id: o.work_item_id || null, cost_center_id: o.cost_center_id || null, note: o.note || null, auto_created: !!o.auto_created }; }));
+    await sb.from('itf_periods').update({ invoice_total: p.total }).eq('id', pid);
+    stamp('fatura', f, rows.length); res.fatura = true;
+    log(`Fatura: ${rows.length} hizmet satırı, ${p.tickets.length} bilet, toplam ${money(p.total)}.`);
+  }
+  for (const f of files.filter((x) => x.type === 'liste')) {
+    const p = itfParseListe(f.sheets); if (!p.rows.length) { log(`${f.name}: kullanıcı listesi bulunamadı.`); continue; }
+    const e = (await sb.from('itf_usage').delete().eq('period_id', pid).in('list_code', p.codes)).error; if (e) throw e;
+    await itfIns('itf_usage', p.rows.map((r) => ({ ...r, period_id: pid })));
+    stamp('liste', f, p.rows.length); log(`Kullanıcı listeleri: ${p.codes.join(', ')} · ${nTR(p.rows.length)} satır.`);
+  }
+  for (const f of files.filter((x) => x.type === 'cihaz' || x.type === 'kira')) {
+    const p = itfParseDevices(f.sheets, f.type); const code = f.type === 'kira' ? 'KIRA' : 'CIHAZ';
+    const svcs = S.itfSvc.filter((s) => s.list_code === code);
+    let miss = 0;
+    const rows = p.rows.map(({ _svc, ...r }) => { const s = itfDevMatch(svcs, _svc); if (!s) miss++; return { ...r, period_id: pid, service_id: s?.id || null }; });
+    const e = (await sb.from('itf_usage').delete().eq('period_id', pid).eq('list_code', code)).error; if (e) throw e;
+    await itfIns('itf_usage', rows);
+    stamp(f.type, f, rows.length); log(`${ITF_FT[f.type]}: ${rows.length} cihaz${miss ? ` (${miss} cihazın hizmeti katalogda eşleşmedi — önce fatura ekini yükleyin)` : ''}.`);
+  }
+  for (const f of files.filter((x) => x.type === 'referans')) {
+    const p = itfParseRef(f.sheets);
+    const e = (await sb.from('itf_people').delete().eq('period_id', pid)).error; if (e) throw e;
+    await itfIns('itf_people', p.rows.map((r) => ({ ...r, period_id: pid })));
+    stamp('referans', f, p.rows.length); log(`Referans liste: ${nTR(p.rows.length)} kişi${p.dup ? ` (${p.dup} tekrar eden sicil atlandı)` : ''}.`);
+  }
+  for (const f of files.filter((x) => x.type === 'ik')) {
+    const p = itfParseIK(f.sheets);
+    const e = (await sb.from('itf_hr').delete().eq('period_id', pid)).error; if (e) throw e;
+    await itfIns('itf_hr', p.rows.map((r) => ({ ...r, period_id: pid })));
+    stamp('ik', f, p.rows.length); log(`İK listesi: ${nTR(p.rows.length)} personel.`);
+  }
+  await sb.from('itf_periods').update({ files: meta }).eq('id', pid);
+  const { count } = await sb.from('itf_people').select('id', { count: 'exact', head: true }).eq('period_id', pid);
+  if (!count) {
+    const { data: prev } = await sb.from('itf_periods').select('id,period').lt('period', periodISO).order('period', { ascending: false });
+    for (const pp of prev || []) { const { count: c2 } = await sb.from('itf_people').select('id', { count: 'exact', head: true }).eq('period_id', pp.id); if (c2) { const r = await sb.rpc('itf_copy_people', { p_from: pp.id, p_to: pid }); if (!r.error) log(`Bu dönem için referans liste yüklenmediği için ${perL(pp.period)} referansı kopyalandı (${nTR(r.data)} kişi).`); break; } }
+  }
+  const rv = await sb.rpc('itf_resolve', { p_period: pid }); if (rv.error) throw rv.error;
+  if (res.fatura) { const sy = await sb.rpc('itf_sync_labor', { p_period: pid }); if (sy.error) throw sy.error; if (sy.data.linked || sy.data.created) log(`İş gücü: ${sy.data.linked} bilet mevcut talebe bağlandı, ${sy.data.created} yeni talep + görev açıldı.`); }
+  itfCache.clear();
+  return pid;
+}
+
+function itfUpload(after, defPeriod) {
+  let files = [];
+  const guessP = (n) => { const m = String(n).match(/(20\d\d)[_\-. ]?(\d\d)/); return m && +m[2] >= 1 && +m[2] <= 12 ? `${m[1]}-${m[2]}` : null; };
+  const lastM = () => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
+  const { f, close } = modal(`${mHead('upload', 'IT Faturası Dosyaları Yükle')}
+    <div class="cb">
+      <div class="grid2"><div class="fld"><label>Fatura Dönemi *</label><input type="month" name="per" required value="${esc(defPeriod || lastM())}"></div>
+      <div class="fld"><label>&nbsp;</label><small class="muted">Aynı türde dosya tekrar yüklenirse o dönemin eski verisinin yerine geçer.</small></div></div>
+      <div class="dzone" id="iz">${ico('upload')}<b>Excel dosyalarını buraya sürükleyin</b><small>ya da <a id="ipick">bilgisayardan seçin</a> · fatura eki, kullanıcı listeleri (Dump), referans liste, cihaz ve kiralık cihaz tabloları, İK listesi</small></div>
+      <div class="uplist" id="il"></div>
+      <div class="ilog" id="ilog"></div>
+    </div>
+    <div class="form-actions"><button type="button" class="btn o" data-close>Kapat</button><button class="btn" type="submit" id="igo" disabled>${ico('check')}İçe Aktar</button></div>`, 760);
+  const draw = () => {
+    $('#il', f).innerHTML = files.map((x, i) => `<div class="upr"><span class="dic">${ico('doc')}</span><div class="upf"><b>${esc(x.name)}</b><small>${x.err ? `<span class="dn">${esc(x.err)}</span>` : `${x.sheets.length} sayfa`}</small></div>
+      ${x.err ? '' : `<select data-i="${i}">${opts(ITF_FT, x.type)}</select>`}<a class="btn o sm" data-rm="${i}">${ico('x')}</a></div>`).join('');
+    $$('select[data-i]', f).forEach((s) => (s.onchange = () => (files[+s.dataset.i].type = s.value)));
+    $$('[data-rm]', f).forEach((b) => (b.onclick = () => { files.splice(+b.dataset.rm, 1); draw(); }));
+    $('#igo', f).disabled = !files.some((x) => !x.err && x.type !== 'yok');
+  };
+  const add = async (list) => {
+    for (const file of list) {
+      const x = { name: file.name, sheets: [], type: 'yok' }; files.push(x); draw();
+      try { if (!/\.xlsx$|\.xlsm$/i.test(file.name)) throw new Error('Yalnız .xlsx dosyaları okunabilir.'); x.sheets = await readXlsx(await file.arrayBuffer()); x.type = itfDetect(file.name, x.sheets); const g = guessP(file.name); if (g && !f.per.dataset.touched) f.per.value = g; }
+      catch (e) { x.err = e.message; }
+      draw();
+    }
+  };
+  f.per.onchange = () => (f.per.dataset.touched = '1');
+  $('#ipick', f).onclick = () => pickFiles(add);
+  dropZone($('#iz', f), add);
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const b = $('#igo', f); b.disabled = true; b.textContent = 'Aktarılıyor…';
+    const lg = $('#ilog', f); const log = (m) => (lg.innerHTML += `<div>${ico('check')}${esc(m)}</div>`);
+    try {
+      const order = ['fatura', 'referans', 'liste', 'cihaz', 'kira', 'ik'];
+      const sel = files.filter((x) => !x.err && x.type !== 'yok').sort((a, z) => order.indexOf(a.type) - order.indexOf(z.type));
+      const pid = await itfImport(f.per.value + '-01', sel, log);
+      log('Aktarım tamamlandı.');
+      toast('Dosyalar içe aktarıldı.');
+      b.textContent = 'Tamam'; b.disabled = false; b.type = 'button'; b.onclick = () => { close(); after && after(pid); };
+    } catch (err) { console.error(err); lg.innerHTML += `<div class="dn">${esc(trErr(err))}</div>`; b.disabled = false; b.innerHTML = `${ico('check')}Tekrar Dene`; }
+  };
+}
+
+// ---- ekran
+const dlt = (a, b, o = {}) => {
+  if (a == null || b == null) return '<span class="muted">—</span>';
+  const d = Number(a) - Number(b); if (Math.abs(d) < 0.005) return '<span class="muted">=</span>';
+  const p = Number(b) ? (d / Number(b)) * 100 : null, up = d > 0;
+  return `<span class="${up ? 'dn' : 'up'}">${up ? '▲' : '▼'} ${o.money ? money(Math.abs(Math.round(d))) : nTR(Math.abs(d), 2)}${p != null && o.pct !== false ? ` <small>(%${nTR(Math.abs(p), 1)})</small>` : ''}</span>`;
+};
+const itfUnit = (u, P) => { const p = P.find((x) => x.sicil === u.sicil); return p?.directorate || (p?.cost_center_id ? ccById(p.cost_center_id)?.name : null) || p?.department || u.department || 'Birimi bilinmiyor'; };
+const itfKey = (u) => u.sicil || u.email || u.raw_key;
+const itfSev = { r: ['r', 'warn', 'Hata'], y: ['y', 'warn', 'Uyarı'], b: ['b', 'eye', 'Bilgi'] };
+
+function itfChecks(per, d, prevLines) {
+  const out = []; const add = (sev, title, desc, cols, rows) => out.push({ sev, title, desc, cols, rows });
+  const svc = itfSvcOfLine; const people = d.people, pSet = new Set(people.map((p) => p.sicil));
+  const byList = {}; d.usage.forEach((u) => (byList[u.list_code] ||= []).push(u));
+  // 1. fatura adedi ↔ liste adedi
+  const cnt = [];
+  d.lines.forEach((l) => { const s = svc(l); if (!s.list_code || !['kisi', 'calisan', 'cihaz', 'kira'].includes(s.basis)) return;
+    const n = (byList[s.list_code] || []).filter((u) => !u.service_id || u.service_id === l.service_id).length;
+    if (Number(l.qty) !== n) cnt.push({ s, l, n }); });
+  if (cnt.length) add('r', 'Fatura adedi ile liste adedi uyuşmuyor', 'Faturada yazan kullanıcı/cihaz adedi, yüklenen listedeki kişi/cihaz sayısından farklı. Liste yüklenmediyse önce listeyi yükleyin.',
+    [['Hizmet', (x) => `${x.s.sno ?? ''} ${x.s.name}`], ['Liste', (x) => ITF_LISTS[x.s.list_code] || x.s.list_code], ['Fatura Adedi', (x) => nTR(x.l.qty, 2), 'r'], ['Liste Adedi', (x) => (x.n ? nTR(x.n) : 'liste yok'), 'r'], ['Fark', (x) => nTR(x.l.qty - x.n, 2), 'r'], ['Fark Tutarı', (x) => money(Math.round((x.l.qty - x.n) * (x.l.net_price || 0))), 'r']], cnt);
+  // 2. mükerrer
+  const dup = [];
+  Object.entries(byList).forEach(([code, us]) => { if (code === 'CIHAZ' || code === 'KIRA') return; const g = {}; us.forEach((u) => (g[itfKey(u)] ||= []).push(u)); Object.values(g).filter((a) => a.length > 1).forEach((a) => dup.push({ code, u: a[0], n: a.length })); });
+  if (dup.length) add('r', 'Mükerrer kullanıcı', 'Aynı kişi aynı hizmet listesinde birden fazla kez faturalanmış.', [['Liste', (x) => x.code], ['Sicil / Anahtar', (x) => itfKey(x.u)], ['Ad Soyad', (x) => x.u.name || ''], ['Tekrar', (x) => x.n, 'r']], dup);
+  // 3. cihaz
+  const dv = [];
+  ['CIHAZ', 'KIRA'].forEach((code) => { const us = byList[code] || [];
+    const bs = {}; us.forEach((u) => u.info?.seri && (bs[u.info.seri] ||= []).push(u)); Object.entries(bs).filter(([, a]) => a.length > 1).forEach(([sn, a]) => dv.push({ t: 'Aynı seri no birden fazla satırda', code, u: a[0], n: a.length, x: sn }));
+    if (code === 'CIHAZ') { const g = {}; us.forEach((u) => (g[(u.sicil || u.email || u.name) + '|' + u.service_id] ||= []).push(u)); Object.values(g).filter((a) => a.length > 1).forEach((a) => dv.push({ t: 'Aynı kişiye aynı hizmetten birden fazla cihaz', code, u: a[0], n: a.length, x: a.map((z) => z.info?.seri).join(', ') })); } });
+  if (dv.length) add('r', 'Mükerrer cihaz', 'Aynı cihaz iki kez ya da aynı kişiye aynı türden birden fazla cihaz faturalanmış.', [['Kontrol', (x) => x.t], ['Liste', (x) => ITF_LISTS[x.code]], ['Kişi', (x) => `${x.u.name || ''} ${x.u.sicil ? '(' + x.u.sicil + ')' : ''}`], ['Hizmet', (x) => x.u.info?.hizmet || ''], ['Adet', (x) => x.n, 'r'], ['Seri No', (x) => x.x]], dv);
+  const both = {}; (byList.CIHAZ || []).forEach((u) => { const k = u.sicil || u.name; (both[k] ||= new Set()).add(nrm(u.info?.hizmet).includes('masaustu') ? 'm' : 'n'); });
+  const bothL = Object.entries(both).filter(([, s]) => s.size > 1).map(([k]) => (byList.CIHAZ || []).find((u) => (u.sicil || u.name) === k));
+  if (bothL.length) add('b', 'Hem dizüstü hem masaüstü cihazı olan kullanıcılar', 'Hata olmayabilir; ihtiyaç teyidi için listelenmiştir.', [['Kişi', (u) => u.name || ''], ['Sicil', (u) => u.sicil || ''], ['Departman', (u) => u.department || '']], bothL);
+  // 4. referans
+  if (!people.length) add('y', 'Referans liste yok', 'Bu dönem için referans (masraf yeri) listesi yüklenmedi; dağılım yapılamaz.', [], []);
+  else {
+    const miss = {}; d.usage.forEach((u) => { if (u.sicil && pSet.has(u.sicil)) return; const k = itfKey(u); (miss[k] ||= { u, l: new Set() }).l.add(u.list_code); });
+    const ml = Object.values(miss);
+    if (ml.length) add('r', 'Faturalanan ama referans listede olmayan', 'Bu kişiler/cihazlar referans listede bulunamadı; maliyeti masraf yerine dağıtılamaz (“Dağıtılamayan” olarak görünür).', [['Anahtar', (x) => itfKey(x.u)], ['Ad Soyad', (x) => x.u.name || ''], ['Listeler', (x) => [...x.l].join(', ')], ['Departman', (x) => x.u.department || '']], ml);
+    const hasFlags = people.some((p) => p.flags?.length);
+    if (hasFlags) {
+      const fl = [];
+      ITF_MOD.forEach((code) => { const us = byList[code]; if (!us) return; const billed = new Set(us.map((u) => u.sicil).filter(Boolean));
+        people.forEach((p) => { const f = p.flags?.includes(code); if (f && !billed.has(p.sicil)) fl.push({ code, p, t: 'Referansta işaretli, faturada yok' }); if (!f && billed.has(p.sicil)) fl.push({ code, p, t: 'Faturada var, referansta işaretli değil' }); }); });
+      if (fl.length) add('y', 'Referans işaretleri ile fatura listeleri farklı', 'Referans listedeki modül işaretleri (EIS, FI, HR…) ile faturalanan kişiler karşılaştırıldı.', [['Modül', (x) => x.code], ['Durum', (x) => x.t], ['Sicil', (x) => x.p.sicil], ['Ad Soyad', (x) => x.p.name || ''], ['Departman', (x) => x.p.department || '']], fl);
+    }
+    if (byList.AD) { const ad = new Set(byList.AD.map(itfKey)); const notAd = people.filter((p) => !ad.has(p.sicil) && !(p.email && ad.has(p.email)));
+      if (notAd.length) add('b', 'Referansta olup kullanıcı (AD) listesinde olmayan', 'Bu kişiler bu ay Kullanıcı Hizmetleri faturasında yok (ayrılmış ya da hesabı kapatılmış olabilir).', [['Sicil', (p) => p.sicil], ['Ad Soyad', (p) => p.name || ''], ['Departman', (p) => p.department || ''], ['Ofis', (p) => p.office || '']], notAd); }
+    const noCc = people.filter((p) => !p.cost_center_id);
+    if (noCc.length) add('y', 'Masraf yeri eşleşmeyen kişiler', 'Referans listede masraf yeri boş ya da sistemdeki masraf yerleriyle eşleşmiyor.', [['Sicil', (p) => p.sicil], ['Ad Soyad', (p) => p.name || ''], ['Departman', (p) => p.department || ''], ['Masraf Yeri (listede)', (p) => p.cost_center_code || 'boş']], noCc);
+  }
+  // 5. İK
+  if (!d.hr.length) add('b', 'İK listesi yüklenmedi', 'Faturalanan kişilerin çalışıp çalışmadığını kontrol etmek için İK personel listesini yükleyin (sicil sütunu yeterli; ad, departman, çıkış tarihi varsa kullanılır).', [], []);
+  else {
+    const hr = Object.fromEntries(d.hr.map((h) => [h.sicil, h])); const end = new Date(dt(per.period).getFullYear(), dt(per.period).getMonth() + 1, 0);
+    const billed = {}; d.usage.forEach((u) => { if (!u.sicil) return; (billed[u.sicil] ||= { u, l: new Set() }).l.add(u.list_code); });
+    const notHr = [], left = []; let svc800 = 0;
+    Object.values(billed).forEach((x) => { const h = hr[x.u.sicil];
+      if (!h) { if (/^800\d{5}$/.test(x.u.sicil)) svc800++; else notHr.push(x); return; }
+      if ((h.exit_date && dt(h.exit_date) <= end) || /ayr|pasif|çık|cik|isten|işten/i.test(h.status || '')) left.push({ ...x, h }); });
+    if (left.length) add('r', 'İşten ayrılmış ama faturalanan', 'İK listesine göre ayrılmış görünen kişiler bu ay faturalanmış.', [['Sicil', (x) => x.u.sicil], ['Ad Soyad', (x) => x.h.name || x.u.name || ''], ['Çıkış', (x) => fD(x.h.exit_date)], ['Durum', (x) => x.h.status || ''], ['Listeler', (x) => [...x.l].join(', ')]], left);
+    if (notHr.length) add('r', 'İK listesinde bulunmayan ama faturalanan', 'Bu siciller İK listesinde yok; çalışmıyor olabilir.', [['Sicil', (x) => x.u.sicil], ['Ad Soyad', (x) => x.u.name || ''], ['Listeler', (x) => [...x.l].join(', ')], ['Departman', (x) => x.u.department || '']], notHr);
+    if (svc800) add('b', `800 ile başlayan ${svc800} sicil İK listesinde yok`, '800xxxxx siciller hizmet alımı / grup şirketi personeli olabilir; İK listesinde olmaması beklenebilir.', [], []);
+  }
+  // 6. fiyat
+  if (prevLines?.length) { const pm = Object.fromEntries(prevLines.map((l) => [l.service_id, l]));
+    const ch = d.lines.filter((l) => pm[l.service_id] && Number(pm[l.service_id].net_price) !== Number(l.net_price)).map((l) => ({ l, p: pm[l.service_id] }));
+    if (ch.length) add('y', 'Birim fiyatı değişen hizmetler', 'Önceki döneme göre indirimli birim fiyatı değişti.', [['Hizmet', (x) => `${svc(x.l).sno ?? ''} ${svc(x.l).name}`], ['Önceki', (x) => money(x.p.net_price), 'r'], ['Bu Ay', (x) => money(x.l.net_price), 'r'], ['Değişim %', (x) => (x.p.net_price ? nTR(((x.l.net_price - x.p.net_price) / x.p.net_price) * 100, 1) : ''), 'r']], ch); }
+  // 7. biletler
+  ['isgucu', 'ucuncu'].forEach((k) => { const line = d.lines.find((l) => svc(l).basis === k); const ts = d.tickets.filter((t) => t.kind === k); const sum = r2(ts.reduce((a, t) => a + Number(t.amount), 0));
+    if (line && Math.abs(Number(line.amount) - sum) > 1) add('r', `${k === 'isgucu' ? 'İş gücü' : '3. parti'} detay toplamı tutmuyor`, `Hizmet listesindeki tutar ${money(line.amount)}, detay sayfasındaki biletlerin toplamı ${money(sum)}.`, [], []); });
+  const unl = d.tickets.filter((t) => !t.work_item_id && !t.cost_center_id);
+  if (unl.length) add('y', 'Masraf yeri / kayıt bağlanmamış biletler', '“İş Gücü ve 3. Parti” sekmesinden masraf yeri seçin ya da bir kayda bağlayın.', [['Tür', (t) => (t.kind === 'isgucu' ? 'İş gücü' : '3. parti')], ['Talep No', (t) => t.ticket_no || ''], ['Konu', (t) => t.title || ''], ['Tutar', (t) => money(t.amount), 'r']], unl);
+  const auto = d.tickets.filter((t) => t.auto_created);
+  if (auto.length) add('b', 'Faturadan otomatik açılan talepler', 'Talep ve İstekler’de karşılığı bulunmayan iş gücü biletleri için kayıt ve “eksik bilgileri tamamla” görevi açıldı.', [['Talep No', (t) => t.ticket_no], ['Konu', (t) => t.title || ''], ['Kayıt', (t) => { const w = itemById(t.work_item_id); return w ? rc(w) : ''; }]], auto);
+  const ord = { r: 0, y: 1, b: 2 }; return out.sort((a, b) => ord[a.sev] - ord[b.sev]);
+}
+
+async function viewITF(main, q) {
+  if (!isManager()) { main.innerHTML = '<div class="card empty">IT Fatura Kontrolü yalnız yönetici ve admin kullanıcılara açıktır.</div>'; return; }
+  bindRepTip();
+  await Promise.all([loadRefs(), loadItems(), itfPeriods(), itfServices()]);
+  const tab = ITF_TABS[q.get('t')] ? q.get('t') : 'ozet';
+  const pers = S.itfPer;
+  let pid = q.get('d') || sessionStorage.getItem('ssy_itf');
+  if (!pers.find((p) => p.id === pid)) pid = pers[0]?.id;
+  if (pid) sessionStorage.setItem('ssy_itf', pid);
+  const per = pers.find((p) => p.id === pid);
+  const go = (t, d) => (location.hash = `#/it-fatura?t=${t}${d ? '&d=' + d : ''}`);
+  main.innerHTML = `<div class="ph noprint"><div><h1>IT Fatura Kontrolü</h1><p>ITaaS fatura eklerini ve kullanıcı listelerini yükleyin; mükerrer, ayrılan personel ve adet kontrolleri, birim fiyat takibi, masraf yeri dağılımı ve bütçe tahmini tek yerde.</p></div><span class="sp"></span>
+    <button class="btn o" id="ixls">${ico('doc')}Excel’e Aktar</button><button class="btn" id="iup">${ico('upload')}Dosya Yükle</button></div>
+    ${pers.length ? `<div class="filters noprint"><select id="iper">${pers.map((p) => `<option value="${p.id}" ${p.id === pid ? 'selected' : ''}>${perL(p.period)} · ${ITF_STATUS[p.status]}</option>`).join('')}</select>
+      <select id="ist">${opts(ITF_STATUS, per.status)}</select>
+      <span class="muted" style="font-size:12px">${['fatura', 'liste', 'referans', 'cihaz', 'kira', 'ik'].map((k) => `<span class="ifile ${per.files?.[k] ? 'on' : ''}" title="${esc(per.files?.[k] ? `${per.files[k].name} · ${fDT(per.files[k].at)}` : 'yüklenmedi')}">${per.files?.[k] ? '✓' : '○'} ${ITF_FT[k].split(' (')[0]}</span>`).join('')}</span>
+      <span class="sp"></span>${isAdmin() ? `<a class="btn o sm" id="idel">${ico('x')}Dönemi Sil</a>` : ''}</div>
+    <div class="ptabs rtabs noprint">${Object.entries(ITF_TABS).map(([k, v]) => `<a href="#/it-fatura?t=${k}&d=${pid}" class="${k === tab ? 'on' : ''}">${ico(v[0])}${v[1]}</a>`).join('')}</div>` : ''}
+    <div class="rep" id="rep">${pers.length ? '<div class="loading">Hazırlanıyor…</div>' : `<div class="card empty" style="padding:30px">${ico('upload')}<h3 style="margin:8px 0">Henüz fatura dönemi yok</h3><p class="muted">“Dosya Yükle” ile ilk ayın dosyalarını yükleyin: ITaaS fatura eki, kullanıcı listeleri (Dump), referans liste (masraf yerleri), kullanıcı cihaz ve kiralık cihaz tabloları, varsa İK personel listesi. Dosya türleri otomatik tanınır.</p></div>`}</div>`;
+  const ctx = { xls: null };
+  $('#iup').onclick = () => itfUpload((np) => { itfCache.clear(); go(tab, np); route(); }, per ? null : undefined);
+  $('#ixls').onclick = () => (ctx.xls ? ctx.xls() : toast('Bu sekmede aktarılacak veri yok.', true));
+  if (!per) return;
+  $('#iper').onchange = (e) => go(tab, e.target.value);
+  $('#ist').onchange = async (e) => { const { error } = await sb.from('itf_periods').update({ status: e.target.value }).eq('id', pid); if (error) return toast(trErr(error), true); toast('Dönem durumu güncellendi.'); await itfPeriods(); };
+  if ($('#idel')) $('#idel').onclick = async () => { if (!confirm(`${perL(per.period)} dönemine ait tüm fatura verisi (satırlar, listeler, biletler) silinecek. Faturadan açılan talepler silinmez. Emin misiniz?`)) return; const { error } = await sb.from('itf_periods').delete().eq('id', pid); if (error) return toast(trErr(error), true); sessionStorage.removeItem('ssy_itf'); itfCache.clear(); toast('Dönem silindi.'); location.hash = '#/it-fatura?t=' + tab; route(); };
+  const box = $('#rep');
+  const idx = pers.indexOf(per), prev = pers[idx + 1] || null;
+  const draw = async () => { CC.clear(); ctx.xls = null; try { await ITF_FN[tab](box, { per, prev, pers, ctx, draw }); renderCharts(box); } catch (e) { console.error(e); box.innerHTML = `<div class="card empty">Hazırlanamadı: ${esc(trErr(e))}</div>`; } };
+  await draw();
+}
+
+const itfLineRow = (l) => ({ l, s: itfSvcOfLine(l) });
+const ITF_FN = {
+  async ozet(box, { per, prev, ctx }) {
+    const [d, pd] = await Promise.all([itfLoad(per.id), prev ? itfLoad(prev.id, ['lines']) : { lines: [] }]);
+    const total = Number(per.invoice_total ?? d.lines.reduce((a, l) => a + Number(l.amount), 0));
+    const ptotal = prev ? Number(prev.invoice_total ?? pd.lines.reduce((a, l) => a + Number(l.amount), 0)) : null;
+    const pm = Object.fromEntries(pd.lines.map((l) => [l.service_id, l]));
+    const checks = itfChecks(per, d, pd.lines); const nErr = checks.filter((c) => c.sev === 'r').reduce((a, c) => a + (c.rows.length || 1), 0);
+    const ad = d.lines.find((l) => itfSvcOfLine(l).list_code === 'AD'), pad = ad && pm[ad.service_id];
+    const rows = d.lines.map(itfLineRow).sort((a, b) => (a.s.sno ?? 9999) - (b.s.sno ?? 9999));
+    const byList = {}; d.usage.forEach((u) => (byList[u.list_code] ||= []).push(u));
+    const lc = (x) => { if (!x.s.list_code || !['kisi', 'calisan', 'cihaz', 'kira'].includes(x.s.basis)) return '<span class="muted">—</span>'; const n = (byList[x.s.list_code] || []).filter((u) => !u.service_id || u.service_id === x.l.service_id).length; return n === Number(x.l.qty) ? `<span class="up">✓ ${nTR(n)}</span>` : `<span class="dn">✗ ${n ? nTR(n) : 'yok'}</span>`; };
+    const grp = {}; rows.forEach((x) => (grp[x.s.service_group || (x.s.basis === 'ucuncu' ? '3. Parti' : 'Diğer')] = (grp[x.s.service_group || (x.s.basis === 'ucuncu' ? '3. Parti' : 'Diğer')] || 0) + Number(x.l.amount)));
+    box.innerHTML = `<div class="kpis">
+      ${repKpi('r', 'money', 'Fatura Toplamı (KDV hariç)', moneyK(total), `<span style="font-size:11.5px">${prev ? dlt(total, ptotal, { money: true }) + ' <span class="muted">önceki aya göre</span>' : '<span class="muted">ilk dönem</span>'}</span>`)}
+      ${repKpi('b', 'users', 'Faturalanan Kullanıcı (AD)', ad ? nTR(ad.qty) : '—', `<span style="font-size:11.5px">${pad ? dlt(ad.qty, pad.qty, { pct: false }) + ' <span class="muted">kişi</span>' : ''}</span>`)}
+      ${repKpi(nErr ? 'r' : 'g', 'shield', 'Kontrol Bulgusu (hata)', nTR(nErr), `<a href="#/it-fatura?t=kontrol&d=${per.id}" style="font-size:11.5px">Kontrollere git →</a>`)}
+      ${repKpi('y', 'cr', 'İş Gücü + 3. Parti', moneyK(d.tickets.reduce((a, t) => a + Number(t.amount), 0)), `<span class="muted" style="font-size:11.5px">${d.tickets.length} bilet · ${d.tickets.filter((t) => t.auto_created).length} otomatik talep</span>`)}
+    </div>
+    <div class="rgrid" style="margin-top:14px">
+      ${repSec('Hizmet Grubuna Göre Tutar', hbars(Object.entries(grp).sort((a, b) => b[1] - a[1]).map(([k, v]) => ({ label: k, v })), { money: true }), { icon: 'chart' })}
+      ${repSec('Önceki Aya Göre En Çok Değişenler', miniTab([['Hizmet', (x) => esc(x.s.name)], ['Değişim', (x) => dlt(x.l.amount, pm[x.l.service_id]?.amount ?? 0, { money: true }), 'r']], prev ? rows.filter((x) => Math.abs(Number(x.l.amount) - Number(pm[x.l.service_id]?.amount ?? 0)) > 0.5).sort((a, b) => Math.abs(b.l.amount - (pm[b.l.service_id]?.amount ?? 0)) - Math.abs(a.l.amount - (pm[a.l.service_id]?.amount ?? 0))).slice(0, 8) : [], prev ? 'Önceki aya göre değişiklik yok.' : 'Karşılaştırma için önceki dönem yok.'), { icon: 'clock' })}
+      ${repSec(`Fatura Satırları <span class="cnt">${rows.length}</span>`, miniTab([['S.No', (x) => x.s.sno ?? ''], ['Hizmet', (x) => `${esc(x.s.name)}<br><small class="muted">${esc(x.s.service_group || '')}</small>`], ['Birim Fiyat', (x) => money(x.l.net_price), 'r'], ['Fiyat Δ', (x) => (pm[x.l.service_id] ? dlt(x.l.net_price, pm[x.l.service_id].net_price, { money: true }) : '<span class="muted">yeni</span>'), 'r'], ['Adet', (x) => nTR(x.l.qty, 2), 'r'], ['Adet Δ', (x) => (pm[x.l.service_id] ? dlt(x.l.qty, pm[x.l.service_id].qty, { pct: false }) : ''), 'r'], ['Liste', lc, 'r'], ['Tutar', (x) => money(x.l.amount), 'r'], ['Tutar Δ', (x) => (pm[x.l.service_id] ? dlt(x.l.amount, pm[x.l.service_id].amount, { money: true }) : ''), 'r']], rows), { icon: 'list', cls: 'wide' })}
+    </div>`;
+    ctx.xls = () => csvDl(`IT Fatura ${perL(per.period)}`, [['S.No', (x) => x.s.sno ?? ''], ['Hizmet', (x) => x.s.name], ['Grup', (x) => x.s.service_group || ''], ['Birim', (x) => x.s.unit || ''], ['Birim Fiyat', (x) => numTR(x.l.unit_price)], ['İndirim', (x) => numTR(x.l.discount)], ['İndirimli Fiyat', (x) => numTR(x.l.net_price)], ['Önceki Fiyat', (x) => numTR(pm[x.l.service_id]?.net_price)], ['Adet', (x) => numTR(x.l.qty)], ['Önceki Adet', (x) => numTR(pm[x.l.service_id]?.qty)], ['Tutar', (x) => numTR(x.l.amount)], ['Önceki Tutar', (x) => numTR(pm[x.l.service_id]?.amount)]], rows);
+  },
+
+  async kontrol(box, { per, prev, ctx }) {
+    const [d, pd] = await Promise.all([itfLoad(per.id), prev ? itfLoad(prev.id, ['lines']) : { lines: [] }]);
+    const ch = itfChecks(per, d, pd.lines);
+    const n = (s) => ch.filter((c) => c.sev === s).length;
+    box.innerHTML = `<div class="kpis">${repKpi('r', 'warn', 'Hata', n('r'), '<span class="muted" style="font-size:11.5px">düzeltilmesi / itiraz edilmesi gereken</span>')}${repKpi('y', 'warn', 'Uyarı', n('y'), '<span class="muted" style="font-size:11.5px">kontrol edilmesi önerilen</span>')}${repKpi('b', 'eye', 'Bilgi', n('b'), '<span class="muted" style="font-size:11.5px">bilgi amaçlı</span>')}${repKpi('g', 'users', 'Yüklenen Liste Satırı', nTR(d.usage.length), `<span class="muted" style="font-size:11.5px">${nTR(d.people.length)} referans · ${nTR(d.hr.length)} İK</span>`)}</div>
+      <div class="ichk">${ch.map((c, i) => `<details class="card ic-${c.sev}" ${c.sev === 'r' && i < 3 ? 'open' : ''}><summary><span class="tag ${c.sev === 'r' ? 't-iptal' : c.sev === 'y' ? 't-bekliyor' : 't-devam'}">${itfSev[c.sev][2]}</span><b>${esc(c.title)}</b>${c.rows.length ? `<span class="cnt">${nTR(c.rows.length)}</span>` : ''}<span class="sp"></span>${c.rows.length ? `<a class="btn o sm" data-csv="${i}">${ico('doc')}CSV</a>` : ''}</summary>
+        <p class="muted">${esc(c.desc)}</p>${c.rows.length ? miniTab(c.cols.map((k) => [k[0], (r) => esc(k[1](r)), k[2] || '']), c.rows.slice(0, 300)) + (c.rows.length > 300 ? `<p class="muted">İlk 300 satır gösteriliyor; tamamı için CSV indirin.</p>` : '') : ''}</details>`).join('') || '<div class="card empty">Bulgu yok.</div>'}</div>`;
+    $$('[data-csv]', box).forEach((b) => (b.onclick = (e) => { e.preventDefault(); const c = ch[+b.dataset.csv]; csvDl(`${c.title} ${perL(per.period)}`, c.cols, c.rows); }));
+    ctx.xls = () => csvDl(`IT Fatura Kontrolleri ${perL(per.period)}`, [['Seviye', (x) => itfSev[x.c.sev][2]], ['Kontrol', (x) => x.c.title], ['Ayrıntı', (x) => (x.r ? x.c.cols.map((k) => `${k[0]}: ${k[1](x.r)}`).join(' | ') : x.c.desc)]], ch.flatMap((c) => (c.rows.length ? c.rows.map((r) => ({ c, r })) : [{ c, r: null }])));
+  },
+
+  async aylik(box, { per, pers, ctx, draw }) {
+    const st = { y: String(dt(per.period).getFullYear()), v: 'tutar', l: 'TUM', ...JSON.parse(sessionStorage.getItem('ssy_itfa') || '{}') };
+    const years = [...new Set(pers.map((p) => String(dt(p.period).getFullYear())))];
+    if (!years.includes(st.y)) st.y = years[0];
+    const ps = pers.filter((p) => String(dt(p.period).getFullYear()) === st.y).sort((a, b) => a.period.localeCompare(b.period));
+    const lines = ps.length ? await itfAll('itf_lines', '*', (q) => q.in('period_id', ps.map((p) => p.id))) : [];
+    const svcIds = [...new Set(lines.map((l) => l.service_id))].map((id) => S.itfSvcMap[id]).filter(Boolean).sort((a, b) => (a.sno ?? 9999) - (b.sno ?? 9999));
+    const cell = (sid, p) => lines.find((l) => l.service_id === sid && l.period_id === p.id);
+    const val = (l) => (l ? Number(st.v === 'tutar' ? l.amount : l.qty) : null);
+    const fmt = (v) => (v == null ? '<span class="muted">—</span>' : st.v === 'tutar' ? money(Math.round(v)) : nTR(v, 2));
+    const tot = ps.map((p) => lines.filter((l) => l.period_id === p.id).reduce((a, l) => a + Number(l.amount), 0));
+    // kullanıcı değişimi: seçili dönem ile önceki dönem
+    const i = pers.indexOf(per), pv = pers[i + 1];
+    let chg = '';
+    if (pv) {
+      const [a, b] = await Promise.all([itfLoad(per.id, ['usage', 'people']), itfLoad(pv.id, ['usage', 'people'])]);
+      const lists = [...new Set(a.usage.map((u) => u.list_code))].sort();
+      const pick = (us) => (st.l === 'TUM' ? us.filter((u) => u.list_code === 'AD' || !a.usage.some((x) => x.list_code === 'AD')) : us.filter((u) => u.list_code === st.l));
+      const cur = pick(a.usage), old = pick(b.usage);
+      const kc = new Map(cur.map((u) => [u.list_code + '|' + itfKey(u) + '|' + (u.info?.seri || ''), u])), ko = new Map(old.map((u) => [u.list_code + '|' + itfKey(u) + '|' + (u.info?.seri || ''), u]));
+      const inn = [...kc].filter(([k]) => !ko.has(k)).map(([, u]) => ({ u, unit: itfUnit(u, a.people) })), outt = [...ko].filter(([k]) => !kc.has(k)).map(([, u]) => ({ u, unit: itfUnit(u, b.people) }));
+      const g = {}; inn.forEach((x) => ((g[x.unit] ||= { i: 0, o: 0 }).i++)); outt.forEach((x) => ((g[x.unit] ||= { i: 0, o: 0 }).o++));
+      const gr = Object.entries(g).map(([k, v]) => ({ k, ...v, n: v.i - v.o })).sort((x, y) => Math.abs(y.n) - Math.abs(x.n) || y.i + y.o - (x.i + x.o));
+      const lname = st.l === 'TUM' ? 'Kullanıcı Hizmetleri (AD)' : ITF_LISTS[st.l] || st.l;
+      chg = repSec(`Birim Bazında Giren / Çıkan · ${perL(pv.period)} → ${perL(per.period)}`, `<div class="filters" style="margin:0 0 10px"><select id="alst"><option value="TUM" ${st.l === 'TUM' ? 'selected' : ''}>Kullanıcı Hizmetleri (AD)</option>${lists.filter((x) => x !== 'AD').map((x) => `<option value="${x}" ${st.l === x ? 'selected' : ''}>${esc(ITF_LISTS[x] || x)}</option>`).join('')}</select><span class="muted" style="font-size:12.5px">${esc(lname)}: <b class="dn">+${inn.length}</b> giren, <b class="up">−${outt.length}</b> çıkan, net ${inn.length - outt.length >= 0 ? '+' : ''}${inn.length - outt.length}</span></div>
+        ${miniTab([['Birim / Direktörlük', (x) => esc(x.k)], ['Giren', (x) => (x.i ? `<span class="dn">+${x.i}</span>` : '—'), 'r'], ['Çıkan', (x) => (x.o ? `<span class="up">−${x.o}</span>` : '—'), 'r'], ['Net', (x) => (x.n > 0 ? '+' : '') + x.n, 'r']], gr, 'Bu listede iki ay arasında değişiklik yok.')}
+        ${inn.length + outt.length ? `<details class="tv"><summary>Kişi listesini göster (${inn.length + outt.length})</summary>${miniTab([['Durum', (x) => (x.t === 'g' ? '<span class="dn">Giren</span>' : '<span class="up">Çıkan</span>')], ['Ad Soyad', (x) => esc(x.u.name || '')], ['Sicil', (x) => esc(x.u.sicil || x.u.email || '')], ['Birim', (x) => esc(x.unit)], ['Liste', (x) => esc(x.u.list_code)]], [...inn.map((x) => ({ ...x, t: 'g' })), ...outt.map((x) => ({ ...x, t: 'c' }))])}</details>` : ''}`, { icon: 'users', cls: 'wide' });
+      ctx.chg = { inn, outt };
+    }
+    box.innerHTML = `<div class="filters"><select id="ay">${years.map((y) => `<option ${y === st.y ? 'selected' : ''}>${y}</option>`).join('')}</select><div class="seg" id="av"><a data-v="tutar" class="${st.v === 'tutar' ? 'on' : ''}">Tutar</a><a data-v="adet" class="${st.v === 'adet' ? 'on' : ''}">Adet</a></div><span class="muted" style="font-size:12px">Hücrelerde önceki aya göre değişim gösterilir; artış kırmızı, azalış yeşil.</span></div>
+      <div class="rgrid">
+      ${repSec(`${st.y} Aylık Fatura Toplamı`, colChart(ps.map((p, k) => ({ label: perSh(p.period), full: perL(p.period), vals: [tot[k]] })), [{ name: 'Fatura', color: SER[0] }], { money: true }), { icon: 'chart', cls: 'wide' })}
+      ${chg}
+      ${repSec(`Hizmet × Ay (${st.v === 'tutar' ? 'tutar' : 'adet'})`, `<div class="tw"><table class="rtab imx"><thead><tr><th>Hizmet</th>${ps.map((p) => `<th class="r">${perSh(p.period)}</th>`).join('')}<th class="r">Toplam</th></tr></thead><tbody>
+        ${svcIds.map((s) => `<tr><td>${s.sno ?? ''} ${esc(s.name)}</td>${ps.map((p, k) => { const l = cell(s.id, p), pl = k ? cell(s.id, ps[k - 1]) : null; return `<td class="r">${fmt(val(l))}${k && l ? `<br><small>${pl ? dlt(val(l), val(pl), { money: st.v === 'tutar', pct: false }) : '<span class="muted">yeni</span>'}</small>` : ''}</td>`; }).join('')}<td class="r"><b>${st.v === 'tutar' ? money(Math.round(ps.reduce((a, p) => a + (val(cell(s.id, p)) || 0), 0))) : ''}</b></td></tr>`).join('')}
+        <tr class="tot"><td><b>Toplam</b></td>${tot.map((t, k) => `<td class="r"><b>${money(Math.round(t))}</b>${k ? `<br><small>${dlt(t, tot[k - 1], { money: true, pct: false })}</small>` : ''}</td>`).join('')}<td class="r"><b>${money(Math.round(tot.reduce((a, b) => a + b, 0)))}</b></td></tr>
+      </tbody></table></div>`, { icon: 'list', cls: 'wide' })}</div>`;
+    const save = () => sessionStorage.setItem('ssy_itfa', JSON.stringify(st));
+    $('#ay', box).onchange = (e) => { st.y = e.target.value; save(); draw(); };
+    $$('#av a', box).forEach((a) => (a.onclick = () => { st.v = a.dataset.v; save(); draw(); }));
+    if ($('#alst', box)) $('#alst', box).onchange = (e) => { st.l = e.target.value; save(); draw(); };
+    ctx.xls = () => csvDl(`IT Fatura Aylık ${st.y}`, [['S.No', (s) => s.sno ?? ''], ['Hizmet', (s) => s.name], ...ps.flatMap((p) => [[`${perSh(p.period)} Adet`, (s) => numTR(cell(s.id, p)?.qty)], [`${perSh(p.period)} Tutar`, (s) => numTR(cell(s.id, p)?.amount)]])], svcIds);
+  },
+
+  async fiyat(box, { pers, ctx }) {
+    const ps = pers.slice(0, 12).reverse();
+    const lines = await itfAll('itf_lines', 'period_id,service_id,unit_price,discount,net_price', (q) => q.in('period_id', ps.map((p) => p.id)));
+    const svcs = [...new Set(lines.map((l) => l.service_id))].map((id) => S.itfSvcMap[id]).filter(Boolean).filter((s) => s.basis !== 'ucuncu').sort((a, b) => (a.sno ?? 9999) - (b.sno ?? 9999));
+    const c = (sid, p) => lines.find((l) => l.service_id === sid && l.period_id === p.id);
+    const chg = []; svcs.forEach((s) => ps.forEach((p, k) => { if (!k) return; const a = c(s.id, ps[k - 1]), b = c(s.id, p); if (a && b && Number(a.net_price) !== Number(b.net_price)) chg.push({ s, p, a, b }); }));
+    box.innerHTML = `<div class="rgrid">
+      ${repSec(`Fiyat Değişiklikleri <span class="cnt">${chg.length}</span>`, miniTab([['Dönem', (x) => perL(x.p.period)], ['Hizmet', (x) => `${x.s.sno ?? ''} ${esc(x.s.name)}`], ['Önceki', (x) => money(x.a.net_price), 'r'], ['Yeni', (x) => money(x.b.net_price), 'r'], ['Değişim', (x) => dlt(x.b.net_price, x.a.net_price, { money: true }), 'r']], chg.reverse(), 'Yüklenen dönemlerde birim fiyat değişikliği yok.'), { icon: 'money', cls: 'wide' })}
+      ${repSec('İndirimli Birim Fiyatlar (son 12 dönem)', `<div class="tw"><table class="rtab imx"><thead><tr><th>Hizmet</th><th>Birim</th>${ps.map((p) => `<th class="r">${perSh(p.period)}</th>`).join('')}<th class="r">İlk → Son</th></tr></thead><tbody>${svcs.map((s) => { const v = ps.map((p) => c(s.id, p)); const f = v.find(Boolean), l = [...v].reverse().find(Boolean);
+        return `<tr><td>${s.sno ?? ''} ${esc(s.name)}</td><td class="muted">${esc(s.unit || '')}</td>${v.map((x, k) => { const pr = k ? v[k - 1] : null; const ch2 = x && pr && Number(x.net_price) !== Number(pr.net_price); return `<td class="r ${ch2 ? (x.net_price > pr.net_price ? 'pup' : 'pdn') : ''}">${x ? money(x.net_price) : '<span class="muted">—</span>'}</td>`; }).join('')}<td class="r">${f && l && f !== l ? dlt(l.net_price, f.net_price, { money: true }) : '<span class="muted">=</span>'}</td></tr>`; }).join('')}</tbody></table></div>`, { icon: 'list', cls: 'wide' })}</div>`;
+    ctx.xls = () => csvDl('IT Hizmet Birim Fiyatları', [['S.No', (s) => s.sno ?? ''], ['Hizmet', (s) => s.name], ['Birim', (s) => s.unit || ''], ...ps.map((p) => [perSh(p.period), (s) => numTR(c(s.id, p)?.net_price)])], svcs);
+  },
+
+  async dagilim(box, { per, pers, ctx, draw }) {
+    const st = { dim: 'my', ...JSON.parse(sessionStorage.getItem('ssy_itfd') || '{}') };
+    const y = dt(per.period).getFullYear(); const ps = pers.filter((p) => dt(p.period).getFullYear() === y).sort((a, b) => a.period.localeCompare(b.period));
+    const [al, d] = await Promise.all([itfAll('itf_alloc', '*', (q) => q.in('period_id', ps.map((p) => p.id))), itfLoad(per.id, ['lines'])]);
+    const dim = DIMS[st.dim];
+    const keyL = (r) => dim[1](r) || ['_', 'Dağıtılamayan'];
+    const cur = al.filter((r) => r.period_id === per.id);
+    const g = {}; cur.forEach((r) => { const [k, l] = keyL(r); (g[k] ||= { k, l, v: 0, u: 0 }); g[k].v += Number(r.amount); g[k].u += r.users; });
+    const rows = Object.values(g).sort((a, b) => (a.k === '_') - (b.k === '_') || b.v - a.v);
+    const tot = rows.reduce((a, r) => a + r.v, 0), un = g._?.v || 0;
+    const mx = {}; al.forEach((r) => { const [k, l] = keyL(r); (mx[k] ||= { k, l, m: {} }); mx[k].m[r.period_id] = (mx[k].m[r.period_id] || 0) + Number(r.amount); });
+    const mrows = Object.values(mx).sort((a, b) => (a.k === '_') - (b.k === '_') || Object.values(b.m).reduce((x, z) => x + z, 0) - Object.values(a.m).reduce((x, z) => x + z, 0));
+    const manual = d.lines.map(itfLineRow).filter((x) => ['dogrudan', 'diger'].includes(x.s.basis) || (x.s.list_code == null && !['isgucu', 'ucuncu'].includes(x.s.basis)));
+    box.innerHTML = `<div class="filters"><div class="seg" id="ddim">${Object.entries(DIMS).map(([k, v]) => `<a data-k="${k}" class="${k === st.dim ? 'on' : ''}">${v[0]}</a>`).join('')}</div></div>
+      <div class="kpis">${repKpi('b', 'money', 'Dağıtılan Tutar', moneyK(tot - un), `<span class="muted" style="font-size:11.5px">%${nTR(tot ? ((tot - un) / tot) * 100 : 0, 1)}</span>`)}${repKpi(un > 0.5 ? 'r' : 'g', 'warn', 'Dağıtılamayan', moneyK(un), '<span class="muted" style="font-size:11.5px">referansta olmayan kişi / seçilmemiş masraf yeri</span>')}${repKpi('y', 'folder', DIMS[st.dim][0] + ' Sayısı', rows.filter((r) => r.k !== '_').length, '')}${repKpi('g', 'users', 'Dağıtılan Kullanım', nTR(rows.filter((r) => r.k !== '_').reduce((a, r) => a + r.u, 0)), '<span class="muted" style="font-size:11.5px">kişi × hizmet</span>')}</div>
+      <div class="rgrid" style="margin-top:14px">
+      ${repSec(`${perL(per.period)} · ${DIMS[st.dim][0]} Bazında (ilk 15)`, hbars(rows.slice(0, 15).map((r) => ({ label: r.l, v: r.v })), { money: true }), { icon: 'chart' })}
+      ${repSec(`Masraf Yeri Seçilecek Satırlar <span class="cnt">${manual.length}</span>`, manual.length ? `<p class="muted" style="margin:0 0 8px;font-size:12px">Kişi listesi olmayan (doğrudan) hizmetlerin masraf yerini seçin. Hizmet Kataloğu’nda varsayılan da tanımlayabilirsiniz.</p>${miniTab([['Hizmet', (x) => esc(x.s.name)], ['Tutar', (x) => money(x.l.amount), 'r'], ['Masraf Yeri', (x) => `<select data-ln="${x.l.id}" class="isel"><option value="">${x.s.cost_center_id ? 'Varsayılan: ' + esc(ccL(x.s.cost_center_id)) : '— Seçiniz'}</option>${ccOptions(x.l.cost_center_id)}</select>`]], manual)}` : '<div class="empty" style="padding:14px">Hepsi listelerden dağıtılıyor.</div>', { icon: 'gear' })}
+      ${repSec(`${perL(per.period)} Dağılım Tablosu`, miniTab([[DIMS[st.dim][0], (r) => (r.k === '_' ? `<span class="dn">${esc(r.l)}</span>` : esc(r.l))], ['Kullanım', (r) => nTR(r.u), 'r'], ['Tutar', (r) => money(Math.round(r.v)), 'r'], ['Pay', (r) => '%' + nTR(tot ? (r.v / tot) * 100 : 0, 1), 'r']], rows), { icon: 'list', cls: 'wide' })}
+      ${repSec(`${y} Aylık ${DIMS[st.dim][0]} Dağılımı`, `<div class="tw"><table class="rtab imx"><thead><tr><th>${DIMS[st.dim][0]}</th>${ps.map((p) => `<th class="r">${perSh(p.period)}</th>`).join('')}<th class="r">Toplam</th></tr></thead><tbody>${mrows.map((r) => `<tr><td>${esc(r.l)}</td>${ps.map((p, k) => `<td class="r">${r.m[p.id] ? money(Math.round(r.m[p.id])) : '<span class="muted">—</span>'}${k && r.m[p.id] != null ? `<br><small>${dlt(r.m[p.id] || 0, r.m[ps[k - 1].id] || 0, { money: true, pct: false })}</small>` : ''}</td>`).join('')}<td class="r"><b>${money(Math.round(Object.values(r.m).reduce((a, b) => a + b, 0)))}</b></td></tr>`).join('')}</tbody></table></div>`, { icon: 'clock', cls: 'wide' })}</div>`;
+    $$('#ddim a', box).forEach((a) => (a.onclick = () => { st.dim = a.dataset.k; sessionStorage.setItem('ssy_itfd', JSON.stringify(st)); draw(); }));
+    $$('select[data-ln]', box).forEach((s) => (s.onchange = async () => { const { error } = await sb.from('itf_lines').update({ cost_center_id: s.value || null }).eq('id', s.dataset.ln); if (error) return toast(trErr(error), true); itfCache.clear(); toast('Masraf yeri kaydedildi.'); draw(); }));
+    ctx.xls = () => csvDl(`IT Fatura Dağılımı ${y}`, [[DIMS[st.dim][0], (r) => r.l], ...ps.map((p) => [perSh(p.period), (r) => numTR(r.m[p.id])]), ['Toplam', (r) => numTR(Object.values(r.m).reduce((a, b) => a + b, 0))]], mrows);
+  },
+
+  async bilet(box, { per, ctx, draw }) {
+    const d = await itfLoad(per.id, ['tickets']);
+    const T = [...d.tickets].sort((a, b) => a.kind.localeCompare(b.kind) || Number(b.amount) - Number(a.amount));
+    const items = (S.items || []).filter((w) => !w.is_deleted).sort((a, b) => b.item_no - a.item_no);
+    const sum = (k) => T.filter((t) => t.kind === k).reduce((a, t) => a + Number(t.amount), 0);
+    box.innerHTML = `<div class="kpis">${repKpi('b', 'users', 'İş Gücü', moneyK(sum('isgucu')), `<span class="muted" style="font-size:11.5px">${nTR(T.filter((t) => t.kind === 'isgucu').reduce((a, t) => a + Number(t.qty || 0), 0), 2)} adam/gün</span>`)}${repKpi('y', 'cart', '3. Parti', moneyK(sum('ucuncu')), `<span class="muted" style="font-size:11.5px">${T.filter((t) => t.kind === 'ucuncu').length} kalem</span>`)}${repKpi('g', 'cr', 'Kayda Bağlı', T.filter((t) => t.work_item_id).length + ' / ' + T.length, '')}${repKpi('r', 'task', 'Otomatik Açılan Talep', T.filter((t) => t.auto_created).length, '<span class="muted" style="font-size:11.5px">eksik bilgi görevi ile</span>')}</div>
+      <div class="filters" style="margin-top:14px"><button class="btn o" id="bsync">${ico('cr')}Talep ve İsteklerle Eşleştir</button><span class="muted" style="font-size:12px">İş gücü biletleri Ticket No ile eşleştirilir; karşılığı yoksa talep kaydı ve “eksik bilgileri tamamla” görevi açılır.</span></div>
+      ${repSec('Biletler', T.length ? `<div class="tw"><table class="rtab"><thead><tr><th>Tür</th><th>Talep No</th><th>Konu</th><th class="r">Miktar</th><th class="r">Tutar</th><th>Bağlı Kayıt</th><th>Masraf Yeri</th></tr></thead><tbody>${T.map((t) => { const w = itemById(t.work_item_id); return `<tr><td>${t.kind === 'isgucu' ? 'İş gücü' : '3. parti'}</td><td class="code">${esc(t.ticket_no || '')}</td><td>${esc(t.title || '')}${t.supplier ? `<br><small class="muted">${esc(t.supplier)}</small>` : ''}</td><td class="r">${nTR(t.qty, 2)} ${t.kind === 'isgucu' ? 'A/G' : ''}</td><td class="r">${money(t.amount)}</td>
+        <td>${w ? `${itemLink(w)}${t.auto_created ? ' <span class="tag t-bekliyor">otomatik</span>' : ''}` : ''}<select data-tw="${t.id}" class="isel" style="${w ? 'display:none' : ''}"><option value="">— Kayıt seçin</option>${items.map((x) => `<option value="${x.id}" ${x.id === t.work_item_id ? 'selected' : ''}>${esc(rc(x))} · ${esc(x.title.slice(0, 60))}</option>`).join('')}</select>${w ? ` <a class="muted" data-unl="${t.id}" title="Bağlantıyı değiştir">${ico('edit')}</a>` : ''}</td>
+        <td><select data-tc="${t.id}" class="isel"><option value="">${w ? 'Kaydın dağılımı' : '— Seçiniz'}</option>${ccOptions(t.cost_center_id)}</select></td></tr>`; }).join('')}</tbody></table></div>` : '<div class="empty">Bu dönemde bilet yok.</div>', { icon: 'list', cls: 'wide' })}`;
+    $('#bsync', box).onclick = async () => { const { data, error } = await sb.rpc('itf_sync_labor', { p_period: per.id }); if (error) return toast(trErr(error), true); itfCache.clear(); await Promise.all([loadItems(), loadActions().catch(() => {})]); toast(`${data.linked} bilet bağlandı, ${data.created} yeni talep açıldı.`); draw(); };
+    $$('[data-unl]', box).forEach((a) => (a.onclick = () => { const s = $(`select[data-tw="${a.dataset.unl}"]`, box); s.style.display = ''; a.style.display = 'none'; }));
+    $$('select[data-tw]', box).forEach((s) => (s.onchange = async () => { const { error } = await sb.from('itf_tickets').update({ work_item_id: s.value || null }).eq('id', s.dataset.tw); if (error) return toast(trErr(error), true); itfCache.clear(); toast('Kayıt bağlandı.'); draw(); }));
+    $$('select[data-tc]', box).forEach((s) => (s.onchange = async () => { const { error } = await sb.from('itf_tickets').update({ cost_center_id: s.value || null }).eq('id', s.dataset.tc); if (error) return toast(trErr(error), true); itfCache.clear(); toast('Masraf yeri kaydedildi.'); }));
+    ctx.xls = () => csvDl(`IT Fatura Biletler ${perL(per.period)}`, [['Tür', (t) => (t.kind === 'isgucu' ? 'İş gücü' : '3. parti')], ['Talep No', (t) => t.ticket_no || ''], ['Konu', (t) => t.title || ''], ['Tedarikçi', (t) => t.supplier || ''], ['Miktar', (t) => numTR(t.qty)], ['Birim Fiyat', (t) => numTR(t.unit_price)], ['Tutar', (t) => numTR(t.amount)], ['Kayıt', (t) => { const w = itemById(t.work_item_id); return w ? rc(w) : ''; }], ['Masraf Yeri', (t) => (t.cost_center_id ? ccL(t.cost_center_id) : '')]], T);
+  },
+
+  async butce(box, { pers, ctx, draw }) {
+    const st = { y: String(new Date().getFullYear() + (new Date().getMonth() >= 8 ? 1 : 0)), n: 3, inc: 0, dim: 'my', ...JSON.parse(sessionStorage.getItem('ssy_itfb') || '{}') };
+    const base = pers.slice(0, Math.max(1, +st.n));
+    const [al, cost] = await Promise.all([itfAll('itf_alloc', '*', (q) => q.in('period_id', base.map((p) => p.id))), loadCost()]);
+    const dim = DIMS[st.dim]; const keyL = (r) => dim[1](r) || ['_', 'Dağıtılamayan / masraf yeri yok'];
+    const g = {}; const at = (r) => { const [k, l] = keyL(r); return (g[k] ||= { k, l, it: 0, plan: 0, cr: 0, other: 0 }); };
+    const f = (1 + Number(st.inc || 0) / 100) * 12 / base.length;
+    al.filter((r) => !r.linked).forEach((r) => (at(r).it += Number(r.amount) * f));
+    const Y = +st.y;
+    cost.filter((r) => (r.phase === 'yillik' || (r.phase === 'planlanan' && r.cost_date && dt(r.cost_date).getFullYear() === Y))).forEach((r) => { const w = itemById(r.item_id); const k = w ? kindOf(w) : 'other'; const v = Number(r.allocated_try || 0); const o = at(r); if (r.phase === 'yillik') o.other += v; else if (k === 'plan') o.plan += v; else if (k === 'cr' || k === 'talep') o.cr += v; else o.other += v; });
+    const rows = Object.values(g).map((r) => ({ ...r, t: r.it + r.plan + r.cr + r.other })).filter((r) => r.t > 0.5).sort((a, b) => (a.k === '_') - (b.k === '_') || b.t - a.t);
+    const T = rows.reduce((a, r) => ({ it: a.it + r.it, plan: a.plan + r.plan, cr: a.cr + r.cr, other: a.other + r.other, t: a.t + r.t }), { it: 0, plan: 0, cr: 0, other: 0, t: 0 });
+    box.innerHTML = `<div class="filters"><label class="muted" style="font-size:12.5px">Bütçe yılı</label><select id="by">${[0, 1, 2].map((k) => new Date().getFullYear() + k).map((y) => `<option ${String(y) === st.y ? 'selected' : ''}>${y}</option>`).join('')}</select>
+      <label class="muted" style="font-size:12.5px">IT faturası için son</label><select id="bn">${[1, 3, 6, 12].map((n) => `<option value="${n}" ${+st.n === n ? 'selected' : ''}>${n} ay ortalaması</option>`).join('')}</select>
+      <label class="muted" style="font-size:12.5px">Beklenen fiyat artışı %</label><input id="binc" type="number" step="1" value="${esc(st.inc)}" style="width:90px">
+      <div class="seg" id="bdim">${Object.entries(DIMS).map(([k, v]) => `<a data-k="${k}" class="${k === st.dim ? 'on' : ''}">${v[0]}</a>`).join('')}</div></div>
+      <div class="kpis">${repKpi('r', 'money', `${st.y} Toplam IT Bütçesi`, moneyK(T.t), '')}${repKpi('b', 'chart', 'Aylık IT Faturası (yıllık)', moneyK(T.it), `<span class="muted" style="font-size:11.5px">${base.length} ay ort. × 12${+st.inc ? ` · +%${st.inc}` : ''}</span>`)}${repKpi('y', 'folder', 'Projeler', moneyK(T.plan), '<span class="muted" style="font-size:11.5px">planlanan</span>')}${repKpi('g', 'cr', 'Talepler + Bakım', moneyK(T.cr + T.other), '<span class="muted" style="font-size:11.5px">donanım, lisans, geliştirme, bakım</span>')}</div>
+      <div class="rgrid" style="margin-top:14px">${repSec(`${st.y} Bütçe Tahmini · ${dim[0]} Bazında`, miniTab([[dim[0], (r) => (r.k === '_' ? `<span class="dn">${esc(r.l)}</span>` : esc(r.l))], ['IT Faturası', (r) => money(Math.round(r.it)), 'r'], ['Projeler', (r) => money(Math.round(r.plan)), 'r'], ['Talepler', (r) => money(Math.round(r.cr)), 'r'], ['Bakım / Diğer', (r) => money(Math.round(r.other)), 'r'], ['Toplam', (r) => `<b>${money(Math.round(r.t))}</b>`, 'r'], ['Pay', (r) => '%' + nTR(T.t ? (r.t / T.t) * 100 : 0, 1), 'r']], [...rows, { k: 'T', l: 'TOPLAM', ...T }], 'Tahmin için veri yok.'), { icon: 'list', cls: 'wide' })}
+      ${repSec('Nasıl hesaplanır?', `<ul class="muted" style="font-size:12.5px;line-height:1.7;margin:0;padding-left:18px"><li><b>IT faturası:</b> seçilen son dönemlerin masraf yeri dağılımının aylık ortalaması × 12 × (1 + artış %). Talep/projeye bağlanmış iş gücü biletleri burada sayılmaz (çift sayım olmasın diye talep tarafında sayılır).</li><li><b>Projeler / Talepler:</b> ${st.y} yılına tarihli planlanan maliyetler (talep kalemleri, geliştirme tahminleri) ve kayıtların masraf dağılımı.</li><li><b>Bakım:</b> sistem ve lisansların yıllık bakım bedelleri.</li><li>Masraf yeri seçilmemiş tutarlar “Dağıtılamayan” satırındadır.</li></ul>`, { icon: 'eye', cls: 'wide' })}</div>`;
+    const save = () => sessionStorage.setItem('ssy_itfb', JSON.stringify(st));
+    $('#by', box).onchange = (e) => { st.y = e.target.value; save(); draw(); };
+    $('#bn', box).onchange = (e) => { st.n = +e.target.value; save(); draw(); };
+    $('#binc', box).onchange = (e) => { st.inc = Number(e.target.value) || 0; save(); draw(); };
+    $$('#bdim a', box).forEach((a) => (a.onclick = () => { st.dim = a.dataset.k; save(); draw(); }));
+    ctx.xls = () => csvDl(`IT Bütçe Tahmini ${st.y}`, [[dim[0], (r) => r.l], ['IT Faturası', (r) => numTR(r.it)], ['Projeler', (r) => numTR(r.plan)], ['Talepler', (r) => numTR(r.cr)], ['Bakım / Diğer', (r) => numTR(r.other)], ['Toplam', (r) => numTR(r.t)]], [...rows, { l: 'TOPLAM', ...T }]);
+  },
+
+  async hizmet(box, { ctx, draw }) {
+    const L = S.itfSvc;
+    box.innerHTML = repSec(`Hizmet Kataloğu <span class="cnt">${L.length}</span>`, `<p class="muted" style="margin:0 0 10px;font-size:12.5px">Her hizmetin maliyetinin neye göre dağıtılacağını belirler. Fatura ekinden otomatik oluşturulur; gerekirse burada değiştirin. Kişi listesi olmayan hizmetler için varsayılan masraf yeri seçebilirsiniz.</p>
+      ${miniTab([['S.No', (s) => s.sno ?? ''], ['Hizmet', (s) => `${esc(s.name)}<br><small class="muted">${esc(s.service_group || '')} · ${esc(s.unit || '')}</small>`], ['Dağıtım Esası', (s) => `<select data-b="${s.id}" class="isel">${opts(ITF_BASIS, s.basis)}</select>`], ['Liste', (s) => `<select data-l="${s.id}" class="isel"><option value="">—</option>${opts(ITF_LISTS, s.list_code || '')}</select>`], ['Varsayılan Masraf Yeri', (s) => `<select data-c="${s.id}" class="isel"><option value="">—</option>${ccOptions(s.cost_center_id)}</select>`]], L, 'Henüz hizmet yok; fatura ekini yükleyin.')}`, { icon: 'gear' });
+    const up = async (id, v) => { const { error } = await sb.from('itf_services').update(v).eq('id', id); if (error) return toast(trErr(error), true); await itfServices(); itfCache.clear(); toast('Kaydedildi.'); };
+    $$('select[data-b]', box).forEach((s) => (s.onchange = () => up(s.dataset.b, { basis: s.value })));
+    $$('select[data-l]', box).forEach((s) => (s.onchange = () => up(s.dataset.l, { list_code: s.value || null })));
+    $$('select[data-c]', box).forEach((s) => (s.onchange = () => up(s.dataset.c, { cost_center_id: s.value || null })));
+    ctx.xls = () => csvDl('IT Hizmet Kataloğu', [['S.No', (s) => s.sno ?? ''], ['Hizmet', (s) => s.name], ['Grup', (s) => s.service_group || ''], ['Birim', (s) => s.unit || ''], ['Dağıtım Esası', (s) => ITF_BASIS[s.basis]], ['Liste', (s) => s.list_code || ''], ['Varsayılan Masraf Yeri', (s) => (s.cost_center_id ? ccL(s.cost_center_id) : '')]], L);
+  },
+};
+
 
 // ---------------------------------------------------------------- KİŞİ EKLE
 function personForm(after) {

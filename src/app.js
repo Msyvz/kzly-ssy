@@ -1,6 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { parseMail } from './mail.js';
 import { readXlsx, xlDate } from './xlsx.js';
+import { logo, IMG } from './brand.js';
 
 // ---------------------------------------------------------------- ayarlar
 const SUPABASE_URL = 'https://wjuzgxgezhzplmzbywtm.supabase.co';
@@ -11,7 +12,7 @@ window.__sb = sb;
 // ---------------------------------------------------------------- sözlükler
 const TYPES = { proje: 'Proje', gorev: 'Görev', cr: 'Talep / İstek', talep: 'Satın Alma', surec: 'Süreç' };
 const STATUS = { yapilacak: 'Yapılacak', devam: 'Devam Ediyor', test: 'Testte', bekliyor: 'Bekliyor', tamamlandi: 'Tamamlandı', iptal: 'İptal' };
-const STATUS_COLOR = { devam: '#C8102E', test: '#1F3A68', bekliyor: '#E8A317', tamamlandi: '#2E9E5B', yapilacak: '#C9CED6', iptal: '#8A91A0' };
+const STATUS_COLOR = { devam: '#E01A22', test: '#1F3A68', bekliyor: '#E8A317', tamamlandi: '#2E9E5B', yapilacak: '#C9CED6', iptal: '#8A91A0' };
 const PRIO = { kritik: 'Kritik', yuksek: 'Yüksek', orta: 'Orta', dusuk: 'Düşük' };
 const WAIT = { yok: 'Kimse', biz: 'Biz (ekip)', tedarikci: 'Tedarikçi', musteri: 'Müşteri / Birim', onay: 'Onay' };
 const NOTE_T = { guncelleme: 'Güncelleme', tikanma: 'Tıkanma', cozum: 'Çözüm' };
@@ -164,10 +165,7 @@ async function loadRefs() {
   ]);
   S.profiles = p.data || []; S.companies = c.data || []; S.vendors = v.data || [];
   S.pmap = Object.fromEntries(S.profiles.map((x) => [x.id, x]));
-  await Promise.all([loadActions().catch(() => {}), loadContracts().catch(() => {})]);
-  await loadCatalog().catch(() => {});
-  await loadCC().catch(() => {});
-  const tk = await sb.from('change_requests').select('ticket_no').limit(1);
+  const [, , , , tk] = await Promise.all([loadActions().catch(() => {}), loadContracts().catch(() => {}), loadCatalog().catch(() => {}), loadCC().catch(() => {}), sb.from('change_requests').select('ticket_no').limit(1)]);
   S.ticketReady = !tk.error;
 }
 async function loadActions() {
@@ -210,20 +208,22 @@ const MENU = [
   ['users', 'Kullanıcılar', '#/kullanicilar', 'admin'],
 ];
 
+const isDark = () => document.documentElement.dataset.theme === 'dark';
+function setTheme(t) { if (t === 'dark') document.documentElement.dataset.theme = 'dark'; else delete document.documentElement.dataset.theme; try { localStorage.setItem('ssy_theme', t); } catch (e) {} }
 function shell() {
   const me = S.me;
   ROOT().innerHTML = `
   <div class="app">
     <header class="topbar">
       <button class="hamb" id="hamb" aria-label="Menü">${ico('menu')}</button>
-      <a class="brand" href="#/"><span class="logo">KL</span><b>Kızılay<br>Lojistik</b></a>
+      <a class="brand" href="#/" title="Ana Sayfa">${logo('lg-w')}</a>
       <div class="tb-title">Sistem ve Süreç Yönetimi</div>
       <span class="sp"></span>
       <div class="nbell"><button class="nbtn" id="nbtn" aria-label="Bildirimler" title="Bildirimler">${ico('bell')}<span class="nb" id="nbn" style="display:none"></span></button><div class="npanel" id="npanel"></div></div>
       <div class="user" id="user"><span class="av">${esc(initials(me.full_name || me.email))}</span>
         <div><b>${esc(me.full_name || me.email)}</b><small>${ROLES[me.role] || 'Ekip Üyesi'}</small></div>
         <span class="chev">${ico('down')}</span>
-        <div class="umenu" id="umenu"><div style="padding:8px 10px;font-size:12px" class="muted">${esc(me.email)}</div><a id="logout">${ico('out')}Çıkış Yap</a></div>
+        <div class="umenu" id="umenu"><div style="padding:8px 10px;font-size:12px" class="muted">${esc(me.email)}</div><a id="theme">${ico('moon')}<span id="themeL">${isDark() ? 'Açık Tema' : 'Karanlık Tema'}</span></a><a id="logout">${ico('out')}Çıkış Yap</a></div>
       </div>
     </header>
     <nav class="side" id="side"></nav>
@@ -241,24 +241,41 @@ function shell() {
   const close = () => { side.classList.remove('open'); dbg.classList.remove('open'); };
   $('#hamb').onclick = () => { side.classList.add('open'); dbg.classList.add('open'); };
   dbg.onclick = close;
-  side.onclick = (e) => { if (e.target.closest('a')) close(); };
+  side.onclick = (e) => {
+    const fv = e.target.closest('[data-fav]');
+    if (fv) { e.preventDefault(); e.stopPropagation(); const f = lsJ('ssy_favs', []), k = fv.dataset.fav; lsS('ssy_favs', f.includes(k) ? f.filter((x) => x !== k) : [...f, k]); renderSide(); return; }
+    const gb = e.target.closest('[data-grp]');
+    if (gb) { const c = lsJ('ssy_side_closed', []), k = gb.dataset.grp; lsS('ssy_side_closed', c.includes(k) ? c.filter((x) => x !== k) : [...c, k]); renderSide(); return; }
+    if (e.target.closest('a')) close();
+  };
   $('#user').onclick = (e) => { e.stopPropagation(); $('#umenu').classList.toggle('open'); };
   initNotifs();
   document.addEventListener('click', () => $('#umenu')?.classList.remove('open'));
+  $('#theme').onclick = (e) => { e.stopPropagation(); setTheme(isDark() ? 'light' : 'dark'); $('#themeL').textContent = isDark() ? 'Açık Tema' : 'Karanlık Tema'; const m = $('#main'); if (m) renderCharts(m); };
   $('#logout').onclick = async () => { await sb.auth.signOut(); location.hash = '#/'; boot(); };
 }
 
+const lsJ = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) || d; } catch (e) { return d; } };
+const lsS = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
 function renderSide() {
   const h = location.hash || '#/';
   const blocked = (S.items || []).filter((w) => OPEN(w) && w.is_blocked && PLAN_TYPES.includes(w.item_type)).length;
   const ctrN = (S.contracts || []).filter(ctrNeed).length;
-  $('#side').innerHTML = MENU.filter((m) => (m[3] !== 'admin' || isAdmin()) && (m[3] !== 'mgr' || isManager())).map((m) => {
-    if (m[0] === 'grp') return `<div class="grp">${m[1]}</div>`;
-    const on = m[2] === '#/' ? h === '#/' || h === '' || h.startsWith('#/?') : m[2] === '#/tedarikciler' ? h.startsWith('#/tedarikci') : h === m[2] || (m[2] === '#/kayitlar' && h.startsWith('#/kayitlar') && !/tur=(cr|talep|hepsi)/.test(h)) || (h.startsWith(m[2]) && m[2] !== '#/kayitlar');
-    const mineN = myOpenActions().filter((a) => a.action_type === 'onay' || actLate(a) || (a.due_date && dt(a.due_date) <= today())).length;
-    const badge = m[3] === 'mine' && mineN ? `<span class="n" title="Bugün / gecikmiş aksiyon ve bekleyen onay">${mineN}</span>` : m[3] === 'blocked' && blocked ? `<span class="n" title="Tıkalı kayıt">${blocked}</span>` : m[3] === 'ctr' && ctrN ? `<span class="n" title="30 gün içinde fesih / yenileme kararı gereken sözleşme">${ctrN}</span>` : m[2].startsWith('#/yakinda') ? '<span class="soon">yakında</span>' : '';
-    return `<a href="${m[2]}" class="${on ? 'on' : ''}">${ico(m[0])}${m[1]}${badge}</a>`;
-  }).join('');
+  const mineN = myOpenActions().filter((a) => a.action_type === 'onay' || actLate(a) || (a.due_date && dt(a.due_date) <= today())).length;
+  const vis = MENU.filter((m) => (m[3] !== 'admin' || isAdmin()) && (m[3] !== 'mgr' || isManager()));
+  const isOn = (m) => m[2] === '#/' ? h === '#/' || h === '' || h.startsWith('#/?') : m[2] === '#/tedarikciler' ? h.startsWith('#/tedarikci') : h === m[2] || (m[2] === '#/kayitlar' && h.startsWith('#/kayitlar') && !/tur=(cr|talep|hepsi)/.test(h)) || (h.startsWith(m[2]) && m[2] !== '#/kayitlar');
+  const badge = (m) => m[3] === 'mine' && mineN ? `<span class="n" title="Bugün / gecikmiş aksiyon ve bekleyen onay">${mineN}</span>` : m[3] === 'blocked' && blocked ? `<span class="n" title="Tıkalı kayıt">${blocked}</span>` : m[3] === 'ctr' && ctrN ? `<span class="n" title="30 gün içinde fesih / yenileme kararı gereken sözleşme">${ctrN}</span>` : '';
+  const favs = lsJ('ssy_favs', []), closed = lsJ('ssy_side_closed', []);
+  const link = (m) => { const f = favs.includes(m[2]); return `<a href="${m[2]}" class="${isOn(m) ? 'on' : ''}">${ico(m[0])}<span class="sl">${m[1]}</span>${badge(m)}<span class="fav ${f ? 'is' : ''}" data-fav="${m[2]}" role="button" title="${f ? 'Favorilerden çıkar' : 'Favorilere ekle'}">${ico('star')}</span></a>`; };
+  const groups = []; let g = null;
+  vis.forEach((m) => { if (m[0] === 'grp') { g = { name: m[1], items: [] }; groups.push(g); } else g.items.push(m); });
+  const favItems = favs.map((f) => vis.find((m) => m[2] === f)).filter(Boolean);
+  let html = favItems.length ? `<div class="grp fixed">${ico('star')}Favoriler</div><div class="gi">${favItems.map(link).join('')}</div>` : '';
+  groups.forEach((gr) => {
+    const hasOn = gr.items.some(isOn), shut = closed.includes(gr.name) && !hasOn;
+    html += `<button type="button" class="grp tg ${shut ? 'shut' : ''}" data-grp="${esc(gr.name)}" aria-expanded="${!shut}">${gr.name}${ico('down')}</button><div class="gi ${shut ? 'off' : ''}">${gr.items.map(link).join('')}</div>`;
+  });
+  $('#side').innerHTML = html;
   $$('.tabbar a[data-t]').forEach((a) => a.classList.toggle('on', a.getAttribute('href') === h || (a.dataset.t === 'home' && (h === '#/' || h === ''))));
 }
 
@@ -270,7 +287,7 @@ async function route() {
   const q = new URLSearchParams(qs || '');
   const main = $('#main');
   $('#side')?.classList.remove('open'); $('#dbg')?.classList.remove('open');
-  main.innerHTML = '<div class="loading">Yükleniyor…</div>';
+  main.innerHTML = skel();
   window.scrollTo(0, 0);
   try {
     if (path === '/' || path === '') await viewHome(main, q);
@@ -305,20 +322,17 @@ async function route() {
 window.addEventListener('hashchange', () => { document.querySelectorAll('.modal-bg').forEach((m) => m.remove()); route(); });
 
 // ---------------------------------------------------------------- ortak parçalar
+// boş ekran: görsel + açıklama + yönlendirme
+const emptyH = (msg, o = {}) => `<div class="empty big">${o.img === false ? '' : `<img class="eimg dimg" src="${IMG[o.img || 'container']}" alt="" loading="lazy">`}<b>${msg}</b>${o.sub ? `<p>${o.sub}</p>` : ''}${o.cta ? `<div class="ecta">${o.cta}</div>` : ''}</div>`;
+// yükleme iskeleti: içerik gelene kadar sayfanın şeklini gösterir
+const skel = (k = 4, noHead) => `<div class="skel" aria-busy="true" aria-label="Yükleniyor">${noHead ? '' : '<div class="sk sk-h"></div><div class="sk sk-p"></div>'}<div class="sk-k">${'<div class="sk sk-c"></div>'.repeat(k)}</div><div class="sk-r"><div class="sk sk-b"></div><div class="sk sk-b"></div></div></div>`;
 const tagS = (s) => `<span class="tag t-${s}">${STATUS[s] || s}</span>`;
 const tagP = (p) => `<span class="pr p-${p}">${PRIO[p] || p}</span>`;
 const whoH = (id, short) => { const n = pname(id); return `<div class="who"><span class="av s">${esc(initials(n))}</span>${esc(short ? n.split(' ')[0] + (n.split(' ')[1] ? ' ' + n.split(' ')[1][0] + '.' : '') : n)}</div>`; };
 const lockH = (w) => (w.is_blocked && OPEN(w) ? `<span class="lock">${ico('lock')}${esc(WAIT[w.waiting_on] || '')} · ${daysSince(w.blocked_since)} gün</span>` : '');
 
 function heroArt() {
-  return `<svg class="art" viewBox="0 0 600 200" preserveAspectRatio="xMaxYMid slice" aria-hidden="true">
-    <defs><linearGradient id="g1" x1="0" x2="1"><stop offset="0" stop-color="#FBE3E6" stop-opacity="0"/><stop offset="1" stop-color="#F6C9CF"/></linearGradient></defs>
-    <rect width="600" height="200" fill="url(#g1)"/>
-    <path d="M120 200 C 260 120, 420 160, 600 90 L600 200Z" fill="#C8102E" opacity=".9"/>
-    <path d="M200 200 C 330 150, 470 175, 600 130 L600 200Z" fill="#A50D25"/>
-    <g transform="translate(330,92)"><rect width="150" height="56" rx="6" fill="#fff"/><rect x="150" y="18" width="46" height="38" rx="6" fill="#fff"/><rect x="160" y="24" width="24" height="14" rx="3" fill="#CFE0F2"/><rect x="10" y="12" width="70" height="8" rx="3" fill="#C8102E"/><rect x="10" y="26" width="46" height="6" rx="3" fill="#E7B8BF"/><circle cx="30" cy="60" r="11" fill="#333"/><circle cx="120" cy="60" r="11" fill="#333"/><circle cx="178" cy="60" r="11" fill="#333"/></g>
-    <path d="M455 40 l60 -14 l6 5 l-40 14 l-6 16 l-6 2 l2 -15 l-20 6 l-4 6 l-4 1 l1 -9z" fill="#fff" opacity=".95"/>
-  </svg>`;
+  return `<div class="art" aria-hidden="true"><img class="a1" src="${IMG.container}" alt="" loading="lazy"><img class="a2" src="${IMG.forklift}" alt="" loading="lazy"></div>`;
 }
 
 // ---------------------------------------------------------------- ANA SAYFA (3 ayrı pano)
@@ -328,7 +342,7 @@ function donutH(parts, emptyHtml) {
   if (!total) return emptyHtml || '<div class="empty">Henüz kayıt yok.</div>';
   let off = 25, arcs = '';
   parts.forEach(([, n, c]) => { if (!n) return; const pct = (n / total) * 100; arcs += `<circle cx="21" cy="21" r="15.9" fill="none" stroke="${c}" stroke-width="6" stroke-dasharray="${pct} ${100 - pct}" stroke-dashoffset="${off}"/>`; off -= pct; });
-  return `<div class="donut"><svg width="150" height="150" viewBox="0 0 42 42"><circle cx="21" cy="21" r="15.9" fill="none" stroke="#EEF0F3" stroke-width="6"/>${arcs}<text x="21" y="19.5" text-anchor="middle" font-size="3.2" fill="#6B7383">Toplam</text><text x="21" y="25" text-anchor="middle" font-size="6" font-weight="700" fill="#1B2230">${total}</text></svg>
+  return `<div class="donut"><svg width="150" height="150" viewBox="0 0 42 42"><circle cx="21" cy="21" r="15.9" fill="none" style="stroke:var(--soft2)" stroke-width="6"/>${arcs}<text x="21" y="19.5" text-anchor="middle" font-size="3.2" style="fill:var(--mute)">Toplam</text><text x="21" y="25" text-anchor="middle" font-size="6" font-weight="700" style="fill:var(--ink)">${total}</text></svg>
     <div class="legend">${parts.map(([l, n, c, href]) => `<div>${href ? `<a href="${href}">` : ''}<span class="sq" style="background:${c}"></span>${esc(l)} (${n})${href ? '</a>' : ''}</div>`).join('')}</div></div>`;
 }
 const barsH = (list, fmt = (n) => n, color) => { const mx = Math.max(1, ...list.map((x) => x[1])); return list.length ? list.map(([l, n, href]) => { const r = n / mx; return `<div class="bar ${fmt !== barsH.id ? 'wide' : ''}">${href ? `<a href="${href}" title="${esc(l)}">${esc(l)}</a>` : `<span title="${esc(l)}">${esc(l)}</span>`}<i><u style="width:${r * 100}%;background:${color || (r > 0.8 ? 'var(--red)' : r > 0.5 ? 'var(--amber)' : 'var(--green)')}"></u></i><b>${fmt(n)}</b></div>`; }).join('') : '<div class="empty">Kayıt yok</div>'; };
@@ -420,7 +434,7 @@ function homePlans(box, items) {
   </div>
   <div class="card" style="margin-top:14px">
     <div class="ch">${ico('list')}Son Güncellenen Projeler ve Planlar <a class="more" href="#/kayitlar">Tümünü Gör</a></div>
-    ${recent.length ? tableH(recent, 'recent') : '<div class="empty">Henüz kayıt yok.<br><br><a class="btn" href="#/yeni">' + ico('plus') + 'İlk projeyi oluştur</a></div>'}
+    ${recent.length ? tableH(recent, 'recent') : emptyH('Henüz kayıt yok', { sub: 'İlk projenizi ya da planınızı oluşturarak başlayın.', cta: `<a class="btn" href="#/yeni">${ico('plus')}İlk projeyi oluştur</a>` })}
   </div>`;
   $$('#ltabs a').forEach((a) => (a.onclick = () => { $$('#ltabs a').forEach((x) => x.classList.toggle('on', x === a)); $('#lbars').innerHTML = barsH(loadBy(a.dataset.k === 'open' ? open : late)); }));
   bindRows(box);
@@ -456,7 +470,7 @@ async function homeCR(box, items) {
   </div>
   <div class="card" style="margin-top:14px">
     <div class="ch">${ico('cr')}Son Güncellenen Talep ve İstekler <a class="more" href="#/kayitlar?tur=cr">Tümünü Gör</a></div>
-    ${recent.length ? tableH(recent, 'recent') : '<div class="empty">Henüz talep yok.<br><br><a class="btn" href="#/yeni?tur=cr">' + ico('plus') + 'Yeni Talep / İstek</a></div>'}
+    ${recent.length ? tableH(recent, 'recent') : emptyH('Henüz talep yok', { img: 'forklift', sub: 'Birimlerden gelen talep ve istekleri buradan takip edebilirsiniz.', cta: `<a class="btn" href="#/yeni?tur=cr">${ico('plus')}Yeni Talep / İstek</a>` })}
   </div>`;
   bindRows(box);
 }
@@ -482,7 +496,7 @@ function homeActions(box) {
     ${kpiH('#/aksiyonlar', 'g', 'check', 'Bu Ay Tamamlanan', doneM.length, doneM.length ? `<span class="tag t-tamamlandi">%${Math.round((onTime / doneM.length) * 100)} zamanında</span>` : '<span class="muted" style="font-size:11.5px">Henüz yok</span>')}
   </div>
   <div class="row3">
-    <div class="card"><div class="ch">Aksiyonların Durumu</div>${donutH([['Gecikmiş', late.length, '#C8102E'], ['Bu hafta bitecek', week.length, '#E8A317'], ['Açık (zamanı var)', rest.length, '#1F3A68'], ['Tamamlandı', A.filter((a) => a.status === 'tamamlandi').length, '#2E9E5B'], ['İptal', A.filter((a) => a.status === 'iptal').length, '#8A91A0']], '<div class="empty">Henüz aksiyon yok.</div>')}</div>
+    <div class="card"><div class="ch">Aksiyonların Durumu</div>${donutH([['Gecikmiş', late.length, '#E01A22'], ['Bu hafta bitecek', week.length, '#E8A317'], ['Açık (zamanı var)', rest.length, '#1F3A68'], ['Tamamlandı', A.filter((a) => a.status === 'tamamlandi').length, '#2E9E5B'], ['İptal', A.filter((a) => a.status === 'iptal').length, '#8A91A0']], '<div class="empty">Henüz aksiyon yok.</div>')}</div>
     <div class="card"><div class="ch">${ico('right')}Türlere Göre (açık)</div>${barsH(byType, barsH.id, 'var(--navy)')}</div>
     <div class="card"><div class="ch">Kişilere Göre Yük</div>
       <div class="tabs" id="atabs"><a class="on" data-k="open">Açık</a><a data-k="late">Geciken</a></div>
@@ -645,7 +659,7 @@ async function viewList(main, q) {
     $$('#chips .chip').forEach((c) => (c.onclick = () => { f.hizli = c.dataset.k; draw(); }));
     shown = b.filter(quick[f.hizli]);
     $('#cnt').textContent = `${shown.length} kayıt`;
-    $('#lst').innerHTML = shown.length ? tableH(shown, tur === 'cr' ? 'cr' : 'list') : `<div class="empty">Bu filtrelere uyan kayıt yok.</div>`;
+    $('#lst').innerHTML = shown.length ? tableH(shown, tur === 'cr' ? 'cr' : 'list') : emptyH('Bu filtrelere uyan kayıt yok', { img: 'forklift', sub: 'Arama metnini veya seçili filtreleri değiştirmeyi deneyin.' });
     bindRows($('#lst'));
   };
   $('#fq').oninput = (e) => { f.q = e.target.value.trim(); draw(); };
@@ -1287,7 +1301,7 @@ async function viewActions(main, q) {
     $('#acnt').textContent = `${shown.length} aksiyon`;
     const sk = { no: (a) => a.ref_code || '', tur: (a) => ACT_T[a.action_type], ad: (a) => a.title, kayit: (a) => { const w = itemById(a.work_item_id); return w ? rc(w) : '~'; }, kisi: (a) => pname(a.assignee_id), atayan: (a) => pname(a.created_by), tarih: (a) => a.due_date || '9999', durum: (a) => a.status };
     shown.sort((x, y) => { const c = String(sk[f.sort](x)).localeCompare(String(sk[f.sort](y)), 'tr', { numeric: true }); return f.dir * c || String(x.due_date || '9999').localeCompare(String(y.due_date || '9999')); });
-    $('#alst').innerHTML = shown.length ? actTable(shown, f) : '<div class="empty">Bu filtrelere uyan aksiyon yok.</div>';
+    $('#alst').innerHTML = shown.length ? actTable(shown, f) : emptyH('Bu filtrelere uyan aksiyon yok', { img: 'worker', sub: 'Durum veya kişi filtresini değiştirmeyi deneyin.' });
     $$('#alst th[data-s]').forEach((th) => (th.onclick = () => { f.dir = f.sort === th.dataset.s ? -f.dir : 1; f.sort = th.dataset.s; draw(); }));
     bindActs($('#alst'), async () => { await loadActions(); draw(); renderSide(); });
   };
@@ -1348,7 +1362,7 @@ async function viewMine(main) {
     <div>
       ${approvals.length ? `<div class="card" style="margin-bottom:14px;border-color:#F3D48A"><div class="ch">${ico('shield')}Onayımı Bekleyenler</div><div id="aprs">${approvals.map((a) => actRow(a)).join('')}</div></div>` : ''}
       <div class="card"><div class="ch">${ico('task')}Aksiyonlarım</div>
-        ${groups.length ? groups.map(([g, arr]) => `<div class="grp-h ${g === 'Gecikmiş' ? 'late' : ''}">${g} <span>${arr.length}</span></div>${arr.map((a) => actRow(a)).join('')}`).join('') : `<div class="empty">Açık aksiyonunuz yok. ${ico('check')}</div>`}
+        ${groups.length ? groups.map(([g, arr]) => `<div class="grp-h ${g === 'Gecikmiş' ? 'late' : ''}">${g} <span>${arr.length}</span></div>${arr.map((a) => actRow(a)).join('')}`).join('') : emptyH('Açık aksiyonunuz yok', { img: 'worker', sub: 'Size atanmış bekleyen bir iş bulunmuyor.' })}
         ${doneRecent.length ? `<details class="donebox"><summary>Son 14 günde tamamlananlar (${doneRecent.length})</summary>${doneRecent.map((a) => actRow(a)).join('')}</details>` : ''}
       </div>
     </div>
@@ -2997,17 +3011,20 @@ const tickF = (v, money) => (money ? (v >= 1e6 ? nTR(v / 1e6, 1) + ' mn' : v >= 
 const tipA = (s) => esc(s).replace(/\n/g, '&#10;');
 function colSvg(cats, series, o, W) {
   const H = o.h || (W < 500 ? 190 : 220), L = 40, R = 6, T = 12, B = 24;
-  const max = niceMax(Math.max(0, ...cats.flatMap((c) => c.vals)));
-  const pw = W - L - R, ph = H - T - B, band = pw / Math.max(1, cats.length), n = series.length;
-  const bw = Math.max(4, Math.min(24, (band - 12 - (n - 1) * 2) / n));
+  const st = !!o.stack, sum = (c) => c.vals.reduce((a, v) => a + (Number(v) || 0), 0);
+  const max = niceMax(Math.max(0, ...(st ? cats.map(sum) : cats.flatMap((c) => c.vals)), o.avg || 0));
+  const pw = W - L - R, ph = H - T - B, band = pw / Math.max(1, cats.length), n = st ? 1 : series.length;
+  const bw = st ? Math.max(6, Math.min(40, band - 12)) : Math.max(4, Math.min(24, (band - 12 - (n - 1) * 2) / n));
+  const seg = (x, v0, v1, top) => { if (!(v1 > v0)) return ''; const yb = y(v0), yt = y(v1), r = top ? Math.min(4, yb - yt, bw / 2) : 0; return `M${x},${yb}V${yt + r}Q${x},${yt} ${x + r},${yt}H${x + bw - r}Q${x + bw},${yt} ${x + bw},${yt + r}V${yb}Z`; };
+  const stackP = (x, c) => { let acc = 0; const last = c.vals.reduce((k, v, j) => (v > 0 ? j : k), -1); return series.map((s2, j) => { const v = Number(c.vals[j]) || 0, d = seg(x, acc, acc + v, j === last); acc += v; return d ? `<path d="${d}" fill="${s2.color}"/>` : ''; }).join(''); };
   const y = (v) => T + ph - (v / max) * ph;
   const ticks = [0, 1, 2, 3, 4].map((i) => (max / 4) * i);
   const skip = Math.max(1, Math.ceil(cats.length / Math.max(2, Math.floor(pw / 44))));
   const bar = (x, v) => { const h = Math.max(0, ph * (v / max)), y0 = T + ph; if (!v) return ''; const r = Math.min(4, h, bw / 2); return `M${x},${y0}V${y0 - h + r}Q${x},${y0 - h} ${x + r},${y0 - h}H${x + bw - r}Q${x + bw},${y0 - h} ${x + bw},${y0 - h + r}V${y0}Z`; };
   const svg = `<svg class="cc" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(o.title || '')}">
     ${ticks.map((t) => `<line x1="${L}" x2="${W - R}" y1="${y(t)}" y2="${y(t)}" class="gl"/><text x="${L - 6}" y="${y(t) + 4}" class="tk" text-anchor="end">${tickF(t, o.money)}</text>`).join('')}
-    ${cats.map((c, i) => { const x0 = L + band * i + (band - (n * bw + (n - 1) * 2)) / 2; return `<g class="hov" data-tip="${tipA(c.tip || `${c.label}\n` + series.map((s, j) => `${s.name}: ${o.money ? money(Math.round(c.vals[j])) : nTR(c.vals[j])}`).join('\n'))}"><rect x="${L + band * i}" y="${T}" width="${band}" height="${ph}" class="hit"/>${series.map((s, j) => `<path d="${bar(x0 + j * (bw + 2), c.vals[j])}" fill="${s.color}"/>`).join('')}</g>${(cats.length - 1 - i) % skip === 0 ? `<text x="${L + band * i + band / 2}" y="${H - 6}" class="tk" text-anchor="middle">${esc(c.label)}</text>` : ''}`; }).join('')}
-    <line x1="${L}" x2="${W - R}" y1="${T + ph}" y2="${T + ph}" class="ax"/></svg>`;
+    ${cats.map((c, i) => { const x0 = L + band * i + (band - (n * bw + (n - 1) * 2)) / 2; return `<g class="hov" data-tip="${tipA(c.tip || `${c.label}\n` + series.map((s, j) => `${s.name}: ${o.money ? money(Math.round(c.vals[j])) : nTR(c.vals[j])}`).join('\n'))}"><rect x="${L + band * i}" y="${T}" width="${band}" height="${ph}" class="hit"/>${st ? stackP(x0, c) : series.map((s, j) => `<path d="${bar(x0 + j * (bw + 2), c.vals[j])}" fill="${s.color}"/>`).join('')}</g>${(cats.length - 1 - i) % skip === 0 ? `<text x="${L + band * i + band / 2}" y="${H - 6}" class="tk" text-anchor="middle">${esc(c.label)}</text>` : ''}`; }).join('')}
+    <line x1="${L}" x2="${W - R}" y1="${T + ph}" y2="${T + ph}" class="ax"/>${o.avg ? `<line x1="${L}" x2="${W - R}" y1="${y(o.avg)}" y2="${y(o.avg)}" class="avg"/><text x="${W - R - 4}" y="${y(o.avg) - 5}" class="tk avgt" text-anchor="end">ort. ${tickF(o.avg, o.money)}</text>` : ''}</svg>`;
   return svg;
 }
 const CC = new Map(); let ccSeq = 0;
@@ -3016,18 +3033,19 @@ function colChart(cats, series, o = {}) {
   const lgd = n > 1 ? `<div class="lgd">${series.map((s) => `<span><i style="background:${s.color}"></i>${esc(s.name)}</span>`).join('')}</div>` : '';
   const tv = `<details class="tv"><summary>Tablo olarak göster</summary><div class="tw"><table><thead><tr><th>${esc(o.catName || 'Ay')}</th>${series.map((s) => `<th class="r">${esc(s.name)}</th>`).join('')}</tr></thead><tbody>${cats.map((c) => `<tr><td>${esc(c.full || c.label)}</td>${c.vals.map((v) => `<td class="r">${o.money ? money(Math.round(v)) : nTR(v)}</td>`).join('')}</tr>`).join('')}</tbody></table></div></details>`;
   const id = 'cc' + (++ccSeq); CC.set(id, { cats, series, o });
-  return `<div class="chart">${lgd}<div class="ccw" data-cc="${id}"></div>${tv}</div>`;
+  return `<div class="chart">${o.head ? `<div class="chead">${o.head.map(([l, v]) => `<div><small>${l}</small><b>${v}</b></div>`).join('')}</div>` : ''}${lgd}<div class="ccw" data-cc="${id}"></div>${tv}</div>`;
 }
 function renderCharts(root) {
   $$('.ccw[data-cc]', root).forEach((el) => { const c = CC.get(el.dataset.cc); if (!c) return; const W = Math.max(280, Math.round(el.clientWidth || 600)); if (el.dataset.w == W) return; el.dataset.w = W; el.innerHTML = colSvg(c.cats, c.series, c.o, W); });
 }
 let ccRz; window.addEventListener('resize', () => { clearTimeout(ccRz); ccRz = setTimeout(() => $('#rep') && renderCharts($('#rep')), 150); });
-window.addEventListener('beforeprint', () => { $$('.ccw').forEach((e) => (e.dataset.w = '')); $('#rep') && renderCharts($('#rep')); });
+window.addEventListener('beforeprint', () => { $$('details.dmore').forEach((d) => (d.open = true)); $$('.ccw').forEach((e) => (e.dataset.w = '')); $('#rep') && renderCharts($('#rep')); });
 // yatay çubuk (tek seri)
 function hbars(rows, o = {}) {
   if (!rows.length) return `<div class="empty" style="padding:14px">${o.empty || 'Veri yok.'}</div>`;
   const max = Math.max(...rows.map((r) => r.v), 0) || 1;
-  return `<div class="hb">${rows.map((r) => `<div class="hbr hov" data-tip="${tipA(r.tip || `${r.label}: ${o.money ? money(Math.round(r.v)) : nTR(r.v)}`)}"><span class="hbl" title="${esc(r.label)}">${r.href ? `<a href="${r.href}">${esc(r.label)}</a>` : esc(r.label)}</span><span class="hbt"><i style="width:${Math.max(r.v ? 1.5 : 0, (r.v / max) * 100)}%;background:${r.color || o.color || SER[0]}"></i><b>${o.money ? moneyK(r.v) : nTR(r.v)}</b></span></div>`).join('')}</div>`;
+  const two = rows.some((r) => r.sub);
+  return `<div class="hb ${two ? 'two' : ''}">${rows.map((r) => `<div class="hbr hov" data-tip="${tipA(r.tip || `${r.label}: ${o.money ? money(Math.round(r.v)) : nTR(r.v)}`)}"><span class="hbl" title="${esc(r.label)}">${r.href ? `<a href="${r.href}">${esc(r.label)}</a>` : `<span class="hbn">${esc(r.label)}</span>`}${r.sub ? `<small>${esc(r.sub)}</small>` : ''}</span><span class="hbt"><i style="width:${Math.max(r.v ? 1.5 : 0, (r.v / max) * 100)}%;background:${r.color || o.color || SER[0]}"></i><b>${o.money ? moneyK(r.v) : nTR(r.v)}</b></span></div>`).join('')}</div>`;
 }
 // yığılmış yatay çubuk (durum dağılımı)
 function sbars(rows, keys, o = {}) {
@@ -3068,7 +3086,7 @@ async function viewReports(main, q) {
   main.innerHTML = `<div class="ph noprint"><div><h1>Raporlar</h1><p>Yönetim özeti, proje durum raporu, aksiyon performansı, talep analizi ve sözleşme takvimi. Her rapor yazdırılabilir (PDF) ve Excel’e aktarılabilir.</p></div><span class="sp"></span><button class="btn o" id="rxls">${ico('doc')}Excel’e Aktar</button><button class="btn" id="rprint">${ico('doc')}Yazdır / PDF</button></div>
     <div class="ptabs rtabs noprint">${Object.entries(REP_TABS).map(([k, v]) => `<a href="#/raporlar?r=${k}" class="${k === tab ? 'on' : ''}">${ico(v[0])}${v[1]}</a>`).join('')}</div>
     <div class="filters noprint" id="rflt">${hasPeriod ? `<div class="seg" id="rper">${Object.entries(REP_P).map(([k, v]) => `<a data-p="${k}" class="${st.p === k ? 'on' : ''}">${v}</a>`).join('')}</div><span id="rcus" ${st.p === 'ozel' ? '' : 'style="display:none"'} class="dl"><input type="date" id="ra" value="${esc(st.a)}"> – <input type="date" id="rb" value="${esc(st.b)}"></span>` : ''}<span id="rx"></span></div>
-    <div class="rep" id="rep"><div class="loading">Rapor hazırlanıyor…</div></div>`;
+    <div class="rep" id="rep">${skel(4, true)}</div>`;
   const ctx = { xls: null };
   $('#rprint').onclick = () => window.print();
   $('#rxls').onclick = () => (ctx.xls ? ctx.xls() : toast('Bu raporda aktarılacak veri yok.', true));
@@ -3081,7 +3099,7 @@ async function viewReports(main, q) {
   await Promise.all([loadRefs(), loadItems(), loadActions().catch(() => {})]);
   await draw();
 }
-const repHead = (title, sub) => `<div class="rhead"><div><h2>${title}</h2><p>${sub}</p></div><div class="rbrand"><span class="logo">KL</span><div><b>Kızılay Lojistik</b><small>Sistem ve Süreç Yönetimi · ${new Date().toLocaleDateString('tr-TR')}</small></div></div></div>`;
+const repHead = (title, sub) => `<div class="rhead"><div><h2>${title}</h2><p>${sub}</p></div><div class="rbrand">${logo('lg-c')}<small>Sistem ve Süreç Yönetimi · ${new Date().toLocaleDateString('tr-TR')}</small></div></div>`;
 
 const REP_FN = {
   // ---- 1. Yönetim özeti
@@ -3206,7 +3224,7 @@ const REP_FN = {
       </div>
       <div class="rgrid">
         ${repSec('Aylara Göre Açılan ve Tamamlanan Aksiyonlar', colChart(ms.map((m) => ({ label: m.label, full: m.a.toLocaleDateString('tr-TR', { month: 'long', year: 'numeric' }), vals: [A.filter((a) => inM(a.created_at, m)).length, A.filter((a) => a.status === 'tamamlandi' && inM(a.completed_at, m)).length] })), [{ name: 'Açılan', color: SER[0] }, { name: 'Tamamlanan', color: SER[1] }]), { icon: 'chart', cls: 'wide' })}
-        ${repSec('Kişilere Göre Açık Aksiyonlar', sbars(rows.filter((x) => x.open).map((x) => ({ label: x.name, p: { g: x.late, a: x.open - x.late } })), [{ k: 'g', n: 'Gecikmiş', c: '#C8102E' }, { k: 'a', n: 'Süresi var', c: '#1F3A68' }]) || '', { icon: 'users', cls: 'wide' })}
+        ${repSec('Kişilere Göre Açık Aksiyonlar', sbars(rows.filter((x) => x.open).map((x) => ({ label: x.name, p: { g: x.late, a: x.open - x.late } })), [{ k: 'g', n: 'Gecikmiş', c: '#E01A22' }, { k: 'a', n: 'Süresi var', c: '#1F3A68' }]) || '', { icon: 'users', cls: 'wide' })}
       </div>
       ${repSec('Kişi Bazında Performans', miniTab([['Kişi', (x) => whoH(x.id)], ['Açık', (x) => nTR(x.open), 'r'], ['Gecikmiş', (x) => (x.late ? `<b class="late">${x.late}</b>` : '0'), 'r'], ['En Uzun Gecikme', (x) => (x.lateDays ? `${x.lateDays} gün` : '—'), 'r nw'], ['Dönemde Tamamlanan', (x) => nTR(x.done), 'r'], ['Zamanında %', (x) => (x.ontime == null ? '—' : `%${x.ontime}`), 'r'], ['Ort. Tamamlama Süresi', (x) => (x.dur == null ? '—' : `${nTR(x.dur, 1)} gün`), 'r nw'], ['En Eski Açık', (x) => (x.oldest == null ? '—' : `${x.oldest} gün`), 'r nw']], rows, 'Aksiyon yok.'), { icon: 'users' })}
       ${repSec(`Gecikmiş Aksiyonlar <span class="cnt">${late.length}</span>`, miniTab([['Aksiyon', (a) => `<b>${esc(a.ref_code || 'AKS')}</b> ${esc(a.title)}`], ['Kayıt', (a) => { const x = itemById(a.work_item_id); return x ? itemLink(x) : '—'; }], ['Sorumlu', (a) => esc(pname(a.assignee_id))], ['Son Tarih', (a) => fD(a.due_date), 'nw'], ['Gecikme', (a) => `<b class="late">${daysSince(a.due_date)} gün</b>`, 'r nw']], late.sort((a, b) => (a.due_date < b.due_date ? -1 : 1)), 'Gecikmiş aksiyon yok.'), { icon: 'warn' })}`;
@@ -3277,7 +3295,7 @@ const REP_FN = {
 };
 
 // ---------------------------------------------------------------- IT FATURA KONTROLÜ (ITaaS)
-const ITF_TABS = { ozet: ['chart', 'Dönem Özeti'], kontrol: ['shield', 'Kontroller'], aylik: ['clock', 'Aylık Karşılaştırma'], fiyat: ['money', 'Birim Fiyatlar'], dagilim: ['folder', 'Masraf Yeri Dağılımı'], bilet: ['cr', 'İş Gücü ve 3. Parti'], butce: ['chart', 'Bütçe Tahmini'], hizmet: ['gear', 'Hizmet Kataloğu'] };
+const ITF_TABS = { ozet: ['chart', 'Özet', 'Dönem Özeti'], kontrol: ['shield', 'Kontroller'], aylik: ['clock', 'Aylık', 'Aylık Karşılaştırma'], fiyat: ['money', 'Fiyatlar', 'Birim Fiyatlar'], dagilim: ['folder', 'Dağılım', 'Masraf Yeri Dağılımı'], bilet: ['cr', 'Biletler', 'İş Gücü ve 3. Parti Biletleri'], butce: ['chart', 'Bütçe', 'Bütçe Tahmini'], hizmet: ['gear', 'Katalog', 'Hizmet Kataloğu'] };
 const ITF_BASIS = { kisi: 'Kullanıcı listesi', calisan: 'Çalışan listesi (HR)', cihaz: 'Kullanıcı cihazı listesi', kira: 'Kiralık cihaz listesi', isgucu: 'İş gücü biletleri', ucuncu: '3. parti biletleri', dogrudan: 'Doğrudan (masraf yeri seçilir)', diger: 'Diğer (masraf yeri seçilir)' };
 const ITF_LISTS = { AD: 'Kullanıcı Hizmetleri (AD)', FI: 'FI', MM: 'MM', EWM: 'EWM', PM: 'PM', RE: 'RE', SD: 'SD', TM: 'TM', HR: 'HR (çalışan)', GIS: 'GIS', KYS: 'KYS (Sözleşme Takip)', EIS: 'EIS (Entegre İletişim)', CIHAZ: 'Kullanıcı cihazları', KIRA: 'Kiralık cihazlar' };
 const ITF_MOD = ['EIS', 'GIS', 'KYS', 'PM', 'SD', 'TM', 'MM', 'FI', 'HR', 'RE', 'EWM'];
@@ -3572,6 +3590,9 @@ const dlt = (a, b, o = {}) => {
 };
 const itfUnit = (u, P) => { const p = P.find((x) => x.sicil === u.sicil); return p?.directorate || (p?.cost_center_id ? ccById(p.cost_center_id)?.name : null) || p?.department || u.department || 'Birimi bilinmiyor'; };
 const itfKey = (u) => u.sicil || u.email || u.raw_key;
+// listelerde anonimleştirilmiş (hash) kimlikleri okunur etiketle göster; CSV'de ham değer kalır
+const isHash = (v) => typeof v === 'string' && /^[0-9a-f]{24,64}$/i.test(v.trim());
+const hidH = (v) => (isHash(v) ? `<span class="hid" title="Kaynak dosyada anonimleştirilmiş kimlik: ${esc(v)}">${ico('lock')}Kimlik gizli</span>` : esc(v ?? ''));
 const itfSev = { r: ['r', 'warn', 'Hata'], y: ['y', 'warn', 'Uyarı'], b: ['b', 'eye', 'Bilgi'] };
 
 function itfChecks(per, d, prevLines) {
@@ -3660,8 +3681,8 @@ async function viewITF(main, q) {
       <select id="ist">${opts(ITF_STATUS, per.status)}</select>
       <span class="muted" style="font-size:12px">${['fatura', 'liste', 'referans', 'cihaz', 'kira', 'ik'].map((k) => `<span class="ifile ${per.files?.[k] ? 'on' : ''}" title="${esc(per.files?.[k] ? `${per.files[k].name} · ${fDT(per.files[k].at)}` : 'yüklenmedi')}">${per.files?.[k] ? '✓' : '○'} ${ITF_FT[k].split(' (')[0]}</span>`).join('')}</span>
       <span class="sp"></span>${isAdmin() ? `<a class="btn o sm" id="idel">${ico('x')}Dönemi Sil</a>` : ''}</div>
-    <div class="ptabs rtabs noprint">${Object.entries(ITF_TABS).map(([k, v]) => `<a href="#/it-fatura?t=${k}&d=${pid}" class="${k === tab ? 'on' : ''}">${ico(v[0])}${v[1]}</a>`).join('')}</div>` : ''}
-    <div class="rep" id="rep">${pers.length ? '<div class="loading">Hazırlanıyor…</div>' : `<div class="card empty" style="padding:30px">${ico('upload')}<h3 style="margin:8px 0">Henüz fatura dönemi yok</h3><p class="muted">“Dosya Yükle” ile ilk ayın dosyalarını yükleyin: ITaaS fatura eki, kullanıcı listeleri (Dump), referans liste (masraf yerleri), kullanıcı cihaz ve kiralık cihaz tabloları, varsa İK personel listesi. Dosya türleri otomatik tanınır.</p></div>`}</div>`;
+    <div class="ptabs rtabs noprint scrl">${Object.entries(ITF_TABS).map(([k, v]) => `<a href="#/it-fatura?t=${k}&d=${pid}" class="${k === tab ? 'on' : ''}" title="${v[2] || v[1]}">${ico(v[0])}${v[1]}</a>`).join('')}</div>` : ''}
+    <div class="rep" id="rep">${pers.length ? skel(4, true) : `<div class="card empty" style="padding:30px">${ico('upload')}<h3 style="margin:8px 0">Henüz fatura dönemi yok</h3><p class="muted">“Dosya Yükle” ile ilk ayın dosyalarını yükleyin: ITaaS fatura eki, kullanıcı listeleri (Dump), referans liste (masraf yerleri), kullanıcı cihaz ve kiralık cihaz tabloları, varsa İK personel listesi. Dosya türleri otomatik tanınır.</p></div>`}</div>`;
   const ctx = { xls: null };
   $('#iup').onclick = () => itfUpload((np) => { itfCache.clear(); go(tab, np); route(); }, per ? null : undefined);
   $('#ixls').onclick = () => (ctx.xls ? ctx.xls() : toast('Bu sekmede aktarılacak veri yok.', true));
@@ -3708,7 +3729,7 @@ const ITF_FN = {
     const n = (s) => ch.filter((c) => c.sev === s).length;
     box.innerHTML = `<div class="kpis">${repKpi('r', 'warn', 'Hata', n('r'), '<span class="muted" style="font-size:11.5px">düzeltilmesi / itiraz edilmesi gereken</span>')}${repKpi('y', 'warn', 'Uyarı', n('y'), '<span class="muted" style="font-size:11.5px">kontrol edilmesi önerilen</span>')}${repKpi('b', 'eye', 'Bilgi', n('b'), '<span class="muted" style="font-size:11.5px">bilgi amaçlı</span>')}${repKpi('g', 'users', 'Yüklenen Liste Satırı', nTR(d.usage.length), `<span class="muted" style="font-size:11.5px">${nTR(d.people.length)} referans · ${nTR(d.hr.length)} İK</span>`)}</div>
       <div class="ichk">${ch.map((c, i) => `<details class="card ic-${c.sev}" ${c.sev === 'r' && i < 3 ? 'open' : ''}><summary><span class="stag s-${c.sev}">${itfSev[c.sev][2]}</span><b>${esc(c.title)}</b>${c.rows.length ? `<span class="cnt">${nTR(c.rows.length)}</span>` : ''}<span class="sp"></span>${c.rows.length ? `<a class="btn o sm" data-csv="${i}">${ico('doc')}CSV</a>` : ''}</summary>
-        <p class="muted">${esc(c.desc)}</p>${c.rows.length ? miniTab(c.cols.map((k) => [k[0], (r) => esc(k[1](r)), k[2] || '']), c.rows.slice(0, 300)) + (c.rows.length > 300 ? `<p class="muted">İlk 300 satır gösteriliyor; tamamı için CSV indirin.</p>` : '') : ''}</details>`).join('') || '<div class="card empty">Bulgu yok.</div>'}</div>`;
+        <p class="muted">${esc(c.desc)}</p>${c.rows.length ? miniTab(c.cols.map((k) => [k[0], (r) => hidH(k[1](r)), k[2] || '']), c.rows.slice(0, 300)) + (c.rows.length > 300 ? `<p class="muted">İlk 300 satır gösteriliyor; tamamı için CSV indirin.</p>` : '') : ''}</details>`).join('') || '<div class="card empty">Bulgu yok.</div>'}</div>`;
     $$('[data-csv]', box).forEach((b) => (b.onclick = (e) => { e.preventDefault(); const c = ch[+b.dataset.csv]; csvDl(`${c.title} ${perL(per.period)}`, c.cols, c.rows); }));
     ctx.xls = () => csvDl(`IT Fatura Kontrolleri ${perL(per.period)}`, [['Seviye', (x) => itfSev[x.c.sev][2]], ['Kontrol', (x) => x.c.title], ['Ayrıntı', (x) => (x.r ? x.c.cols.map((k) => `${k[0]}: ${k[1](x.r)}`).join(' | ') : x.c.desc)]], ch.flatMap((c) => (c.rows.length ? c.rows.map((r) => ({ c, r })) : [{ c, r: null }])));
   },
@@ -3804,7 +3825,7 @@ const ITF_FN = {
       <div class="filters" style="margin-top:14px"><button class="btn o" id="bsync">${ico('cr')}Talep ve İsteklerle Eşleştir</button><span class="muted" style="font-size:12px">İş gücü (KLTK) ve 3. parti (DMSP) biletleri Ticket No ile eşleştirilir; karşılığı yoksa talep kaydı (iş gücü → geliştirme, 3. parti → donanım / lisans) ve “eksik bilgileri tamamla” görevi açılır.</span></div>
       ${repSec('Biletler', T.length ? `<div class="tw"><table class="rtab"><thead><tr><th>Tür</th><th>Talep No</th><th>Konu</th><th class="r">Miktar</th><th class="r">Tutar</th><th>Bağlı Kayıt</th><th>Masraf Yeri</th></tr></thead><tbody>${T.map((t) => { const w = itemById(t.work_item_id); return `<tr><td>${t.kind === 'isgucu' ? 'İş gücü' : '3. parti'}</td><td class="code">${esc(t.ticket_no || '')}</td><td>${esc(t.title || '')}${t.supplier ? `<br><small class="muted">${esc(t.supplier)}</small>` : ''}</td><td class="r">${nTR(t.qty, 2)} ${t.kind === 'isgucu' ? 'A/G' : ''}</td><td class="r">${money(t.amount)}</td>
         <td>${w ? `${itemLink(w)}${t.auto_created ? ' <span class="tag t-bekliyor">otomatik</span>' : ''}` : ''}<select data-tw="${t.id}" class="isel" style="${w ? 'display:none' : ''}"><option value="">— Kayıt seçin</option>${items.map((x) => `<option value="${x.id}" ${x.id === t.work_item_id ? 'selected' : ''}>${esc(rc(x))} · ${esc(x.title.slice(0, 60))}</option>`).join('')}</select>${w ? ` <a class="muted" data-unl="${t.id}" title="Bağlantıyı değiştir">${ico('edit')}</a>` : ''}</td>
-        <td><select data-tc="${t.id}" class="isel"><option value="">${w ? 'Kaydın dağılımı' : '— Seçiniz'}</option>${ccOptions(t.cost_center_id)}</select></td></tr>`; }).join('')}</tbody></table></div>` : '<div class="empty">Bu dönemde bilet yok.</div>', { icon: 'list', cls: 'wide' })}`;
+        <td><select data-tc="${t.id}" class="isel"><option value="">${w ? 'Kaydın dağılımı' : '— Seçiniz'}</option>${ccOptions(t.cost_center_id)}</select></td></tr>`; }).join('')}</tbody></table></div>` : emptyH('Bu dönemde bilet yok', { img: 'airplane' }), { icon: 'list', cls: 'wide' })}`;
     $('#bsync', box).onclick = async () => { const { data, error } = await sb.rpc('itf_sync_labor', { p_period: per.id }); if (error) return toast(trErr(error), true); itfCache.clear(); await Promise.all([loadItems(), loadActions().catch(() => {})]); toast(`${data.linked} bilet bağlandı, ${data.created} yeni talep açıldı.`); draw(); };
     $$('[data-unl]', box).forEach((a) => (a.onclick = () => { const s = $(`select[data-tw="${a.dataset.unl}"]`, box); s.style.display = ''; a.style.display = 'none'; }));
     $$('select[data-tw]', box).forEach((s) => (s.onchange = async () => { const { error } = await sb.from('itf_tickets').update({ work_item_id: s.value || null }).eq('id', s.dataset.tw); if (error) return toast(trErr(error), true); itfCache.clear(); toast('Kayıt bağlandı.'); draw(); }));
@@ -3952,7 +3973,7 @@ const DASH_G = { ozet: ['warn', 'Öne Çıkanlar'], maliyet: ['money', 'Maliyetl
 async function viewDash(main) {
   bindRepTip();
   const mgr = isManager();
-  main.innerHTML = '<div class="loading">Panel hazırlanıyor…</div>';
+  main.innerHTML = skel(6);
   await Promise.all([loadRefs(), loadItems(), loadActions().catch(() => {})]);
   const [cost, pers] = await Promise.all([loadCost().catch(() => []), mgr ? itfPeriods().catch(() => []) : []]);
   const Y = Number(sessionStorage.getItem('ssy_dash_y') || new Date().getFullYear());
@@ -3983,7 +4004,7 @@ async function viewDash(main) {
   const ccSum = {}; const addCc = (id, v) => { const k = id || '_'; ccSum[k] = (ccSum[k] || 0) + v; };
   alloc.forEach((r) => addCc(r.cost_center_id, Number(r.amount)));
   realY.forEach((r) => addCc(r.cost_center_id, Number(r.allocated_try || 0)));
-  const ccRows = Object.entries(ccSum).filter(([k]) => k !== '_').map(([k, v]) => ({ label: ccL(k), v })).sort((a, b) => b.v - a.v).slice(0, 10);
+  const ccRows = Object.entries(ccSum).filter(([k]) => k !== '_').map(([k, v]) => { const c = ccById(k); return { label: c ? c.name || c.code : 'Tanımsız', sub: c ? c.code : '', v, tip: `${ccL(k)}: ${money(Math.round(v))}` }; }).sort((a, b) => b.v - a.v).slice(0, 10);
   const unalloc = ccSum._ || 0;
   // hizmet grupları (son fatura)
   const grp = {}; lastLines.forEach((l) => { const s = S.itfSvcMap?.[l.service_id] || {}; const g = s.service_group || (s.basis === 'ucuncu' ? '3. Parti' : 'Diğer'); grp[g] = (grp[g] || 0) + Number(l.amount); });
@@ -4002,6 +4023,7 @@ async function viewDash(main) {
   open.filter((w) => w.due_date && dt(w.due_date) <= lim && (mgr || w.owner_id === S.me.id)).forEach((w) => up.push({ d: w.due_date, ic: 'folder', t: w.title, s: `${rc(w)} bitiş · ${pname(w.owner_id)}`, h: '#/kayit/' + w.item_no }));
   ctrs.filter((x) => x.s.k === 'akt' && x.s.dl != null && x.s.dl <= 30).forEach((x) => up.push({ d: isoD(new Date(t.getTime() + x.s.dl * 864e5)), ic: 'doc', t: x.c.title, s: x.s.sub, h: '#/sozlesmeler' }));
   up.sort((a, b) => a.d.localeCompare(b.d));
+  const upRow = (x) => `<a href="${x.h}"><span class="ic b">${ico(x.ic)}</span><div><b>${esc(x.t)}</b><small>${esc(x.s)}</small></div><em>${dLbl(x.d)}</em></a>`;
   const dLbl = (d) => { const n = Math.round((dt(d) - t) / 864e5); return n < 0 ? `<span class="dn">${-n} gün gecikti</span>` : n === 0 ? '<span class="dn">bugün</span>' : n === 1 ? 'yarın' : `${n} gün`; };
   const alerts = [
     late.length && ['r', 'warn', `${late.length} kaydın bitiş tarihi geçti`, '#/kayitlar'],
@@ -4012,6 +4034,17 @@ async function viewDash(main) {
     mgr && lastP && prevP && invT(prevP) && (invT(lastP) - invT(prevP)) / invT(prevP) > 0.03 && ['y', 'money', `IT faturası ${perL(lastP.period)} ayında %${nTR(((invT(lastP) - invT(prevP)) / invT(prevP)) * 100, 1)} arttı`, `#/it-fatura?t=ozet&d=${lastP.id}`],
     mgr && unalloc > 1 && ['y', 'folder', `${money(Math.round(unalloc))} IT maliyeti masraf yerine dağıtılamadı`, '#/it-fatura?t=dagilim'],
   ].filter(Boolean);
+  const w7 = new Date(t); w7.setDate(w7.getDate() + 7); const b7 = new Date(t); b7.setDate(b7.getDate() - 7);
+  const mineA = (a) => mgr || a.assignee_id === S.me.id, mineW = (w) => mgr || w.owner_id === S.me.id;
+  const pulse = [
+    ['task', 'Bu hafta bitecek aksiyon', acts.filter((a) => mineA(a) && a.due_date && dt(a.due_date) >= t && dt(a.due_date) <= w7).length, '#/aksiyonlar'],
+    ['folder', 'Bu hafta bitecek kayıt', open.filter((w) => mineW(w) && w.due_date && dt(w.due_date) >= t && dt(w.due_date) <= w7).length, '#/kayitlar'],
+    ['check', 'Son 7 günde biten aksiyon', (S.actions || []).filter((a) => mineA(a) && a.status === 'tamamlandi' && a.completed_at && new Date(a.completed_at) >= b7).length, '#/aksiyonlar'],
+    ['star', 'Son 7 günde tamamlanan kayıt', all.filter((w) => mineW(w) && w.status === 'tamamlandi' && w.completed_at && new Date(w.completed_at) >= b7).length, '#/kayitlar'],
+  ];
+  const pulseH = `<div class="pulse"><h4>Haftalık Nabız</h4><div class="pgrid">${pulse.map(([i, l, n, h]) => `<a href="${h}"><span class="ic ${n ? 'b' : 'g'}">${ico(i)}</span><b>${n}</b><small>${l}</small></a>`).join('')}</div></div>`;
+  const mVals = monthly.map((m) => (mgr ? m.vals[0] + m.vals[1] : m.vals[1])), mHas = mVals.filter((v) => v > 0);
+  const mAvg = mHas.length ? mHas.reduce((a, v) => a + v, 0) / mHas.length : 0, mMaxI = mVals.indexOf(Math.max(...mVals));
   const years = [...new Set([new Date().getFullYear(), ...pers.map((p) => dt(p.period).getFullYear())])].sort((a, b) => b - a);
   main.innerHTML = `<div class="ph noprint dph"><span class="sp"></span>
       <select id="dy" class="isel" style="padding:8px 11px">${years.map((y) => `<option ${y === Y ? 'selected' : ''}>${y}</option>`).join('')}</select><button class="btn o" id="dprint">${ico('doc')}Yazdır / PDF</button></div>
@@ -4026,11 +4059,11 @@ async function viewDash(main) {
     </div>
     <div class="ptabs rtabs noprint dtabs">${Object.entries(DASH_G).map(([k, v]) => `<a data-g="${k}" class="${k === G ? 'on' : ''}">${ico(v[0])}${v[1]}</a>`).join('')}</div>
     <div class="rgrid dgrp" data-g="ozet">
-      ${repSec('Dikkat Gerektirenler', alerts.length ? `<div class="dal">${alerts.map(([c, i, txt, h]) => `<a class="dali" href="${h}"><span class="ic ${c}">${ico(i)}</span><span>${txt}</span>${ico('right')}</a>`).join('')}</div>` : '<div class="empty" style="padding:14px">Her şey yolunda.</div>', { icon: 'warn' })}
-      ${repSec('Önümüzdeki 30 Gün', up.length ? `<div class="dup">${up.slice(0, 10).map((x) => `<a href="${x.h}"><span class="ic b">${ico(x.ic)}</span><div><b>${esc(x.t)}</b><small>${esc(x.s)}</small></div><em>${dLbl(x.d)}</em></a>`).join('')}${up.length > 10 ? `<p class="muted" style="font-size:12px;margin:6px 0 0">+${up.length - 10} kayıt daha</p>` : ''}</div>` : '<div class="empty" style="padding:14px">30 gün içinde tarih yok.</div>', { icon: 'clock' })}
+      ${repSec('Dikkat Gerektirenler', (alerts.length ? `<div class="dal">${alerts.map(([c, i, txt, h]) => `<a class="dali" href="${h}"><span class="ic ${c}">${ico(i)}</span><span>${txt}</span>${ico('right')}</a>`).join('')}</div>` : '<div class="empty" style="padding:14px">Her şey yolunda.</div>') + pulseH, { icon: 'warn' })}
+      ${repSec('Önümüzdeki 30 Gün', up.length ? `<div class="dup">${up.slice(0, 6).map(upRow).join('')}${up.length > 6 ? `<details class="dmore"><summary><span class="o">Tümünü gör (+${up.length - 6})</span><span class="c">Daha az göster</span></summary>${up.slice(6, 40).map(upRow).join('')}${up.length > 40 ? `<p class="muted" style="font-size:12px;margin:6px 0 0">+${up.length - 40} kayıt daha</p>` : ''}</details>` : ''}</div>` : '<div class="empty" style="padding:14px">30 gün içinde tarih yok.</div>', { icon: 'clock' })}
     </div>
     <div class="rgrid dgrp" data-g="maliyet">
-      ${repSec(`${Y} Aylık Maliyet`, colChart(mgr ? monthly : monthly.map((m) => ({ ...m, vals: [m.vals[1]] })), mgr ? [{ name: 'IT Faturası', color: SER[0] }, { name: 'Proje ve Talepler (gerçekleşen)', color: SER[1] }] : [{ name: 'Proje ve Talepler (gerçekleşen)', color: SER[0] }], { money: true }), { icon: 'chart', cls: 'wide' })}
+      ${repSec(`${Y} Aylık Maliyet`, colChart(mgr ? monthly : monthly.map((m) => ({ ...m, vals: [m.vals[1]] })), mgr ? [{ name: 'IT Faturası', color: SER[0] }, { name: 'Proje ve Talepler (gerçekleşen)', color: SER[1] }] : [{ name: 'Proje ve Talepler (gerçekleşen)', color: SER[0] }], { money: true, stack: true, avg: mHas.length > 1 ? mAvg : 0, h: 240, head: [[`${Y} toplamı`, moneyK(mVals.reduce((a, v) => a + v, 0))], [`Aylık ortalama (${mHas.length} ay)`, mHas.length ? moneyK(mAvg) : '—'], ['En yüksek ay', mHas.length ? `${monthly[mMaxI].full} · ${moneyK(mVals[mMaxI])}` : '—']] }), { icon: 'chart', cls: 'wide' })}
       ${mgr ? repSec(`${Y} IT Maliyeti · Masraf Yeri (ilk 10)`, hbars(ccRows, { money: true, empty: 'Masraf yerine dağıtılmış maliyet yok.' }) + (unalloc > 1 ? `<p class="muted" style="font-size:12px;margin:8px 0 0">Dağıtılamayan: ${money(Math.round(unalloc))} · <a href="#/it-fatura?t=dagilim">ayrıntı</a></p>` : ''), { icon: 'folder' }) : ''}
       ${mgr ? repSec(`IT Faturası · Hizmet Grubu${lastP ? ' (' + perL(lastP.period) + ')' : ''}`, hbars(Object.entries(grp).sort((a, b) => b[1] - a[1]).map(([k, v]) => ({ label: k, v })), { money: true, empty: 'Henüz fatura yüklenmedi.' }), { icon: 'device' }) : ''}
       ${repSec('Maliyet Özeti', `<div class="rsum dsum"><div><small>Planlanan (${Y})</small><b>${moneyK(planY)}</b></div><div><small>Gerçekleşen (${Y})</small><b>${moneyK(realT)}</b></div><div><small>Yıllık bakım</small><b>${moneyK(maint)}</b></div>${mgr ? `<div><small>IT faturası (${Y})</small><b>${moneyK(itfYear)}</b><em>${yPers.length} ay</em></div><div><small>Tahmini yıllık IT faturası</small><b>${yPers.length ? moneyK((itfYear / yPers.length) * 12) : '—'}</b><em><a href="#/it-fatura?t=butce">bütçe tahmini →</a></em></div>` : ''}</div>`, { icon: 'money', cls: 'wide' })}
@@ -4041,6 +4074,7 @@ async function viewDash(main) {
     </div>
     </div>`;
   const showG = (g) => { $$('.dgrp', main).forEach((x) => x.classList.toggle('off', x.dataset.g !== g)); $$('.dtabs a', main).forEach((a) => a.classList.toggle('on', a.dataset.g === g)); sessionStorage.setItem('ssy_dash_g', g); renderCharts($('#rep')); };
+  const rh = $('#rep .rhead', main), dph = $('.dph', main); if (rh && dph) rh.appendChild(dph);
   $$('.dtabs a', main).forEach((a) => (a.onclick = () => showG(a.dataset.g)));
   showG(G);
   $('#dy').onchange = (e) => { sessionStorage.setItem('ssy_dash_y', e.target.value); route(); };
@@ -4119,9 +4153,10 @@ function viewSoon(main, name) {
 }
 
 // ---------------------------------------------------------------- GİRİŞ
+const loginSide = () => `<div class="lside" aria-hidden="true"><img class="lcr" src="${IMG.crescent}" alt=""><div class="ltx">${logo('lg-w')}<p>Projeler, talepler, aksiyonlar, sözleşmeler ve IT maliyetleri tek platformda.</p></div></div>`;
 function viewLogin(msg) {
-  ROOT().innerHTML = `<div class="login"><form class="box" id="lf">
-    <div class="brand"><span class="logo">KL</span><b>Kızılay Lojistik<br><span class="muted" style="font-weight:500;font-size:12.5px">Sistem ve Süreç Yönetimi</span></b></div>
+  ROOT().innerHTML = `<div class="login">${loginSide()}<form class="box" id="lf">
+    <div class="lbrand">${logo('lg-c')}<span>Sistem ve Süreç Yönetimi</span></div>
     <h2>Giriş Yap</h2><p class="muted">Kurumsal e-posta adresiniz ve şifrenizle giriş yapın.</p>
     <div class="fld"><label>E-posta</label><input name="email" type="email" autocomplete="username" required></div>
     <div class="fld"><label>Şifre</label><input name="password" type="password" autocomplete="current-password" required></div>
@@ -4137,7 +4172,7 @@ function viewLogin(msg) {
   };
 }
 function viewPending() {
-  ROOT().innerHTML = `<div class="login"><div class="box"><div class="brand"><span class="logo">KL</span><b>Kızılay Lojistik</b></div>
+  ROOT().innerHTML = `<div class="login">${loginSide()}<div class="box"><div class="lbrand">${logo('lg-c')}<span>Sistem ve Süreç Yönetimi</span></div>
   <h2>Hesabınız onay bekliyor</h2><p class="muted" style="margin-top:8px">Hesabınız oluşturuldu ancak henüz bir yönetici tarafından aktif edilmedi. Aktif edildikten sonra bu sayfayı yenileyin.</p>
   <button class="btn" id="rf">Yenile</button><button class="btn o" id="lo" style="margin-top:8px">Çıkış Yap</button></div></div>`;
   $('#rf').onclick = boot;
@@ -4146,7 +4181,7 @@ function viewPending() {
 
 // ---------------------------------------------------------------- başlat
 async function boot() {
-  ROOT().innerHTML = '<div class="loading">Yükleniyor…</div>';
+  ROOT().innerHTML = `<div class="boot">${logo('lg-c')}<i class="spin"></i></div>`;
   const { data } = await sb.auth.getSession();
   S.session = data.session;
   if (!S.session) return viewLogin();

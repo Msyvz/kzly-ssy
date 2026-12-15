@@ -1,0 +1,14 @@
+-- 13 · Uygulama içi bildirimler (Supabase migration'ları: "bildirimler", "bildirim_index_fix")
+-- notifications: user_id, kind (atama/onay/tamamlandi/not/dokuman/sorumlu/hatirlatma/sozlesme/gecikme), title, body, link (#/...),
+--   ref_key (kullanıcı başına tekil; tarih hatırlatmaları bir kez üretilir), actor_id, is_read, created_at.
+-- RLS: herkes yalnız kendi bildirimini görür / okundu yapar / siler; kullanıcı yalnız kendine ve yalnız
+--   hatırlatma türünde (hatirlatma, sozlesme, gecikme) ve actor_id boş kayıt ekleyebilir. Diğer türler tetikleyicilerle gelir.
+-- Tetikleyiciler (app.notify, işlemi yapan kişinin kendisine bildirim gitmez):
+--   actions    : atanana "Size yeni aksiyon/görev atandı", onay türünde "Onayınız bekleniyor"; atanan değişince yeni kişiye;
+--                tamamlandı / iptal / onaylandı / reddedildi olunca aksiyonu açana.
+--   work_assignees : kayda eklenen kişiye.   work_items : sorumlu olarak atanan kişiye.
+--   work_notes, documents : kaydın sorumlusu ve atananlarına.
+-- Realtime: notifications tablosu supabase_realtime yayınına eklendi (anlık zil rozeti, masaüstü bildirimi).
+-- Tarih hatırlatmaları istemcide üretilir (açılışta ve 30 dakikada bir): yarın/bugün son gün ve geciken aksiyonlar,
+--   bitişi 3 gün içinde ya da geçmiş kayıtlar (sorumlusu için), fesih/yenileme tarihine ≤30 ve ≤7 gün kalan sözleşmeler
+--   (sözleşme sahibi ve yöneticiler için).

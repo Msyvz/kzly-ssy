@@ -218,6 +218,7 @@ function shell() {
       <a class="brand" href="#/"><span class="logo">KL</span><b>Kızılay<br>Lojistik</b></a>
       <div class="tb-title">Sistem ve Süreç Yönetimi</div>
       <span class="sp"></span>
+      <div class="nbell"><button class="nbtn" id="nbtn" aria-label="Bildirimler" title="Bildirimler">${ico('bell')}<span class="nb" id="nbn" style="display:none"></span></button><div class="npanel" id="npanel"></div></div>
       <div class="user" id="user"><span class="av">${esc(initials(me.full_name || me.email))}</span>
         <div><b>${esc(me.full_name || me.email)}</b><small>${ROLES[me.role] || 'Ekip Üyesi'}</small></div>
         <span class="chev">${ico('down')}</span>
@@ -241,6 +242,7 @@ function shell() {
   dbg.onclick = close;
   side.onclick = (e) => { if (e.target.closest('a')) close(); };
   $('#user').onclick = (e) => { e.stopPropagation(); $('#umenu').classList.toggle('open'); };
+  initNotifs();
   document.addEventListener('click', () => $('#umenu')?.classList.remove('open'));
   $('#logout').onclick = async () => { await sb.auth.signOut(); location.hash = '#/'; boot(); };
 }
@@ -289,6 +291,7 @@ async function route() {
     else if (path === '/arsiv') await viewDocs(main);
     else if (path === '/raporlar') await viewReports(main, q);
     else if (path === '/it-fatura') await viewITF(main, q);
+    else if (path === '/bildirimler') await viewNotifs(main, q);
     else if (path.startsWith('/yakinda/')) viewSoon(main, decodeURIComponent(path.split('/')[2]));
     else main.innerHTML = '<div class="empty">Sayfa bulunamadı.</div>';
   } catch (e) {
@@ -3843,6 +3846,101 @@ const ITF_FN = {
   },
 };
 
+
+// ---------------------------------------------------------------- BİLDİRİMLER (uygulama içi)
+const NK_ICO = { atama: 'task', onay: 'check', tamamlandi: 'check', not: 'edit', dokuman: 'clip', sorumlu: 'users', hatirlatma: 'clock', sozlesme: 'doc', gecikme: 'warn' };
+const NK_CLS = { atama: 'b', onay: 'y', tamamlandi: 'g', not: 'b', dokuman: 'b', sorumlu: 'b', hatirlatma: 'y', sozlesme: 'y', gecikme: 'r' };
+const ago = (ts) => { const s = (Date.now() - new Date(ts)) / 1000; if (s < 60) return 'şimdi'; if (s < 3600) return Math.floor(s / 60) + ' dk önce'; if (s < 86400) return Math.floor(s / 3600) + ' sa önce'; if (s < 7 * 86400) return Math.floor(s / 86400) + ' gün önce'; return fD(ts); };
+const nUnread = () => (S.notifs || []).filter((n) => !n.is_read).length;
+async function loadNotifs() {
+  const { data, error } = await sb.from('notifications').select('*').order('created_at', { ascending: false }).limit(100);
+  if (error) { S.notifs = S.notifs || []; return; }
+  S.notifs = data || []; drawBell();
+}
+// tarihe bağlı hatırlatmalar: her kullanıcı kendi hatırlatmalarını üretir (aynı anahtar bir kez)
+async function genReminders() {
+  const me = S.me; if (!me) return;
+  if (!S.items) await loadItems().catch(() => {});
+  const t = today(), d = (v) => Math.round((dt(v) - t) / 864e5), rows = [];
+  const add = (kind, key, title, body, link) => rows.push({ user_id: me.id, kind, ref_key: key, title: title.slice(0, 300), body: body ? body.slice(0, 1000) : null, link });
+  for (const a of S.actions || []) {
+    if (a.assignee_id !== me.id || a.status !== 'acik' || !a.due_date) continue;
+    const w = itemById(a.work_item_id), link = w ? '#/kayit/' + w.item_no : '#/aksiyonlar', n = d(a.due_date), ctx = w ? w.title + ' · ' : '';
+    if (n < 0) add('gecikme', `alate:${a.id}:${a.due_date}`, `Gecikmiş ${ACT_T[a.action_type]?.toLocaleLowerCase('tr') || 'aksiyon'}: ${a.title}`, `${ctx}son tarih ${fD(a.due_date)} (${-n} gün geçti)`, link);
+    else if (n === 0) add('hatirlatma', `atoday:${a.id}:${a.due_date}`, `Bugün son gün: ${a.title}`, ctx + fD(a.due_date), link);
+    else if (n === 1) add('hatirlatma', `atom:${a.id}:${a.due_date}`, `Yarın son gün: ${a.title}`, ctx + fD(a.due_date), link);
+  }
+  for (const w of S.items || []) {
+    if (w.owner_id !== me.id || !OPEN(w) || !w.due_date) continue;
+    const n = d(w.due_date), link = '#/kayit/' + w.item_no;
+    if (n < 0) add('gecikme', `wlate:${w.id}:${w.due_date}`, `Bitiş tarihi geçti: ${w.title}`, `${rc(w)} · bitiş ${fD(w.due_date)} (${-n} gün geçti)`, link);
+    else if (n <= 3) add('hatirlatma', `wsoon:${w.id}:${w.due_date}`, `Bitişe ${n === 0 ? 'bugün' : n + ' gün'} kaldı: ${w.title}`, `${rc(w)} · bitiş ${fD(w.due_date)}`, link);
+  }
+  for (const c of S.contracts || []) {
+    const mine = c.owner_id ? c.owner_id === me.id : c.created_by === me.id;
+    if (!mine && !isManager()) continue;
+    const s = ctrState(c); if (s.k !== 'akt' || s.lvl < 2) continue;
+    add('sozlesme', `ctr${s.lvl}:${c.id}:${s.notice || s.end}`, `Sözleşme: ${c.title} — ${s.dl} gün kaldı`, s.sub, '#/sozlesmeler');
+  }
+  if (rows.length) { const { error } = await sb.from('notifications').upsert(rows, { onConflict: 'user_id,ref_key', ignoreDuplicates: true }); if (error) console.warn(error); }
+  await loadNotifs();
+}
+function nItem(n) {
+  return `<a class="nitem ${n.is_read ? '' : 'un'}" data-n="${n.id}"><span class="ic ${NK_CLS[n.kind] || 'b'}">${ico(NK_ICO[n.kind] || 'bell')}</span><div><b>${esc(n.title)}</b>${n.body ? `<small>${esc(n.body)}</small>` : ''}<em>${ago(n.created_at)}</em></div></a>`;
+}
+async function nOpen(id) {
+  const n = (S.notifs || []).find((x) => x.id === id); if (!n) return;
+  if (!n.is_read) { n.is_read = true; drawBell(); sb.from('notifications').update({ is_read: true }).eq('id', id).then(() => {}); }
+  $('#npanel')?.classList.remove('open');
+  if (n.link) location.hash = n.link;
+}
+async function nReadAll() {
+  const ids = (S.notifs || []).filter((n) => !n.is_read).map((n) => n.id); if (!ids.length) return;
+  S.notifs.forEach((n) => (n.is_read = true)); drawBell();
+  const { error } = await sb.from('notifications').update({ is_read: true }).eq('user_id', S.me.id).eq('is_read', false); if (error) toast(trErr(error), true);
+  if (location.hash.startsWith('#/bildirimler')) route();
+}
+const deskOn = () => 'Notification' in window && Notification.permission === 'granted';
+function drawBell() {
+  const k = nUnread(), b = $('#nbn'); if (!b) return;
+  b.textContent = k > 99 ? '99+' : k; b.style.display = k ? '' : 'none';
+  document.title = (k ? `(${k}) ` : '') + 'Kzly SSY';
+  const p = $('#npanel'); if (!p || !p.classList.contains('open')) return;
+  const L = (S.notifs || []).slice(0, 15);
+  p.innerHTML = `<div class="nh"><b>Bildirimler</b>${k ? `<span class="cnt">${k} yeni</span>` : ''}<span class="sp"></span>${k ? '<a id="nall">Tümünü okundu say</a>' : ''}</div>
+    <div class="nlist">${L.length ? L.map(nItem).join('') : '<div class="empty" style="padding:22px">Bildirim yok.</div>'}</div>
+    <div class="nf"><a href="#/bildirimler">Tüm bildirimler</a>${'Notification' in window && !deskOn() && Notification.permission !== 'denied' ? `<a id="ndesk">${ico('bell')}Masaüstü bildirimlerini aç</a>` : ''}</div>`;
+  $$('[data-n]', p).forEach((a) => (a.onclick = (e) => { e.preventDefault(); nOpen(a.dataset.n); }));
+  if ($('#nall', p)) $('#nall', p).onclick = (e) => { e.stopPropagation(); nReadAll(); };
+  if ($('#ndesk', p)) $('#ndesk', p).onclick = async (e) => { e.stopPropagation(); const r = await Notification.requestPermission(); toast(r === 'granted' ? 'Masaüstü bildirimleri açıldı. Uygulama açık sekmedeyken yeni bildirimler ekranın köşesinde görünür.' : 'Tarayıcı izin vermedi.', r !== 'granted'); drawBell(); };
+}
+let nTimer, nChan;
+function initNotifs() {
+  $('#nbtn').onclick = (e) => { e.stopPropagation(); $('#umenu')?.classList.remove('open'); const p = $('#npanel'); p.classList.toggle('open'); drawBell(); };
+  $('#npanel').onclick = (e) => e.stopPropagation();
+  document.addEventListener('click', () => $('#npanel')?.classList.remove('open'));
+  genReminders();
+  clearInterval(nTimer); nTimer = setInterval(async () => { await Promise.all([loadActions().catch(() => {}), loadContracts().catch(() => {})]); genReminders(); }, 30 * 60 * 1000);
+  if (nChan) sb.removeChannel(nChan);
+  nChan = sb.channel('bildirim-' + S.me.id).on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications', filter: `user_id=eq.${S.me.id}` }, ({ new: n }) => {
+    if ((S.notifs || []).some((x) => x.id === n.id)) return;
+    S.notifs = [n, ...(S.notifs || [])]; drawBell();
+    if (n.actor_id) { toast(n.title); if (deskOn() && document.hidden) { try { const dn = new Notification(n.title, { body: n.body || '', tag: n.id }); dn.onclick = () => { window.focus(); nOpen(n.id); dn.close(); }; } catch (e) {} } }
+  }).subscribe();
+}
+async function viewNotifs(main, q) {
+  await loadNotifs();
+  const f = q.get('f') || 'tum';
+  const L = (S.notifs || []).filter((n) => f === 'tum' || !n.is_read);
+  main.innerHTML = `<div class="ph"><div><h1>Bildirimler</h1><p>Size atanan aksiyon ve görevler, onay talepleri, kayıtlarınıza eklenen notlar ve dokümanlar, yaklaşan ve geciken tarihler.</p></div><span class="sp"></span>${nUnread() ? `<button class="btn o" id="nra">${ico('check')}Tümünü okundu say</button>` : ''}</div>
+    <div class="filters"><div class="seg"><a href="#/bildirimler" class="${f === 'tum' ? 'on' : ''}">Tümü</a><a href="#/bildirimler?f=yeni" class="${f === 'yeni' ? 'on' : ''}">Okunmamış (${nUnread()})</a></div>
+    ${'Notification' in window ? (deskOn() ? '<span class="muted" style="font-size:12.5px">✓ Masaüstü bildirimleri açık</span>' : Notification.permission === 'denied' ? '<span class="muted" style="font-size:12.5px">Masaüstü bildirimleri tarayıcıda engellenmiş (adres çubuğundaki kilit simgesinden açabilirsiniz).</span>' : `<button class="btn o sm" id="nd2">${ico('bell')}Masaüstü bildirimlerini aç</button>`) : ''}</div>
+    <div class="card nlist big">${L.length ? L.map(nItem).join('') : '<div class="empty">Bildirim yok.</div>'}</div>
+    <p class="muted" style="font-size:12px;margin-top:10px">Son 100 bildirim gösterilir. Tarih hatırlatmaları (yarın / bugün son gün, geciken aksiyonlar, bitişi yaklaşan kayıtlar, sözleşme fesih–yenileme tarihleri) uygulamayı açtığınızda ve açık kaldığı sürece 30 dakikada bir kontrol edilir.</p>`;
+  $$('[data-n]', main).forEach((a) => (a.onclick = (e) => { e.preventDefault(); nOpen(a.dataset.n); }));
+  if ($('#nra')) $('#nra').onclick = nReadAll;
+  if ($('#nd2')) $('#nd2').onclick = async () => { await Notification.requestPermission(); route(); };
+}
 
 // ---------------------------------------------------------------- KİŞİ EKLE
 function personForm(after) {

@@ -1,0 +1,2537 @@
+import { createClient } from '@supabase/supabase-js';
+
+// ---------------------------------------------------------------- ayarlar
+const SUPABASE_URL = 'https://wjuzgxgezhzplmzbywtm.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_LOoFrsDGGb_3663a4wnE0Q_qqcQKYLu'; // herkese açık anahtar; güvenlik RLS kurallarıyla sağlanır
+const sb = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
+window.__sb = sb;
+
+// ---------------------------------------------------------------- sözlükler
+const TYPES = { proje: 'Proje', gorev: 'Görev', cr: 'Talep / İstek', talep: 'Satın Alma', surec: 'Süreç' };
+const STATUS = { yapilacak: 'Yapılacak', devam: 'Devam Ediyor', test: 'Testte', bekliyor: 'Bekliyor', tamamlandi: 'Tamamlandı', iptal: 'İptal' };
+const STATUS_COLOR = { devam: '#C8102E', test: '#1F3A68', bekliyor: '#E8A317', tamamlandi: '#2E9E5B', yapilacak: '#C9CED6', iptal: '#8A91A0' };
+const PRIO = { kritik: 'Kritik', yuksek: 'Yüksek', orta: 'Orta', dusuk: 'Düşük' };
+const WAIT = { yok: 'Kimse', biz: 'Biz (ekip)', tedarikci: 'Tedarikçi', musteri: 'Müşteri / Birim', onay: 'Onay' };
+const NOTE_T = { guncelleme: 'Güncelleme', tikanma: 'Tıkanma', cozum: 'Çözüm' };
+const CR_STAGES = { yeni: 'Yeni', analiz: 'Analiz', tahmin: 'Tahmin', onaylandi: 'Onaylandı', reddedildi: 'Reddedildi', gelistirme: 'Geliştirme', uat: 'UAT', canli: 'Canlı', kapandi: 'Kapandı' };
+const CR_CAT = { hata: 'Hata', iyilestirme: 'İyileştirme', yeni: 'Yeni özellik', yasal: 'Yasal' };
+const REQ_T = { donanim: 'Donanım', lisans: 'Lisans' };
+const APPROVAL = { onaylandi: 'Onaylandı', reddedildi: 'Reddedildi' };
+const ACT_T = { aksiyon: 'Aksiyon', gorev: 'Görev', onay: 'Onay', takip: 'Takip' };
+const ACT_ICON = { aksiyon: 'check', gorev: 'task', onay: 'shield', takip: 'eye' };
+const ROLES = { admin: 'Yönetici', manager: 'Birim Müdürü', member: 'Ekip Üyesi' };
+const PLAN_TYPES = ['proje', 'gorev', 'surec'];
+const CUR = { TRY: 'TL (₺)', USD: 'USD ($)', EUR: 'EUR (€)', GBP: 'GBP (£)' };
+const EFF_U = { gun: 'Adam/Gün', saat: 'Adam/Saat' };
+const EFF_S = { gun: 'gün', saat: 'saat' };
+const REQ_KIND = { donanim: 'Donanım', gelistirme: 'Geliştirme', lisans: 'Lisans' };
+const CAT_KIND = { donanim: 'Donanım', lisans: 'Lisans' };
+const MPER = { aylik: 'Aylık', '3aylik': '3 Aylık', '6aylik': '6 Aylık', yillik: 'Yıllık' };
+const MPER_M = { aylik: 1, '3aylik': 3, '6aylik': 6, yillik: 12 };
+const ASSET_T = { kamera: 'Kamera', nvr: 'Kayıt Cihazı (NVR/DVR)', sunucu: 'Sunucu', ag_cihazi: 'Ağ Cihazı (switch/modem)', ups: 'UPS', yazici: 'Yazıcı', el_terminali: 'El Terminali', barkod_okuyucu: 'Barkod Okuyucu', masaustu: 'Masaüstü PC', dizustu: 'Dizüstü PC', mobil: 'Mobil Cihaz', lisansli_cihaz: 'Lisanslı Cihaz', diger: 'Diğer' };
+const ASSET_ST = { stokta: 'Stokta', zimmetli: 'Kullanımda / Zimmetli', arizada: 'Arızada', serviste: 'Serviste', hurda: 'Hurda', kayip: 'Kayıp' };
+const num = (v) => (v == null || v === '' ? null : Number(v));
+const toTry = (amt, cur, rate) => (amt == null ? null : cur === 'TRY' || !cur ? Number(amt) : Number(amt) * Number(rate || 0));
+const addMonths = (iso, m) => { if (!iso) return null; const d = dt(iso); const day = d.getDate(); d.setDate(1); d.setMonth(d.getMonth() + m); d.setDate(Math.min(day, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate())); return isoD(d); };
+const isoD = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const isoToday = () => isoD(today());
+// bakım: garanti bitince başlar; bir sonraki fatura tarihi
+function nextBill(p) {
+  if (!p.maintenance_start || !p.maintenance_cost) return null;
+  const m = MPER_M[p.maintenance_period] || 12; let d = p.maintenance_start, t = isoToday(), i = 0;
+  while (d < t && i++ < 600) d = addMonths(d, m);
+  if (p.maintenance_end && d > p.maintenance_end) return null;
+  return d;
+}
+const yearlyMaint = (p) => (p.maintenance_cost ? Number(p.maintenance_cost) * (12 / (MPER_M[p.maintenance_period] || 12)) : 0);
+const warrantyLeft = (end) => { if (!end) return null; return Math.ceil((dt(end) - today()) / 864e5); };
+const warH = (end) => { const d = warrantyLeft(end); if (d == null) return '<span class="muted">Garanti yok</span>'; return d < 0 ? `<span class="tag t-yapilacak">Garanti bitti · ${fD(end)}</span>` : d <= 60 ? `<span class="tag t-bekliyor">${d} gün kaldı · ${fD(end)}</span>` : `<span class="tag t-tamamlandi">Garantili · ${fD(end)}</span>`; };
+
+// TCMB döviz kuru (sunucu fonksiyonu üzerinden; aynı gün için önbellek)
+const FX = {};
+async function getRate(cur, date) {
+  if (!cur || cur === 'TRY') return { rate: 1 };
+  const d = date || isoToday();
+  if (!FX[d]) {
+    FX[d] = (async () => {
+      const { data, error } = await sb.functions.invoke('kur-getir', { body: { date: d } });
+      let msg = data?.error;
+      if (error) { try { msg = (await error.context.json()).error; } catch { msg = 'Kur servisine ulaşılamadı; kuru elle girebilirsiniz.'; } }
+      if (msg) throw new Error(msg);
+      return data;
+    })();
+    FX[d].catch(() => delete FX[d]);
+  }
+  const r = await FX[d];
+  if (!r.rates?.[cur]) throw new Error(cur + ' kuru bulunamadı; elle girin.');
+  return { rate: r.rates[cur], rate_date: r.rate_date };
+}
+// para birimi + kur alanı (form içinde). pre: alan ön eki (ör. "cr."), dateName: kurun alınacağı tarih alanı
+function fxFields(pre, cur, rate, o = {}) {
+  return `<div class="fld"><label>Para Birimi</label><select name="${pre}currency" ${o.dis ? 'disabled' : ''}>${opts(CUR, cur || 'TRY')}</select></div>
+  <div class="fld full fxf" ${!cur || cur === 'TRY' ? 'style="display:none"' : ''}><label>Döviz Kuru (1 birim = ₺) <span class="fxinfo muted" style="font-weight:500"></span></label><div class="lnk"><input name="${pre}fx_rate" type="number" step="0.0001" min="0" value="${esc(rate ?? '')}" ${o.dis ? 'disabled' : ''}>${o.dis ? '' : `<button type="button" class="btn sm o fxbtn" title="TCMB döviz satış kurunu getir">TCMB</button>`}</div></div>`;
+}
+function bindFx(form, pre, dateName, onChange) {
+  const cs = form.querySelector(`[name="${pre}currency"]`), rt = form.querySelector(`[name="${pre}fx_rate"]`);
+  if (!cs || !rt) return;
+  const box = rt.closest('.fxf'), info = box.querySelector('.fxinfo'), btn = box.querySelector('.fxbtn');
+  const fetchRate = async (force) => {
+    const cur = cs.value; if (cur === 'TRY') return;
+    if (rt.value && !force) return;
+    const dEl = dateName && form.querySelector(`[name="${dateName}"]`);
+    info.textContent = '· TCMB kuru alınıyor…';
+    try { const r = await getRate(cur, dEl?.value || null); rt.value = Number(r.rate).toFixed(4); info.textContent = `· TCMB ${fD(r.rate_date)} satış kuru (değiştirebilirsiniz)`; onChange && onChange(); }
+    catch (e) { info.textContent = '· ' + e.message; }
+  };
+  cs.addEventListener('change', () => { box.style.display = cs.value === 'TRY' ? 'none' : ''; rt.value = ''; fetchRate(true); onChange && onChange(); });
+  rt.addEventListener('input', () => { info.textContent = '· elle girildi'; onChange && onChange(); });
+  btn && (btn.onclick = () => fetchRate(true));
+  if (dateName) form.querySelector(`[name="${dateName}"]`)?.addEventListener('change', () => cs.value !== 'TRY' && fetchRate(true));
+  if (cs.value !== 'TRY' && !rt.value) fetchRate(true);
+}
+const listOf = (t) => (t === 'cr' ? ['#/kayitlar?tur=cr', 'Talep ve İstekler'] : t === 'talep' ? ['#/kayitlar?tur=talep', 'Satın Alma Talepleri'] : ['#/kayitlar', 'Projeler ve Planlar']);
+const OPEN = (w) => !['tamamlandi', 'iptal'].includes(w.status);
+
+// ---------------------------------------------------------------- yardımcılar
+const ROOT = () => document.getElementById('root');
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const ico = (n) => `<svg class="i"><use href="#${n}"/></svg>`;
+const rc = (w) => (w?.ref_code || 'SSY-' + String(w?.item_no ?? '').padStart(4, '0'));
+const code = (n) => { const w = (S.items || []).find((x) => x.item_no === n); return w ? rc(w) : '#' + n; };
+const today = () => new Date(new Date().toDateString());
+const dt = (v) => (v ? new Date(v.length === 10 ? v + 'T00:00:00' : v) : null);
+const fD = (v) => (v ? dt(v).toLocaleDateString('tr-TR') : '—');
+const fDT = (v) => (v ? dt(v).toLocaleString('tr-TR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—');
+const daysSince = (v) => (v ? Math.max(0, Math.floor((today() - dt(new Date(v).toDateString())) / 864e5)) : 0);
+const money = (v, c = 'TRY') => (v == null || v === '' ? '—' : Number(v).toLocaleString('tr-TR', { minimumFractionDigits: 0, maximumFractionDigits: 2 }) + (c === 'TRY' ? ' ₺' : ' ' + c));
+const initials = (s) => (s || '?').split(/[\s@.]+/).filter(Boolean).slice(0, 2).map((x) => x[0].toLocaleUpperCase('tr-TR')).join('');
+const isLate = (w) => OPEN(w) && w.due_date && dt(w.due_date) < today();
+const opts = (map, sel, empty) => (empty != null ? `<option value="">${esc(empty)}</option>` : '') + Object.entries(map).map(([k, v]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${esc(v)}</option>`).join('');
+
+function toast(msg, bad) {
+  const t = document.createElement('div');
+  t.className = 'toast' + (bad ? ' bad' : '');
+  t.textContent = msg;
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), bad ? 5000 : 2500);
+}
+function trErr(e) {
+  const m = e?.message || String(e);
+  if (/blocked_needs_reason/.test(m)) return 'Tıkalı işaretlenen kayıtta tıkanma nedeni ve "kimi bekliyoruz" alanı dolu olmalı.';
+  if (/Bağlı aksiyon aynı kayda|yalnızca/.test(m)) return m;
+  if (/assets_serial_no_key/.test(m)) return 'Bu seri numarası zaten kayıtlı.';
+  if (/assets_company_id_asset_tag_key/.test(m)) return 'Bu demirbaş numarası zaten kayıtlı.';
+  if (/vendors_tax_no_uq/.test(m)) return 'Bu VKN ile kayıtlı bir tedarikçi zaten var.';
+  if (/violates foreign key.*vendor/i.test(m)) return 'Bu tedarikçiye bağlı kayıtlar var.';
+  if (/cost_centers_code_uq/.test(m)) return 'Bu kodla kayıtlı bir masraf yeri zaten var.';
+  if (/cost_projects_code_uq/.test(m)) return 'Bu numarayla kayıtlı bir PYI proje zaten var.';
+  if (/cost_allocations_cost_center_id_fkey/.test(m)) return 'Bu masraf yeri dağılımlarda kullanılıyor; silmek yerine pasif yapın.';
+  if (/cost_allocations_cost_project_id_fkey/.test(m)) return 'Bu PYI proje dağılımlarda kullanılıyor; silmek yerine pasif yapın.';
+  if (/cost_center_projects_pkey/.test(m)) return 'Bu PYI zaten bu masraf yerine bağlı.';
+  if (/cost_alloc_uq/.test(m)) return 'Aynı masraf yeri ve PYI iki kez seçilmiş.';
+  if (/Masraf merkezi dağılımının|danışmanlık birim fiyatı|Seçilen PYI/.test(m)) return m.replace('Masraf merkezi dağılımının', 'Masraf yeri dağılımının');
+  if (/row-level security|permission denied/i.test(m)) return 'Bu işlem için yetkiniz yok.';
+  if (/Invalid login/i.test(m)) return 'E-posta veya şifre hatalı.';
+  if (/Email not confirmed/i.test(m)) return 'E-posta adresi henüz onaylanmamış. Yöneticinize başvurun.';
+  if (/Failed to fetch|NetworkError/i.test(m)) return 'Sunucuya ulaşılamadı. İnternet bağlantınızı kontrol edin.';
+  return m;
+}
+
+// ---------------------------------------------------------------- durum
+const S = { catalog: [], session: null, me: null, profiles: [], companies: [], vendors: [], pmap: {}, items: null, actions: [], actionsReady: true };
+const pname = (id) => { const p = S.pmap[id]; return p ? p.full_name || p.email : '—'; };
+const isAdmin = () => S.me?.role === 'admin' && S.me?.is_active;
+const isManager = () => ['admin', 'manager'].includes(S.me?.role) && S.me?.is_active;
+const canEdit = (w) => isAdmin() || (S.me?.is_active && (w.owner_id === S.me.id || (w.work_assignees || []).some((a) => a.user_id === S.me.id)));
+
+async function loadRefs() {
+  const [p, c, v] = await Promise.all([
+    sb.from('profiles').select('*').order('full_name'),
+    sb.from('companies').select('id,code,name,is_active').order('name'),
+    sb.from('vendors').select('*').order('name'),
+  ]);
+  S.profiles = p.data || []; S.companies = c.data || []; S.vendors = v.data || [];
+  S.pmap = Object.fromEntries(S.profiles.map((x) => [x.id, x]));
+  await loadActions().catch(() => {});
+  await loadCatalog().catch(() => {});
+  await loadCC().catch(() => {});
+  const tk = await sb.from('change_requests').select('ticket_no').limit(1);
+  S.ticketReady = !tk.error;
+}
+async function loadActions() {
+  const { data, error } = await sb.from('actions').select('*').order('due_date', { ascending: true, nullsFirst: false });
+  if (error) { S.actions = []; S.actionsReady = !/actions|42P01|PGRST20/.test(error.message + error.code) ; if (S.actionsReady) throw error; return []; }
+  S.actionsReady = true; S.actions = data; return data;
+}
+const myOpenActions = () => S.actions.filter((a) => a.assignee_id === S.me.id && a.status === 'acik');
+const actLate = (a) => a.status === 'acik' && a.due_date && dt(a.due_date) < today();
+async function loadItems() {
+  const { data, error } = await sb.from('work_items').select('*, work_assignees(user_id)').eq('is_deleted', false).order('item_no', { ascending: false });
+  if (error) throw error;
+  S.items = data;
+  return data;
+}
+
+// ---------------------------------------------------------------- iskelet
+const MENU = [
+  ['grp', 'Genel'],
+  ['home', 'Ana Sayfa', '#/'],
+  ['task', 'Görevlerim', '#/gorevlerim', 'mine'],
+  ['check', 'Aksiyonlar', '#/aksiyonlar'],
+  ['clock', 'Zaman Planı', '#/zaman-plani'],
+  ['list', 'Projeler ve Planlar', '#/kayitlar', 'blocked'],
+  ['cr', 'Talep ve İstekler', '#/kayitlar?tur=cr'],
+  ['cart', 'Satın Alma Talepleri', '#/kayitlar?tur=talep'],
+  ['grp', 'Varlık ve Maliyet'],
+  ['truck', 'Tedarikçiler', '#/tedarikciler'],
+  ['key', 'Sistemler ve Lisanslar', '#/sistemler'],
+  ['device', 'Cihazlar', '#/cihazlar'],
+  ['folder', 'Ürün Kataloğu', '#/katalog'],
+  ['doc', 'Sözleşmeler', '#/yakinda/Sözleşmeler'],
+  ['money', 'Masraf Merkezleri', '#/masraf-merkezleri'],
+  ['chart', 'Maliyetler', '#/maliyetler'],
+  ['grp', 'Diğer'],
+  ['chart', 'Raporlar', '#/yakinda/Raporlar'],
+  ['users', 'Kullanıcılar', '#/kullanicilar', 'admin'],
+];
+
+function shell() {
+  const me = S.me;
+  ROOT().innerHTML = `
+  <div class="app">
+    <header class="topbar">
+      <button class="hamb" id="hamb" aria-label="Menü">${ico('menu')}</button>
+      <a class="brand" href="#/"><span class="logo">KL</span><b>Kızılay<br>Lojistik</b></a>
+      <div class="tb-title">Sistem ve Süreç Yönetimi</div>
+      <span class="sp"></span>
+      <div class="user" id="user"><span class="av">${esc(initials(me.full_name || me.email))}</span>
+        <div><b>${esc(me.full_name || me.email)}</b><small>${ROLES[me.role] || 'Ekip Üyesi'}</small></div>
+        <span class="chev">${ico('down')}</span>
+        <div class="umenu" id="umenu"><div style="padding:8px 10px;font-size:12px" class="muted">${esc(me.email)}</div><a id="logout">${ico('out')}Çıkış Yap</a></div>
+      </div>
+    </header>
+    <nav class="side" id="side"></nav>
+    <div class="drawer-bg" id="dbg"></div>
+    <main class="main" id="main"></main>
+    <nav class="tabbar">
+      <a href="#/" data-t="home">${ico('home')}Ana Sayfa</a>
+      <a href="#/kayitlar" data-t="list">${ico('list')}Projeler</a>
+      <a href="#/yeni" class="fab" aria-label="Yeni kayıt">${ico('plus')}</a>
+      <a href="#/kayitlar?tur=cr" data-t="cr">${ico('cr')}Talepler</a>
+      <a href="#/gorevlerim" data-t="mine">${ico('task')}Görevlerim</a>
+    </nav>
+  </div>`;
+  const side = $('#side'), dbg = $('#dbg');
+  const close = () => { side.classList.remove('open'); dbg.classList.remove('open'); };
+  $('#hamb').onclick = () => { side.classList.add('open'); dbg.classList.add('open'); };
+  dbg.onclick = close;
+  side.onclick = (e) => { if (e.target.closest('a')) close(); };
+  $('#user').onclick = (e) => { e.stopPropagation(); $('#umenu').classList.toggle('open'); };
+  document.addEventListener('click', () => $('#umenu')?.classList.remove('open'));
+  $('#logout').onclick = async () => { await sb.auth.signOut(); location.hash = '#/'; boot(); };
+}
+
+function renderSide() {
+  const h = location.hash || '#/';
+  const blocked = (S.items || []).filter((w) => OPEN(w) && w.is_blocked && PLAN_TYPES.includes(w.item_type)).length;
+  $('#side').innerHTML = MENU.filter((m) => m[3] !== 'admin' || isAdmin()).map((m) => {
+    if (m[0] === 'grp') return `<div class="grp">${m[1]}</div>`;
+    const on = m[2] === '#/' ? h === '#/' || h === '' || h.startsWith('#/?') : m[2] === '#/tedarikciler' ? h.startsWith('#/tedarikci') : h === m[2] || (m[2] === '#/kayitlar' && h.startsWith('#/kayitlar') && !/tur=(cr|talep|hepsi)/.test(h)) || (h.startsWith(m[2]) && m[2] !== '#/kayitlar');
+    const mineN = myOpenActions().filter((a) => a.action_type === 'onay' || actLate(a) || (a.due_date && dt(a.due_date) <= today())).length;
+    const badge = m[3] === 'mine' && mineN ? `<span class="n" title="Bugün / gecikmiş aksiyon ve bekleyen onay">${mineN}</span>` : m[3] === 'blocked' && blocked ? `<span class="n" title="Tıkalı kayıt">${blocked}</span>` : m[2].startsWith('#/yakinda') ? '<span class="soon">yakında</span>' : '';
+    return `<a href="${m[2]}" class="${on ? 'on' : ''}">${ico(m[0])}${m[1]}${badge}</a>`;
+  }).join('');
+  $$('.tabbar a[data-t]').forEach((a) => a.classList.toggle('on', a.getAttribute('href') === h || (a.dataset.t === 'home' && (h === '#/' || h === ''))));
+}
+
+// ---------------------------------------------------------------- yönlendirme
+async function route() {
+  if (!S.me) return;
+  const h = location.hash || '#/';
+  const [path, qs] = h.slice(1).split('?');
+  const q = new URLSearchParams(qs || '');
+  const main = $('#main');
+  $('#side')?.classList.remove('open'); $('#dbg')?.classList.remove('open');
+  main.innerHTML = '<div class="loading">Yükleniyor…</div>';
+  window.scrollTo(0, 0);
+  try {
+    if (path === '/' || path === '') await viewHome(main, q);
+    else if (path === '/tedarikciler') await viewVendors(main);
+    else if (path.startsWith('/tedarikci/')) await viewVendor(main, path.split('/')[2]);
+    else if (path === '/sistemler') await viewProducts(main);
+    else if (path === '/cihazlar') await viewAssets(main);
+    else if (path === '/katalog') await viewCatalog(main);
+    else if (path === '/zaman-plani') await viewPlan(main, q);
+    else if (path === '/masraf-merkezleri') await viewCC(main);
+    else if (path === '/maliyetler') await viewCosts(main);
+    else if (path === '/kayitlar') await viewList(main, q);
+    else if (path === '/gorevlerim') await viewMine(main);
+    else if (path === '/aksiyonlar') await viewActions(main, q);
+    else if (path.startsWith('/kayit/')) await viewDetail(main, Number(path.split('/')[2]));
+    else if (path === '/yeni') await viewNew(main, q);
+    else if (path === '/kullanicilar' && isAdmin()) await viewUsers(main);
+    else if (path.startsWith('/yakinda/')) viewSoon(main, decodeURIComponent(path.split('/')[2]));
+    else main.innerHTML = '<div class="empty">Sayfa bulunamadı.</div>';
+  } catch (e) {
+    console.error(e);
+    main.innerHTML = `<div class="card empty">Bir hata oluştu: ${esc(trErr(e))}</div>`;
+  }
+  renderSide();
+}
+window.addEventListener('hashchange', () => { document.querySelectorAll('.modal-bg').forEach((m) => m.remove()); route(); });
+
+// ---------------------------------------------------------------- ortak parçalar
+const tagS = (s) => `<span class="tag t-${s}">${STATUS[s] || s}</span>`;
+const tagP = (p) => `<span class="pr p-${p}">${PRIO[p] || p}</span>`;
+const whoH = (id, short) => { const n = pname(id); return `<div class="who"><span class="av s">${esc(initials(n))}</span>${esc(short ? n.split(' ')[0] + (n.split(' ')[1] ? ' ' + n.split(' ')[1][0] + '.' : '') : n)}</div>`; };
+const lockH = (w) => (w.is_blocked && OPEN(w) ? `<span class="lock">${ico('lock')}${esc(WAIT[w.waiting_on] || '')} · ${daysSince(w.blocked_since)} gün</span>` : '');
+
+function heroArt() {
+  return `<svg class="art" viewBox="0 0 600 200" preserveAspectRatio="xMaxYMid slice" aria-hidden="true">
+    <defs><linearGradient id="g1" x1="0" x2="1"><stop offset="0" stop-color="#FBE3E6" stop-opacity="0"/><stop offset="1" stop-color="#F6C9CF"/></linearGradient></defs>
+    <rect width="600" height="200" fill="url(#g1)"/>
+    <path d="M120 200 C 260 120, 420 160, 600 90 L600 200Z" fill="#C8102E" opacity=".9"/>
+    <path d="M200 200 C 330 150, 470 175, 600 130 L600 200Z" fill="#A50D25"/>
+    <g transform="translate(330,92)"><rect width="150" height="56" rx="6" fill="#fff"/><rect x="150" y="18" width="46" height="38" rx="6" fill="#fff"/><rect x="160" y="24" width="24" height="14" rx="3" fill="#CFE0F2"/><rect x="10" y="12" width="70" height="8" rx="3" fill="#C8102E"/><rect x="10" y="26" width="46" height="6" rx="3" fill="#E7B8BF"/><circle cx="30" cy="60" r="11" fill="#333"/><circle cx="120" cy="60" r="11" fill="#333"/><circle cx="178" cy="60" r="11" fill="#333"/></g>
+    <path d="M455 40 l60 -14 l6 5 l-40 14 l-6 16 l-6 2 l2 -15 l-20 6 l-4 6 l-4 1 l1 -9z" fill="#fff" opacity=".95"/>
+  </svg>`;
+}
+
+// ---------------------------------------------------------------- ANA SAYFA (3 ayrı pano)
+const PANO = { proje: ['Projeler ve Planlar', 'list'], talep: ['Talep ve İstekler', 'cr'], aksiyon: ['Aksiyon ve Görevler', 'task'] };
+function donutH(parts, emptyHtml) {
+  const total = parts.reduce((a, p) => a + p[1], 0);
+  if (!total) return emptyHtml || '<div class="empty">Henüz kayıt yok.</div>';
+  let off = 25, arcs = '';
+  parts.forEach(([, n, c]) => { if (!n) return; const pct = (n / total) * 100; arcs += `<circle cx="21" cy="21" r="15.9" fill="none" stroke="${c}" stroke-width="6" stroke-dasharray="${pct} ${100 - pct}" stroke-dashoffset="${off}"/>`; off -= pct; });
+  return `<div class="donut"><svg width="150" height="150" viewBox="0 0 42 42"><circle cx="21" cy="21" r="15.9" fill="none" stroke="#EEF0F3" stroke-width="6"/>${arcs}<text x="21" y="19.5" text-anchor="middle" font-size="3.2" fill="#6B7383">Toplam</text><text x="21" y="25" text-anchor="middle" font-size="6" font-weight="700" fill="#1B2230">${total}</text></svg>
+    <div class="legend">${parts.map(([l, n, c, href]) => `<div>${href ? `<a href="${href}">` : ''}<span class="sq" style="background:${c}"></span>${esc(l)} (${n})${href ? '</a>' : ''}</div>`).join('')}</div></div>`;
+}
+const barsH = (list, fmt = (n) => n, color) => { const mx = Math.max(1, ...list.map((x) => x[1])); return list.length ? list.map(([l, n, href]) => { const r = n / mx; return `<div class="bar ${fmt !== barsH.id ? 'wide' : ''}">${href ? `<a href="${href}" title="${esc(l)}">${esc(l)}</a>` : `<span title="${esc(l)}">${esc(l)}</span>`}<i><u style="width:${r * 100}%;background:${color || (r > 0.8 ? 'var(--red)' : r > 0.5 ? 'var(--amber)' : 'var(--green)')}"></u></i><b>${fmt(n)}</b></div>`; }).join('') : '<div class="empty">Kayıt yok</div>'; };
+barsH.id = (n) => n;
+const kpiH = (href, ic, icon, lbl, val, sub) => `<${href ? `a href="${href}"` : 'div'} class="card kpi"><div class="ic ${ic}">${ico(icon)}</div><div><div class="lbl">${lbl}</div><div class="val">${val}</div>${sub}</div></${href ? 'a' : 'div'}>`;
+const moneyK = (v) => (v >= 1e6 ? (v / 1e6).toLocaleString('tr-TR', { maximumFractionDigits: 1 }) + ' milyon ₺' : v >= 1e4 ? Math.round(v / 1e3).toLocaleString('tr-TR') + ' bin ₺' : money(v));
+
+async function viewHome(main, q) {
+  let pano = q?.get('pano');
+  if (!PANO[pano]) pano = localStorage.getItem('ssy_pano') || 'proje';
+  if (!PANO[pano]) pano = 'proje';
+  localStorage.setItem('ssy_pano', pano);
+  const items = await loadItems();
+  await loadActions().catch(() => {});
+  const firstName = (S.me.full_name || S.me.email).split(/[ @]/)[0];
+  main.innerHTML = `
+  <div class="hero"><h1>Hoş Geldiniz, <span>${esc(S.me.full_name || firstName)}</span></h1>
+    <p>Projelerinizi, talep ve isteklerinizi, aksiyonlarınızı tek platformdan takip edin.</p>${heroArt()}</div>
+  <div id="hcost"></div>
+  <div class="ptabs">${Object.entries(PANO).map(([k, [l, i]]) => `<a href="#/?pano=${k}" class="${k === pano ? 'on' : ''}">${ico(i)}${l}</a>`).join('')}</div>
+  <div id="pano"></div>`;
+  const box = $('#pano');
+  if (!box) return;
+  homeCost($('#hcost')).catch(() => {});
+  if (pano === 'proje') return homePlans(box, items.filter((w) => PLAN_TYPES.includes(w.item_type)));
+  if (pano === 'talep') return homeCR(box, items.filter((w) => w.item_type === 'cr'));
+  return homeActions(box);
+}
+
+// Ana sayfa: maliyet özeti (Maliyetler sayfasına süzgeçle gider)
+async function homeCost(el) {
+  const rows = await loadCost();
+  if (!el.isConnected || !rows.length) return;
+  const y = String(new Date().getFullYear());
+  const all = sumPh(rows), yr = sumPh(rows.filter((r) => (r.cost_date || '').startsWith(y)));
+  const un = sumPh(rows.filter((r) => !r.cost_center_id)), unT = un.planlanan + un.gerceklesen + un.yillik;
+  const nRec = (f) => new Set(rows.filter(f).map((r) => r.kind + (r.item_id || r.label))).size;
+  const box = (ph, ic, icon, lbl, val, sub) => `<a class="hc" data-ph="${ph}"><div class="ic ${ic}">${ico(icon)}</div><div><div class="lbl">${lbl}</div><div class="val">${moneyK(val)}</div><small>${sub}</small></div></a>`;
+  el.innerHTML = `<div class="card hcost"><div class="ch">${ico('money')}Maliyet Özeti <span class="muted" style="font-weight:500;font-size:12px">· tüm dönemler, TL karşılığı</span><span class="sp"></span><a class="more" href="#/maliyetler">Maliyet Raporu</a></div>
+    <div class="hcg">
+      ${box('planlanan', 'b', 'cr', 'Planlanan (talepler)', all.planlanan, `${nRec((r) => r.phase === 'planlanan')} kayıt · ${y}: ${moneyK(yr.planlanan)}`)}
+      ${box('gerceklesen', 'g', 'cart', 'Gerçekleşen (satın alınan)', all.gerceklesen, `${nRec((r) => r.phase === 'gerceklesen')} kayıt · ${y}: ${moneyK(yr.gerceklesen)}`)}
+      ${box('yillik', 'y', 'clock', 'Yıllık Bakım', all.yillik, 'her yıl tekrar eder')}
+      ${box('und', 'r', 'warn', 'Masraf Merkezi Tanımsız', unT, unT ? 'dağılım bekleyen tutar' : 'tüm bedeller dağıtılmış')}
+    </div></div>`;
+  $$('.hc', el).forEach((a) => (a.onclick = () => {
+    const st = JSON.parse(sessionStorage.getItem('ssy_cost') || '{}');
+    sessionStorage.setItem('ssy_cost', JSON.stringify({ ...st, ph: a.dataset.ph, yil: '', cat: '' }));
+    location.hash = '#/maliyetler';
+  }));
+}
+
+function statusDonut(items, base) {
+  return donutH(Object.keys(STATUS).filter((s) => s !== 'iptal').map((s) => [STATUS[s], items.filter((w) => w.status === s).length, STATUS_COLOR[s], `${base}${base.includes('?') ? '&' : '?'}durum=${s}`]));
+}
+function homePlans(box, items) {
+  const open = items.filter(OPEN);
+  const blocked = open.filter((w) => w.is_blocked).sort((a, b) => new Date(a.blocked_since) - new Date(b.blocked_since));
+  const late = open.filter(isLate);
+  const m0 = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
+  const doneM = items.filter((w) => w.status === 'tamamlandi' && w.completed_at && new Date(w.completed_at) >= m0);
+  const onTime = doneM.filter((w) => !w.due_date || new Date(new Date(w.completed_at).toDateString()) <= dt(w.due_date)).length;
+  const newWeek = items.filter((w) => new Date(w.created_at) >= new Date(Date.now() - 7 * 864e5)).length;
+  const loadBy = (arr) => { const m = {}; arr.forEach((w) => (m[w.owner_id] = (m[w.owner_id] || 0) + 1)); return Object.entries(m).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([id, n]) => [pname(id), n]); };
+  const attention = blocked.length ? blocked : late;
+  const recent = [...items].sort((a, b) => new Date(b.last_update_at) - new Date(a.last_update_at)).slice(0, 6);
+  box.innerHTML = `
+  <div class="kpis">
+    ${kpiH('#/kayitlar', 'r', 'folder', 'Açık Projeler ve Planlar', open.length, `<span class="up">${newWeek ? '↑ ' + newWeek + ' bu hafta yeni' : 'Bu hafta yeni kayıt yok'}</span>`)}
+    ${kpiH('#/kayitlar?hizli=tikali', 'y', 'lock', 'Tıkanan', blocked.length, blocked.length ? `<span class="dn">En eski ${daysSince(blocked[0].blocked_since)} gündür bekliyor</span>` : '<span class="up">Tıkalı kayıt yok</span>')}
+    ${kpiH('#/kayitlar?hizli=geciken', 'b', 'clock', 'Geciken', late.length, late.length ? '<span class="dn">Bitiş tarihi geçmiş</span>' : '<span class="up">Geciken yok</span>')}
+    ${kpiH('#/kayitlar?durum=tamamlandi', 'g', 'check', 'Bu Ay Tamamlanan', doneM.length, doneM.length ? `<span class="tag t-tamamlandi">%${Math.round((onTime / doneM.length) * 100)} zamanında</span>` : '<span class="muted" style="font-size:11.5px">Henüz yok</span>')}
+  </div>
+  <div class="row3">
+    <div class="card"><div class="ch">Kayıtların Durumu</div>${statusDonut(items, '#/kayitlar')}</div>
+    <div class="card"><div class="ch">${ico('warn')}Dikkat Gerektirenler</div>
+      ${blocked.length ? `<div class="alert">${ico('warn')}<div><b>${blocked.length} kayıt tıkalı${(() => { const t = blocked.filter((w) => w.waiting_on === 'tedarikci').length; return t ? `, ${t} tanesi tedarikçiyi bekliyor` : ''; })()}</b><small>En uzun bekleyen: ${esc(blocked[0].title)} – ${daysSince(blocked[0].blocked_since)} gün</small></div></div>`
+        : late.length ? `<div class="alert">${ico('clock')}<div><b>Tıkalı kayıt yok, ${late.length} kayıt gecikmiş</b><small>Bitiş tarihi geçmiş kayıtlar aşağıda</small></div></div>`
+        : `<div class="alert ok">${ico('check')}<div><b>Her şey yolunda</b><small>Tıkalı veya geciken kayıt yok.</small></div></div>`}
+      <div class="blk">${attention.slice(0, 4).map((w) => `<a class="bi" href="#/kayit/${w.item_no}"><div><b>${rc(w)} · ${esc(w.title)}</b><br><small>${w.is_blocked ? esc(WAIT[w.waiting_on]) + ' bekleniyor' + (w.waiting_party ? ' · ' + esc(w.waiting_party) : '') : 'Bitiş: ' + fD(w.due_date) + ' · ' + esc(pname(w.owner_id))}</small></div><div class="d">${w.is_blocked ? daysSince(w.blocked_since) : daysSince(w.due_date)}<small>gün</small></div></a>`).join('')}</div>
+    </div>
+    <div class="card"><div class="ch">Ekip İş Yükü</div>
+      <div class="tabs" id="ltabs"><a class="on" data-k="open">Açık</a><a data-k="late">Geciken</a></div>
+      <div id="lbars">${barsH(loadBy(open))}</div>
+    </div>
+  </div>
+  <div class="card" style="margin-top:14px">
+    <div class="ch">${ico('list')}Son Güncellenen Projeler ve Planlar <a class="more" href="#/kayitlar">Tümünü Gör</a></div>
+    ${recent.length ? tableH(recent, 'recent') : '<div class="empty">Henüz kayıt yok.<br><br><a class="btn" href="#/yeni">' + ico('plus') + 'İlk projeyi oluştur</a></div>'}
+  </div>`;
+  $$('#ltabs a').forEach((a) => (a.onclick = () => { $$('#ltabs a').forEach((x) => x.classList.toggle('on', x === a)); $('#lbars').innerHTML = barsH(loadBy(a.dataset.k === 'open' ? open : late)); }));
+  bindRows(box);
+}
+
+async function homeCR(box, items) {
+  const { data } = await sb.from('change_requests').select('*');
+  if (!box.isConnected) return;
+  const crs = Object.fromEntries((data || []).map((c) => [c.work_item_id, c]));
+  S.crByItem = crs;
+  const open = items.filter(OPEN);
+  const waitDecision = open.filter((w) => ['yeni', 'analiz', 'tahmin'].includes(crs[w.id]?.stage));
+  const inDev = open.filter((w) => ['onaylandi', 'gelistirme', 'uat'].includes(crs[w.id]?.stage));
+  const m0 = isoD(new Date(new Date().getFullYear(), new Date().getMonth(), 1));
+  const liveM = items.filter((w) => crs[w.id]?.live_date && crs[w.id].live_date >= m0);
+  const costTry = (c) => toTry(c?.actual_cost ?? c?.estimated_cost, c?.currency, c?.fx_rate) || 0;
+  const openCost = open.reduce((a, w) => a + costTry(crs[w.id]), 0);
+  const byStage = Object.entries(CR_STAGES).map(([k, l]) => [l, open.filter((w) => crs[w.id]?.stage === k).length]).filter((x) => x[1]);
+  const vm = {}; items.forEach((w) => { const c = crs[w.id]; if (!c?.vendor_id) return; vm[c.vendor_id] = (vm[c.vendor_id] || 0) + costTry(c); });
+  const byVendor = Object.entries(vm).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([id, n]) => [S.vendors.find((v) => v.id === id)?.name || '—', Math.round(n), '#/tedarikci/' + id]);
+  const recent = [...items].sort((a, b) => new Date(b.last_update_at) - new Date(a.last_update_at)).slice(0, 6);
+  box.innerHTML = `
+  <div class="kpis">
+    ${kpiH('#/kayitlar?tur=cr', 'r', 'cr', 'Açık Talep ve İstekler', open.length, `<span class="muted" style="font-size:11.5px">Toplam ${items.length} kayıt</span>`)}
+    ${kpiH('#/kayitlar?tur=cr', 'y', 'shield', 'Analiz / Karar Bekleyen', waitDecision.length, waitDecision.length ? '<span class="dn">Yeni, analiz veya tahmin aşamasında</span>' : '<span class="up">Bekleyen yok</span>')}
+    ${kpiH('#/kayitlar?tur=cr', 'b', 'gear', 'Geliştirme ve Testte', inDev.length, `<span class="muted" style="font-size:11.5px">Bu ay canlıya alınan: ${liveM.length}</span>`)}
+    ${kpiH('#/tedarikciler', 'g', 'money', 'Açık Taleplerin Maliyeti', moneyK(openCost), '<span class="muted" style="font-size:11.5px">Efor × birim fiyat, TL karşılığı</span>')}
+  </div>
+  <div class="row3">
+    <div class="card"><div class="ch">Kayıtların Durumu</div>${statusDonut(items, '#/kayitlar?tur=cr')}</div>
+    <div class="card"><div class="ch">${ico('right')}Aşamalara Göre (açık)</div>${barsH(byStage, barsH.id, 'var(--navy)')}</div>
+    <div class="card"><div class="ch">${ico('truck')}Tedarikçilere Göre Maliyet</div>${barsH(byVendor, (n) => moneyK(n), 'var(--red)')}</div>
+  </div>
+  <div class="card" style="margin-top:14px">
+    <div class="ch">${ico('cr')}Son Güncellenen Talep ve İstekler <a class="more" href="#/kayitlar?tur=cr">Tümünü Gör</a></div>
+    ${recent.length ? tableH(recent, 'recent') : '<div class="empty">Henüz talep yok.<br><br><a class="btn" href="#/yeni?tur=cr">' + ico('plus') + 'Yeni Talep / İstek</a></div>'}
+  </div>`;
+  bindRows(box);
+}
+
+function homeActions(box) {
+  if (!S.actionsReady) { box.innerHTML = '<div class="card empty">Aksiyon özelliği henüz kurulmadı.</div>'; return; }
+  const A = S.actions, t0 = today(), in7 = new Date(+t0 + 7 * 864e5);
+  const open = A.filter((a) => a.status === 'acik');
+  const late = open.filter(actLate);
+  const week = open.filter((a) => !actLate(a) && a.due_date && dt(a.due_date) <= in7);
+  const rest = open.filter((a) => !late.includes(a) && !week.includes(a));
+  const appr = open.filter((a) => a.action_type === 'onay');
+  const m0 = new Date(t0.getFullYear(), t0.getMonth(), 1);
+  const doneM = A.filter((a) => a.status === 'tamamlandi' && a.completed_at && new Date(a.completed_at) >= m0);
+  const onTime = doneM.filter((a) => !a.due_date || new Date(new Date(a.completed_at).toDateString()) <= dt(a.due_date)).length;
+  const loadBy = (arr) => { const m = {}; arr.forEach((a) => (m[a.assignee_id] = (m[a.assignee_id] || 0) + 1)); return Object.entries(m).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([id, n]) => [pname(id), n, '#/aksiyonlar?kisi=' + id]); };
+  const byType = Object.entries(ACT_T).map(([k, l]) => [l, open.filter((a) => a.action_type === k).length]).filter((x) => x[1]);
+  box.innerHTML = `
+  <div class="kpis">
+    ${kpiH('#/aksiyonlar', 'r', 'task', 'Açık Aksiyon ve Görevler', open.length, `<span class="muted" style="font-size:11.5px">${isManager() ? 'Tüm ekip' : 'Görebildikleriniz'}</span>`)}
+    ${kpiH('#/aksiyonlar', 'y', 'clock', 'Geciken', late.length, late.length ? '<span class="dn">Son tarihi geçmiş</span>' : '<span class="up">Geciken yok</span>')}
+    ${kpiH('#/aksiyonlar', 'b', 'shield', 'Onay Bekleyen', appr.length, appr.length ? '<span class="dn">Karar bekleniyor</span>' : '<span class="up">Bekleyen onay yok</span>')}
+    ${kpiH('#/aksiyonlar', 'g', 'check', 'Bu Ay Tamamlanan', doneM.length, doneM.length ? `<span class="tag t-tamamlandi">%${Math.round((onTime / doneM.length) * 100)} zamanında</span>` : '<span class="muted" style="font-size:11.5px">Henüz yok</span>')}
+  </div>
+  <div class="row3">
+    <div class="card"><div class="ch">Aksiyonların Durumu</div>${donutH([['Gecikmiş', late.length, '#C8102E'], ['Bu hafta bitecek', week.length, '#E8A317'], ['Açık (zamanı var)', rest.length, '#1F3A68'], ['Tamamlandı', A.filter((a) => a.status === 'tamamlandi').length, '#2E9E5B'], ['İptal', A.filter((a) => a.status === 'iptal').length, '#8A91A0']], '<div class="empty">Henüz aksiyon yok.</div>')}</div>
+    <div class="card"><div class="ch">${ico('right')}Türlere Göre (açık)</div>${barsH(byType, barsH.id, 'var(--navy)')}</div>
+    <div class="card"><div class="ch">Kişilere Göre Yük</div>
+      <div class="tabs" id="atabs"><a class="on" data-k="open">Açık</a><a data-k="late">Geciken</a></div>
+      <div id="abars">${barsH(loadBy(open))}</div></div>
+  </div>
+  <div class="card" style="margin-top:14px" id="hlate">
+    <div class="ch">${ico('warn')}${late.length ? 'Geciken Aksiyonlar' : 'Yaklaşan Aksiyonlar'} <a class="more" href="#/aksiyonlar">Tümünü Gör</a></div>
+    ${(late.length ? late : week).slice(0, 8).map((a) => actRow(a, { showAssignee: true })).join('') || '<div class="empty">Geciken veya bu hafta bitecek aksiyon yok.</div>'}
+  </div>`;
+  $$('#atabs a').forEach((a) => (a.onclick = () => { $$('#atabs a').forEach((x) => x.classList.toggle('on', x === a)); $('#abars').innerHTML = barsH(loadBy(a.dataset.k === 'open' ? open : late)); }));
+  bindActs($('#hlate'), () => route());
+}
+
+function tableH(rows, mode) {
+  const desk = mode === 'recent'
+    ? `<div class="tw desk-only"><table><thead><tr><th>No</th><th>Başlık</th><th>Tür</th><th>Durum</th><th>Öncelik</th><th>Sorumlu</th><th>Bitiş</th><th>Son Güncelleme</th></tr></thead><tbody>${rows.map((w) => `<tr data-no="${w.item_no}"><td class="code">${rc(w)}</td><td>${esc(w.title)} ${lockH(w)}</td><td><span class="typ">${typL(w)}</span></td><td>${tagS(w.status)}</td><td>${tagP(w.priority)}</td><td>${whoH(w.owner_id)}</td><td class="${isLate(w) ? 'late' : ''}">${fD(w.due_date)}</td><td>${fDT(w.last_update_at)}</td></tr>`).join('')}</tbody></table></div>`
+    : (() => { const t = treeOrder(rows); return `<div class="tw desk-only"><table><thead><tr><th>No</th><th>Başlık</th><th>Tür</th><th>Durum</th><th>Öncelik</th>${mode === 'cr' ? '<th>Ticket</th><th>Aşama</th>' : ''}<th>Kimi Bekliyoruz</th><th>Sorumlu</th><th>Bitiş</th>${S.actionsReady ? '<th>Aksiyonlar</th>' : ''}</tr></thead><tbody>${t.map(([w, dep, anc, nk]) => `<tr data-no="${w.item_no}" data-wid="${w.id}" ${dep ? `data-anc="${anc.join(' ')}" class="tsub ${treeVis(anc) ? '' : 'thid'}"` : ''}><td class="code" style="${dep ? `padding-left:${12 + dep * 20}px` : ''}">${rc(w)}</td><td><div class="ttl" style="padding-left:${dep * 26}px">${dep ? '<span class="sub-ar">↳</span>' : ''}<span>${esc(w.title)} ${kidBtn(w, nk)}${w.next_action ? `<br><small class="muted">Sıradaki: ${esc(w.next_action)}${w.next_action_date ? ' · ' + fD(w.next_action_date) : ''}</small>` : ''}</span></div></td><td><span class="typ">${typL(w)}</span></td><td>${tagS(w.status)}</td><td>${tagP(w.priority)}</td>${mode === 'cr' ? `<td>${ticketH(S.crByItem?.[w.id])}</td><td>${S.crByItem?.[w.id] ? esc(CR_STAGES[S.crByItem[w.id].stage]) : '—'}</td>` : ''}<td>${w.is_blocked && OPEN(w) ? lockH(w) : w.waiting_on !== 'yok' && OPEN(w) ? esc(WAIT[w.waiting_on]) : '—'}</td><td>${whoH(w.owner_id, true)}</td><td class="${isLate(w) ? 'late' : ''}">${fD(w.due_date)}</td>${S.actionsReady ? `<td>${actBtn(w)}</td>` : ''}</tr>`).join('')}</tbody></table></div>`; })();
+  const mob = `<div class="mlist">${(mode === 'recent' ? rows.map((w) => [w, 0]) : treeOrder(rows)).map(([w, dep, anc = [], nk = 0]) => `<div class="mi ${dep ? 'tsub' : ''} ${treeVis(anc) ? '' : 'thid'}" data-no="${w.item_no}" data-wid="${w.id}" ${dep ? `data-anc="${anc.join(' ')}"` : ''} style="--dep:${dep}"><div class="top"><span class="code">${dep ? '↳ ' : ''}${rc(w)}</span>${tagS(w.status)}</div><b>${esc(w.title)}</b>${mode !== 'recent' && nk ? `<div>${kidBtn(w, nk)}</div>` : ''}<small>${w.is_blocked && OPEN(w) ? lockH(w) + ' · ' : ''}<span class="${isLate(w) ? 'late' : ''}">Bitiş ${fD(w.due_date)}</span> · ${esc(pname(w.owner_id))}</small>${mode === 'cr' && S.crByItem?.[w.id]?.ticket_no ? `<small>Ticket: ${ticketH(S.crByItem[w.id])}</small>` : ''}${mode !== 'recent' && S.actionsReady ? `<div>${actBtn(w)}</div>` : ''}</div>`).join('')}</div>`;
+  return desk + mob;
+}
+const safeUrl = (u) => (u && /^https?:\/\//i.test(u) ? u : null);
+const ticketH = (c) => (!c?.ticket_no ? '—' : safeUrl(c.ticket_url) ? `<a class="tlink" href="${esc(c.ticket_url)}" target="_blank" rel="noopener noreferrer" title="Ticket'ı yeni sekmede aç">${esc(c.ticket_no)} ${ico('ext')}</a>` : esc(c.ticket_no));
+function bindRows(root) {
+  bindTree(root);
+  $$('[data-no]', root).forEach((r) => (r.onclick = (e) => { if (e.target.closest('.abtn,.kbtn,.exp,a,button,input')) return; location.hash = '#/kayit/' + r.dataset.no; }));
+  $$('.abtn', root).forEach((b) => bindActBtn(b));
+}
+// bekleyen aksiyon yoksa panel açılmaz; doğrudan yeni aksiyon formu
+function bindActBtn(b) {
+  b.onclick = (e) => {
+    e.stopPropagation();
+    if (!b.classList.contains('none')) return toggleActs(b);
+    const wid = b.dataset.for;
+    actionForm({ work_item_id: wid }, async () => {
+      await loadActions();
+      const tmp = document.createElement('div'); tmp.innerHTML = actBtn(itemById(wid)); const n = tmp.firstElementChild;
+      b.replaceWith(n); bindActBtn(n); renderSide();
+    });
+  };
+}
+// açılan üst proje ve alt projelerini tek çerçevede göster
+function frameTree(root) {
+  [...$$('table tbody', root), ...$$('.mlist', root)].forEach((body) => {
+    const rows = [...body.children];
+    rows.forEach((r) => r.classList.remove('fg', 'fg-top', 'fg-bot'));
+    let gid = null, last = null;
+    const close = () => { if (last) last.classList.add('fg-bot'); gid = null; last = null; };
+    rows.forEach((r) => {
+      if (r.classList.contains('thid')) return;
+      const anc = r.dataset.anc ? r.dataset.anc.split(' ') : [];
+      if (gid && (anc.includes(gid) || r.classList.contains('exp'))) { r.classList.add('fg'); last = r; return; }
+      close();
+      const tog = !anc.length && r.querySelector(`[data-tog="${r.dataset.wid}"]`);
+      if (tog && S.openTree.has(r.dataset.wid)) { gid = r.dataset.wid; r.classList.add('fg', 'fg-top'); last = r; }
+    });
+    close();
+  });
+}
+const typL = (w) => (w.item_type === 'cr' && S.crByItem?.[w.id]?.request_kind ? 'Talep · ' + REQ_KIND[S.crByItem[w.id].request_kind] : TYPES[w.item_type]);
+const childCount = (w) => (S.items || []).filter((c) => c.parent_id === w.id).length;
+function treeOrder(rows) {
+  const ids = new Set(rows.map((r) => r.id)), kids = {};
+  rows.forEach((r) => { if (r.parent_id && ids.has(r.parent_id)) (kids[r.parent_id] ||= []).push(r); });
+  Object.values(kids).forEach((k) => k.sort((x, y) => (x.ref_seq || x.item_no) - (y.ref_seq || y.item_no)));
+  const out = [], walk = (r, d, anc) => { out.push([r, d, anc, (kids[r.id] || []).length]); (kids[r.id] || []).forEach((k) => walk(k, d + 1, [...anc, r.id])); };
+  rows.filter((r) => !r.parent_id || !ids.has(r.parent_id)).forEach((r) => walk(r, 0, []));
+  return out;
+}
+// listede alt kayıtları aç/kapa (açık olanlar oturum boyunca hatırlanır)
+S.openTree = new Set(JSON.parse(sessionStorage.getItem('ssy_tree') || '[]'));
+const treeVis = (anc) => !anc.length || anc.every((id) => S.openTree.has(id));
+const kidBtn = (w, n) => (n ? `<button type="button" class="kbtn ${S.openTree.has(w.id) ? 'open' : ''}" data-tog="${w.id}" title="Alt projeleri göster / gizle">${ico('right')}${n} alt proje</button>` : '');
+function bindTree(root) {
+  frameTree(root);
+  $$('[data-tog]', root).forEach((b) => (b.onclick = (e) => {
+    e.stopPropagation();
+    const id = b.dataset.tog;
+    S.openTree.has(id) ? S.openTree.delete(id) : S.openTree.add(id);
+    sessionStorage.setItem('ssy_tree', JSON.stringify([...S.openTree]));
+    $$(`[data-tog="${id}"]`, root).forEach((x) => x.classList.toggle('open', S.openTree.has(id)));
+    $$('[data-anc]', root).forEach((r) => {
+      const show = treeVis(r.dataset.anc.split(' '));
+      r.classList.toggle('thid', !show);
+      if (!show && r.nextElementSibling?.classList.contains('exp')) { r.nextElementSibling.remove(); $('.abtn', r)?.classList.remove('open'); }
+    });
+    frameTree(root);
+  }));
+}
+function actBtn(w) {
+  const a = S.actions.filter((x) => x.work_item_id === w.id && x.status === 'acik');
+  const late = a.filter(actLate).length;
+  if (!a.length) return `<button class="abtn none" data-for="${w.id}" title="Bekleyen aksiyon yok · yeni aksiyon ekle">${ico('plus')}Aksiyon Ekle</button>`;
+  return `<button class="abtn ${late ? 'late' : 'has'}" data-for="${w.id}" title="Bekleyen aksiyonları göster">${ico('task')}${a.length} bekleyen${late ? ` · ${late} gecikmiş` : ''} ${ico('down')}</button>`;
+}
+function toggleActs(btn) {
+  const wid = btn.dataset.for;
+  const host = btn.closest('tr') || btn.closest('.mi');
+  const nxt = host.nextElementSibling;
+  const frame = () => { const t = host.closest('.tw, .mlist')?.parentElement; t && frameTree(t); };
+  if (nxt && nxt.classList.contains('exp')) { nxt.remove(); btn.classList.remove('open'); frame(); return; }
+  btn.classList.add('open');
+  const box = document.createElement(host.tagName === 'TR' ? 'tr' : 'div');
+  box.className = 'exp';
+  host.after(box); frame();
+  const draw = async () => {
+    await loadActions();
+    const w = itemById(wid);
+    const acts = S.actions.filter((a) => a.work_item_id === wid).sort((a, b) => (a.status === 'acik') === (b.status === 'acik') ? ((a.due_date || '9') < (b.due_date || '9') ? -1 : 1) : a.status === 'acik' ? -1 : 1);
+    const openA = acts.filter((a) => a.status === 'acik'), doneA = acts.filter((a) => a.status !== 'acik');
+    const inner = `<div class="expbox"><div class="ch" style="margin-bottom:4px">${ico('task')}${rc(w)} · Bekleyen Aksiyonlar<span class="sp"></span><button class="btn sm" data-add>${ico('plus')}Aksiyon Ekle</button></div>
+      ${openA.length ? openA.map((a) => actRow(a, { showAssignee: true, noLink: true })).join('') : '<div class="muted" style="padding:8px 2px">Bekleyen aksiyon yok.</div>'}
+      ${doneA.length ? `<details class="donebox"><summary>Kapananlar (${doneA.length})</summary>${doneA.map((a) => actRow(a, { showAssignee: true, noLink: true })).join('')}</details>` : ''}</div>`;
+    box.innerHTML = box.tagName === 'TR' ? `<td colspan="20">${inner}</td>` : inner;
+    const after = async () => { await draw(); const nb = actBtn(w); const tmp = document.createElement('div'); tmp.innerHTML = nb; const n = tmp.firstElementChild; if (!n.classList.contains('none')) n.classList.add('open'); btn.replaceWith(n); btn = n; n.onclick = (e) => { e.stopPropagation(); toggleActs(n); }; renderSide(); };
+    bindActs(box, after);
+    $('[data-add]', box).onclick = (e) => { e.stopPropagation(); actionForm({ work_item_id: wid }, after); };
+    box.onclick = (e) => e.stopPropagation();
+  };
+  draw();
+}
+
+// ---------------------------------------------------------------- LİSTE
+async function viewList(main, q) {
+  const items = await loadItems();
+  const tur = q.get('tur') || '';
+  const all = tur === 'hepsi', fixed = tur === 'cr' || tur === 'talep';
+  const scope = fixed ? [tur] : all ? Object.keys(TYPES) : PLAN_TYPES;
+  const f = { q: '', tur: '', durum: q.get('durum') || 'acik', sorumlu: '', sirket: '', hizli: q.get('hizli') || '' };
+  const title = all ? 'Tüm Kayıtlar' : fixed ? listOf(tur)[1] : 'Projeler ve Planlar';
+  const scoped = items.filter((w) => scope.includes(w.item_type));
+  const owners = [...new Set(scoped.map((w) => w.owner_id))];
+  if (tur === 'cr' && S.ticketReady) { const { data } = await sb.from('change_requests').select('work_item_id,ticket_no,ticket_url,stage,request_kind'); S.crByItem = Object.fromEntries((data || []).map((c) => [c.work_item_id, c])); }
+
+  main.innerHTML = `
+  <div class="ph"><div><h1>${title}</h1><p id="cnt"></p></div><span class="sp"></span>
+    <button class="btn o" id="csv">${ico('doc')}Excel'e Aktar</button>
+    <a class="btn" href="#/yeni${fixed ? '?tur=' + tur : ''}">${ico('plus')}${tur === 'cr' ? 'Yeni Talep / İstek' : tur === 'talep' ? 'Yeni Satın Alma Talebi' : 'Yeni Kayıt'}</a></div>
+  <div class="filters">
+    <input id="fq" placeholder="${tur === 'cr' ? 'Başlık, numara (ör. T-001) veya ticket no ara…' : 'Başlık veya numara ara (ör. P-0001)…'}">
+    ${fixed ? '' : `<select id="ftur"><option value="">Tür: Tümü</option>${opts(Object.fromEntries(scope.map((k) => [k, TYPES[k]])), f.tur)}</select>`}
+    <select id="fdurum"><option value="">Durum: Tümü</option><option value="acik" ${f.durum === 'acik' ? 'selected' : ''}>Açık olanlar</option>${opts(STATUS, f.durum)}</select>
+    <select id="fsor"><option value="">Sorumlu: Tümü</option>${owners.map((id) => `<option value="${id}">${esc(pname(id))}</option>`).join('')}</select>
+    ${S.companies.length > 1 ? `<select id="fsir"><option value="">Şirket: Tümü</option>${S.companies.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select>` : ''}
+    <span class="sp"></span>
+    <div class="chips" id="chips"></div>
+  </div>
+  <div class="card" style="padding:6px 10px" id="lst"></div>`;
+
+  const base = () => scoped.filter((w) =>
+    (!f.tur || w.item_type === f.tur) &&
+    (!f.durum || (f.durum === 'acik' ? OPEN(w) : w.status === f.durum)) &&
+    (!f.sorumlu || w.owner_id === f.sorumlu) &&
+    (!f.sirket || w.company_id === f.sirket) &&
+    (!f.q || w.title.toLocaleLowerCase('tr-TR').includes(f.q.toLocaleLowerCase('tr-TR')) || rc(w).toLowerCase().includes(f.q.toLowerCase()) || (S.crByItem?.[w.id]?.ticket_no || '').toLocaleLowerCase('tr-TR').includes(f.q.toLocaleLowerCase('tr-TR'))));
+  const quick = { '': () => true, benim: (w) => w.owner_id === S.me.id || (w.work_assignees || []).some((a) => a.user_id === S.me.id), tikali: (w) => w.is_blocked && OPEN(w), geciken: isLate };
+  let shown = [];
+  const draw = () => {
+    const b = base();
+    $('#chips').innerHTML = [['', 'Tümü'], ['benim', 'Bana Ait'], ['tikali', 'Tıkalı'], ['geciken', 'Geciken']].map(([k, l]) => `<span class="chip ${k === 'tikali' || k === 'geciken' ? 'warn' : ''} ${f.hizli === k ? 'on' : ''}" data-k="${k}">${l} ${b.filter(quick[k]).length}</span>`).join('');
+    $$('#chips .chip').forEach((c) => (c.onclick = () => { f.hizli = c.dataset.k; draw(); }));
+    shown = b.filter(quick[f.hizli]);
+    $('#cnt').textContent = `${shown.length} kayıt`;
+    $('#lst').innerHTML = shown.length ? tableH(shown, tur === 'cr' ? 'cr' : 'list') : `<div class="empty">Bu filtrelere uyan kayıt yok.</div>`;
+    bindRows($('#lst'));
+  };
+  $('#fq').oninput = (e) => { f.q = e.target.value.trim(); draw(); };
+  $('#ftur') && ($('#ftur').onchange = (e) => { f.tur = e.target.value; draw(); });
+  $('#fdurum').onchange = (e) => { f.durum = e.target.value; draw(); };
+  $('#fsor').onchange = (e) => { f.sorumlu = e.target.value; draw(); };
+  $('#fsir') && ($('#fsir').onchange = (e) => { f.sirket = e.target.value; draw(); });
+  $('#csv').onclick = () => exportCsv(shown, title);
+  draw();
+}
+
+function exportCsv(rows, title) {
+  const cols = [['No', (w) => rc(w)], ['Başlık', (w) => w.title], ['Tür', (w) => TYPES[w.item_type]], ['Durum', (w) => STATUS[w.status]], ['Öncelik', (w) => PRIO[w.priority]], ['Sorumlu', (w) => pname(w.owner_id)], ['Tıkalı', (w) => (w.is_blocked ? 'Evet' : 'Hayır')], ['Kimi Bekliyoruz', (w) => WAIT[w.waiting_on]], ['Tıkanma Nedeni', (w) => w.blocker_note], ['Sıradaki Adım', (w) => w.next_action], ['Sıradaki Adım Tarihi', (w) => fD(w.next_action_date)], ['Başlangıç', (w) => fD(w.start_date)], ['Bitiş', (w) => fD(w.due_date)], ['Gecikti', (w) => (isLate(w) ? 'Evet' : 'Hayır')], ['Oluşturulma', (w) => fDT(w.created_at)], ['Son Güncelleme', (w) => fDT(w.last_update_at)]];
+  const q = (v) => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+  const csv = '﻿' + [cols.map((c) => q(c[0])).join(';'), ...rows.map((w) => cols.map((c) => q(c[1](w))).join(';'))].join('\r\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  a.download = `${title} ${new Date().toLocaleDateString('tr-TR')}.csv`;
+  a.click();
+}
+
+// ---------------------------------------------------------------- FORM ALANLARI
+const fIn = (name, label, val, o = {}) => `<div class="fld ${o.full ? 'full' : ''}"><label>${label}${o.req ? ' *' : ''}</label><input name="${name}" type="${o.type || 'text'}" value="${esc(val ?? '')}" ${o.req ? 'required' : ''} ${o.dis ? 'disabled' : ''} ${o.step ? `step="${o.step}"` : ''} ${o.ph ? `placeholder="${esc(o.ph)}"` : ''}></div>`;
+const fSel = (name, label, map, val, o = {}) => `<div class="fld ${o.full ? 'full' : ''}"><label>${label}${o.req ? ' *' : ''}</label><select name="${name}" ${o.dis ? 'disabled' : ''}>${opts(map, val ?? '', o.empty)}</select></div>`;
+const fTa = (name, label, val, o = {}) => `<div class="fld full"><label>${label}</label><textarea name="${name}" ${o.dis ? 'disabled' : ''} ${o.ph ? `placeholder="${esc(o.ph)}"` : ''}>${esc(val ?? '')}</textarea></div>`;
+function parentSel(val, self) {
+  const bad = new Set(); if (self) { const add = (id) => { bad.add(id); (S.items || []).filter((c) => c.parent_id === id).forEach((c) => add(c.id)); }; add(self.id); }
+  const cand = (S.items || []).filter((w) => !bad.has(w.id) && (OPEN(w) || w.id === val));
+  return `<div class="fld full"><label>Üst Kayıt (Ana Proje)</label><select name="parent_id" ${self && !canEdit(self) ? 'disabled' : ''}><option value="">— Yok (bağımsız kayıt)</option>${treeOrder(cand).map(([w, d]) => `<option value="${w.id}" ${w.id === val ? 'selected' : ''}>${'\u00a0\u00a0'.repeat(d * 2)}${d ? '↳ ' : ''}${rc(w)} · ${esc(w.title)}</option>`).join('')}</select></div>`;
+}
+const activeProfiles = () => Object.fromEntries(S.profiles.filter((p) => p.is_active).map((p) => [p.id, p.full_name || p.email]));
+const compMap = () => Object.fromEntries(S.companies.map((c) => [c.id, c.name]));
+const vendMap = () => Object.fromEntries(S.vendors.map((v) => [v.id, v.name]));
+
+function crFields(c = {}, dis) {
+  return `<div class="sub full">Talep / İstek Bilgileri</div>
+  <div class="fld full"><label>Talep Türü *</label><div class="kind kreq">${Object.entries(REQ_KIND).map(([k, l]) => `<label><input type="radio" name="cr.request_kind" value="${k}" ${(c.request_kind || 'gelistirme') === k ? 'checked' : ''} ${dis ? 'disabled' : ''}>${ico(k === 'donanim' ? 'device' : k === 'lisans' ? 'key' : 'gear')}${l}</label>`).join('')}</div></div>
+  ${S.ticketReady ? `${fIn('cr.ticket_no', 'Ticket No', c.ticket_no, { dis, ph: 'Ör. INC-20451' })}<div class="fld"><label>Ticket Linki</label><div class="lnk"><input name="cr.ticket_url" type="text" inputmode="url" value="${esc(c.ticket_url ?? '')}" ${dis ? 'disabled' : ''} placeholder="https://…">${safeUrl(c.ticket_url) ? `<a class="btn sm o" href="${esc(c.ticket_url)}" target="_blank" rel="noopener noreferrer">${ico('ext')}Aç</a>` : ''}</div></div>` : ''}
+  ${fIn('cr.requester_name', 'Talep Eden', c.requester_name, { dis })}${fIn('cr.department', 'Departman', c.department, { dis })}
+  ${fIn('cr.erp_module', 'ERP Modülü', c.erp_module, { dis })}${fSel('cr.category', 'Kategori', CR_CAT, c.category, { empty: 'Seçiniz', dis })}
+  ${fTa('cr.business_need', 'İş İhtiyacı / Gerekçe', c.business_need, { dis })}
+  ${c.id ? fSel('cr.stage', 'Aşama', CR_STAGES, c.stage, { dis }) : ''}
+  <div class="full klines"><div class="sub">Ürünler ve Fiyatlar</div><div id="crlines"></div></div>
+  <div class="full kgel"><div class="grid2">
+  <div class="sub full">Efor ve Maliyet</div>
+  <div class="fld"><label>Tedarikçi</label><select name="cr.vendor_id" ${dis ? 'disabled' : ''}><option value="">— Seçiniz</option>${S.vendors.filter((v) => v.is_active !== false || v.id === c.vendor_id).map((v) => `<option value="${v.id}" ${v.id === c.vendor_id ? 'selected' : ''}>${esc(v.name)}${v.effort_unit_price != null ? ` · ${money(v.effort_unit_price, v.effort_currency)}/${EFF_S[v.effort_unit] || 'gün'}` : ''}</option>`).join('')}</select></div>
+  ${fSel('cr.effort_unit', 'Efor Birimi', EFF_U, c.effort_unit || 'gun', { dis })}
+  ${fIn('cr.effort_unit_price', 'Efor Birim Fiyatı', c.effort_unit_price, { type: 'number', step: '0.01', dis, ph: 'Tedarikçi seçince otomatik gelir' })}
+  ${fxFields('cr.', c.currency || 'TRY', c.fx_rate && c.currency !== 'TRY' ? c.fx_rate : '', { dis })}
+  ${fIn('cr.estimated_effort_days', `Tahmini Efor (<span class="eu">${EFF_S[c.effort_unit] || 'gün'}</span>)`, c.estimated_effort_days, { type: 'number', step: '0.5', dis })}${fIn('cr.actual_effort_days', `Gerçekleşen Efor (<span class="eu">${EFF_S[c.effort_unit] || 'gün'}</span>)`, c.actual_effort_days, { type: 'number', step: '0.5', dis })}
+  ${fIn('cr.estimated_cost', 'Tahmini Maliyet', c.estimated_cost, { type: 'number', step: '0.01', dis })}${fIn('cr.actual_cost', 'Gerçekleşen Maliyet', c.actual_cost, { type: 'number', step: '0.01', dis })}
+  <div class="full costbox" id="costbox"></div>
+  </div></div>
+  ${c.id ? `${fIn('cr.approved_by_name', 'Onaylayan', c.approved_by_name, { dis })}${fSel('cr.approval_result', 'Onay Sonucu', APPROVAL, c.approval_result, { empty: '—', dis })}
+  ${fIn('cr.approval_date', 'Onay Tarihi', c.approval_date, { type: 'date', dis })}${fIn('cr.live_date', 'Canlıya Alınma Tarihi', c.live_date, { type: 'date', dis })}` : ''}`;
+}
+// talep formu: tedarikçi seçilince birim fiyat gelir, efor × fiyat = maliyet
+function bindCrCost(form) {
+  const g = (n) => form.querySelector(`[name="cr.${n}"]`);
+  if (!g('vendor_id') || g('vendor_id').disabled) return;
+  const calc = () => {
+    const price = num(g('effort_unit_price').value), cur = g('currency').value, rate = num(g('fx_rate')?.value);
+    const unit = EFF_S[g('effort_unit').value];
+    $$('.eu', form).forEach((e) => (e.textContent = unit));
+    const lock = price != null;
+    for (const k of ['estimated', 'actual']) {
+      const e = num(g(k + '_effort_days').value), out = g(k + '_cost');
+      out.readOnly = lock; out.title = lock ? 'Efor × birim fiyat ile otomatik hesaplanır' : '';
+      if (lock) out.value = e == null ? '' : (Math.round(e * price * 100) / 100).toFixed(2);
+    }
+    const line = (k, l) => { const v = num(g(k + '_cost').value), e = num(g(k + '_effort_days').value); if (v == null) return ''; return `<div><label>${l}</label><b>${money(v, cur)}</b>${lock && e != null ? `<small>${e.toLocaleString('tr-TR')} ${unit} × ${money(price, cur)}</small>` : ''}${cur !== 'TRY' && rate ? `<small>≈ ${money(toTry(v, cur, rate))} (kur ${rate.toLocaleString('tr-TR', { maximumFractionDigits: 4 })})</small>` : ''}</div>`; };
+    const h = line('estimated', 'Tahmini Toplam Maliyet') + line('actual', 'Gerçekleşen Toplam Maliyet');
+    $('#costbox', form).innerHTML = h ? `<div class="costs">${h}</div>` : `<span class="muted" style="font-size:12px">Tedarikçi ve efor girildiğinde toplam maliyet burada hesaplanır.</span>`;
+  };
+  g('vendor_id').addEventListener('change', () => {
+    const v = S.vendors.find((x) => x.id === g('vendor_id').value);
+    if (v && v.effort_unit_price != null) {
+      g('effort_unit_price').value = v.effort_unit_price; g('effort_unit').value = v.effort_unit || 'gun';
+      if (g('currency').value !== (v.effort_currency || 'TRY')) { g('currency').value = v.effort_currency || 'TRY'; g('currency').dispatchEvent(new Event('change')); }
+      toast(`${v.name} efor birim fiyatı getirildi: ${money(v.effort_unit_price, v.effort_currency)} / ${EFF_S[v.effort_unit]}`);
+    }
+    calc();
+  });
+  ['effort_unit_price', 'estimated_effort_days', 'actual_effort_days', 'estimated_cost', 'actual_cost'].forEach((n) => g(n).addEventListener('input', calc));
+  g('effort_unit').addEventListener('change', calc);
+  bindFx(form, 'cr.', null, calc);
+  calc();
+}
+function prFields(p = {}, dis) {
+  return `<div class="sub full">Satın Alma Bilgileri</div>
+  ${fIn('pr.requester_name', 'Talep Eden', p.requester_name, { dis })}${fSel('pr.request_type', 'Talep Türü', REQ_T, p.request_type, { empty: 'Seçiniz', dis })}
+  ${fIn('pr.quantity', 'Adet', p.quantity, { type: 'number', step: '1', dis })}${fIn('pr.estimated_amount', 'Tahmini Tutar (₺)', p.estimated_amount, { type: 'number', step: '0.01', dis })}
+  ${fTa('pr.justification', 'Gerekçe', p.justification, { dis })}
+  ${p.id ? `${fIn('pr.order_no', 'Sipariş No', p.order_no, { dis })}${fIn('pr.approved_by_name', 'Onaylayan', p.approved_by_name, { dis })}
+  ${fSel('pr.approval_result', 'Onay Sonucu', APPROVAL, p.approval_result, { empty: '—', dis })}${fIn('pr.approval_date', 'Onay Tarihi', p.approval_date, { type: 'date', dis })}` : ''}`;
+}
+function fixUrls(out) {
+  for (const g of ['cr', 'pr']) { const u = out[g]?.ticket_url; if (u) { const v = /^https?:\/\//i.test(u) ? u : 'https://' + u.replace(/^\/+/, ''); try { new URL(v); out[g].ticket_url = v; } catch { throw new Error('Ticket linki geçerli bir adres değil.'); } } }
+  return out;
+}
+function readForm(form) {
+  const out = { w: {}, cr: {}, pr: {} };
+  $$('input[name],select[name],textarea[name]', form).forEach((el) => {
+    if (el.disabled || (el.type === 'radio' && !el.checked)) return;
+    const [grp, key] = el.name.includes('.') ? el.name.split('.') : ['w', el.name];
+    let v = el.type === 'checkbox' ? el.checked : el.value.trim();
+    if (v === '' ) v = null;
+    else if (el.type === 'number') v = Number(v);
+    out[grp][key] = v;
+  });
+  for (const g of Object.values(out)) if ('fx_rate' in g && g.fx_rate == null) delete g.fx_rate;
+  return out;
+}
+
+// ---------------------------------------------------------------- YENİ KAYIT
+async function viewNew(main, q) {
+  await loadItems();
+  let tur = q.get('tur') || 'proje';
+  const ust = q.get('ust') || '';
+  const parent = ust ? itemById(ust) : null;
+  const me = S.me;
+  const draw = () => {
+    main.innerHTML = `
+    <div class="ph"><div><p class="crumb">${listOf(tur)[1]} › Yeni Kayıt</p><h1>${parent ? `Alt Kayıt · <span class="code">${rc(parent)}</span> ${esc(parent.title)}` : 'Yeni Kayıt'}</h1><p>Kaydedince türüne göre otomatik numara verilir (SSY-P-…, SSY-T-…, SSY-S-…).</p></div></div>
+    <form class="card" id="nf" style="max-width:880px">
+      <div class="grid2">
+        ${fSel('item_type', 'Tür', TYPES, tur, { req: true })}
+        ${fSel('company_id', 'Şirket', compMap(), parent?.company_id || S.companies[0]?.id, { req: true })}
+        ${parentSel(ust, null)}
+        ${fIn('title', 'Başlık', '', { req: true, full: true, ph: 'Kısa ve anlaşılır bir başlık' })}
+        ${fTa('description', 'Açıklama', '')}
+        ${fSel('priority', 'Öncelik', PRIO, 'orta')}
+        ${fSel('status', 'Durum', STATUS, 'yapilacak')}
+        ${isAdmin() ? fSel('owner_id', 'Sorumlu', activeProfiles(), me.id, { req: true }) : `<div class="fld"><label>Sorumlu</label><div class="ro">${esc(me.full_name || me.email)}</div></div>`}
+        ${fIn('due_date', 'Bitiş Tarihi', '', { type: 'date' })}
+        ${fIn('start_date', 'Başlangıç Tarihi', '', { type: 'date' })}
+        ${fIn('estimated_hours', 'Tahmini Süre (saat)', '', { type: 'number', step: '0.5' })}
+        ${fIn('next_action', 'Sıradaki Adım', '', { ph: 'Ör. Tedarikçiden teklif alınacak' })}
+        ${fIn('next_action_date', 'Sıradaki Adım Tarihi', '', { type: 'date' })}
+        ${tur === 'surec' ? fIn('process_name', 'Süreç Adı', '') + fIn('current_step', 'Mevcut Adım', '') : ''}
+        ${tur === 'cr' ? crFields() : ''}
+        ${tur === 'talep' ? prFields() : ''}
+      </div>
+      <div class="form-actions"><a class="btn o" href="javascript:history.back()">Vazgeç</a><button class="btn" type="submit">${ico('check')}Kaydet</button></div>
+    </form>`;
+    $('select[name=item_type]').onchange = (e) => { tur = e.target.value; draw(); };
+    const lines = bindCr($('#nf'), [], false);
+    $('#nf').onsubmit = async (e) => {
+      e.preventDefault();
+      const btn = $('button[type=submit]', e.target); btn.disabled = true;
+      let w, cr, pr; try { ({ w, cr, pr } = fixUrls(readForm(e.target))); } catch (err) { toast(err.message, true); btn.disabled = false; return; }
+      if (!w.title) { toast('Başlık zorunlu.', true); btn.disabled = false; return; }
+      if (w.item_type === 'cr' && lines && cr.request_kind !== 'gelistirme') { const m = lines.check(); if (m) { toast(m, true); btn.disabled = false; return; } }
+      w.owner_id = isAdmin() ? w.owner_id || me.id : me.id;
+      w.created_by = me.id;
+      const { data, error } = await sb.from('work_items').insert(w).select('id,item_no,ref_code').single();
+      if (error) { toast(trErr(error), true); btn.disabled = false; return; }
+      let e2 = null;
+      if (w.item_type === 'cr') { e2 = (await sb.from('change_requests').insert({ ...cr, work_item_id: data.id })).error; if (!e2) await saveLines(data.id, cr.request_kind, lines).catch((x) => (e2 = x)); }
+      if (w.item_type === 'talep') e2 = (await sb.from('procurement_requests').insert({ ...pr, work_item_id: data.id })).error;
+      if (e2) toast('Kayıt açıldı ama ek bilgiler kaydedilemedi: ' + trErr(e2), true); else toast(`${rc(data)} oluşturuldu.`);
+      location.hash = '#/kayit/' + data.item_no;
+    };
+  };
+  draw();
+}
+
+// ---------------------------------------------------------------- DETAY
+async function viewDetail(main, no) {
+  await loadItems();
+  const { data: w, error } = await sb.from('work_items').select('*, work_assignees(id,user_id)').eq('item_no', no).maybeSingle();
+  if (error) throw error;
+  if (!w) { main.innerHTML = `<div class="card empty">${code(no)} bulunamadı veya görme yetkiniz yok.</div>`; return; }
+  const [crR, prR, notesR, auditR, wProds, wAssets] = await Promise.all([
+    w.item_type === 'cr' ? sb.from('change_requests').select('*').eq('work_item_id', w.id).maybeSingle() : { data: null },
+    w.item_type === 'talep' ? sb.from('procurement_requests').select('*').eq('work_item_id', w.id).maybeSingle() : { data: null },
+    sb.from('work_notes').select('*').eq('work_item_id', w.id).order('created_at', { ascending: false }),
+    sb.from('audit_logs').select('*').or(`and(table_name.eq.work_items,record_id.eq.${w.id}),new_data->>work_item_id.eq.${w.id},old_data->>work_item_id.eq.${w.id}`).order('changed_at', { ascending: false }).limit(300),
+    loadProducts((q) => q.eq('work_item_id', w.id)).catch(() => []),
+    loadAssets((q) => q.eq('work_item_id', w.id)).catch(() => []),
+  ]);
+  const cr = crR.data, pr = prR.data;
+  const crLines = cr ? (await sb.from('request_lines').select('*').eq('work_item_id', w.id).order('sort_order')).data || [] : [];
+  await loadActions().catch(() => {});
+  if ((location.hash || '').split('?')[0] !== '#/kayit/' + no) return; // bu arada başka sayfaya geçildi
+  const acts = S.actions.filter((a) => a.work_item_id === w.id).sort((a, b) => (a.status === 'acik') === (b.status === 'acik') ? (a.due_date || '9') < (b.due_date || '9') ? -1 : 1 : a.status === 'acik' ? -1 : 1);
+  const edit = canEdit(w), adm = isAdmin(), dis = !edit;
+  const late = isLate(w);
+
+  let stepper = '';
+  if (cr) {
+    const flow = ['yeni', 'analiz', 'tahmin', 'onaylandi', 'gelistirme', 'uat', 'canli', 'kapandi'];
+    const rej = cr.stage === 'reddedildi';
+    const idx = rej ? flow.indexOf('onaylandi') : flow.indexOf(cr.stage);
+    stepper = `<div class="card" style="margin-bottom:14px"><div class="ch">Talep Aşaması${rej ? ' <span class="tag t-iptal">Reddedildi</span>' : ''}</div><div class="steps">${flow.map((s, i) => `<div class="st ${i < idx ? 'done' : i === idx ? (rej ? 'rej' : 'cur') : ''}"><i>${i < idx ? '✓' : rej && i === idx ? '✕' : i + 1}</i>${rej && i === idx ? 'Reddedildi' : CR_STAGES[s]}</div>`).join('')}</div></div>`;
+  }
+
+  const asg = (w.work_assignees || []);
+  main.innerHTML = `
+  <div class="ph"><div><p class="crumb"><a href="${listOf(w.item_type)[0]}">${listOf(w.item_type)[1]}</a> › ${(() => { const ch = []; let p = itemById(w.parent_id); while (p && ch.length < 6) { ch.unshift(p); p = itemById(p.parent_id); } return ch.map((p) => `<a href="#/kayit/${p.item_no}">${rc(p)} ${esc(p.title)}</a> › `).join(''); })()}${rc(w)}</p>
+    <h1><span class="code">${rc(w)}</span> ${esc(w.title)} ${tagS(w.status)} ${tagP(w.priority)} ${late ? '<span class="tag t-devam">Gecikti</span>' : ''}</h1>
+    <div class="meta"><span>Açılış: <b>${fDT(w.created_at)}</b></span><span>Açan: <b>${esc(pname(w.created_by))}</b></span><span>Son güncelleme: <b>${fDT(w.last_update_at)}</b></span>${w.completed_at ? `<span>Tamamlanma: <b>${fDT(w.completed_at)}</b></span>` : ''}</div></div>
+    <span class="sp"></span>
+    ${edit ? '' : '<span class="tag t-yapilacak" title="Yalnızca sorumlu, atananlar ve yönetici düzenleyebilir">Yalnızca görüntüleme</span>'}
+  </div>
+  <div class="det">
+    <div>
+      ${stepper}
+      ${(() => { const kids = (S.items || []).filter((c) => c.parent_id === w.id); const done = kids.filter((c) => c.status === 'tamamlandi').length;
+        return kids.length || edit ? `<div class="card" style="margin-bottom:14px"><div class="ch">${ico('folder')}Alt Kayıtlar ${kids.length ? `<span class="muted" style="font-weight:500;font-size:12px">${done}/${kids.length} tamamlandı</span>` : ''}<span class="sp"></span>${edit ? `<a class="btn sm" href="#/yeni?ust=${w.id}&tur=proje">${ico('plus')}Alt Proje Ekle</a>` : ''}</div>
+        ${kids.length ? `<div class="prog"><u style="width:${(done / kids.length) * 100}%"></u></div><div class="blk">${kids.map((c) => `<a class="bi" href="#/kayit/${c.item_no}"><div><b>${rc(c)} · ${esc(c.title)}</b><br><small>${TYPES[c.item_type]} · ${esc(pname(c.owner_id))} · <span class="${isLate(c) ? 'late' : ''}">Bitiş ${fD(c.due_date)}</span>${childCount(c) ? ' · ' + childCount(c) + ' alt kayıt' : ''}</small></div>${tagS(c.status)}</a>`).join('')}</div>` : '<div class="muted">Bu kayda bağlı alt proje veya görev yok.</div>'}</div>` : ''; })()}
+      <form class="card" id="df">
+        <div class="ch">Genel Bilgiler</div>
+        <div class="grid2">
+          ${parentSel(w.parent_id, w)}
+          ${fIn('title', 'Başlık', w.title, { req: true, full: true, dis })}
+          ${fTa('description', 'Açıklama', w.description, { dis })}
+          ${fSel('item_type', 'Tür', TYPES, w.item_type, { dis: true })}
+          ${fSel('company_id', 'Şirket', compMap(), w.company_id, { dis: !adm })}
+          ${fSel('status', 'Durum', STATUS, w.status, { dis })}
+          ${fSel('priority', 'Öncelik', PRIO, w.priority, { dis })}
+          ${fSel('owner_id', 'Sorumlu', adm ? activeProfiles() : { [w.owner_id]: pname(w.owner_id) }, w.owner_id, { dis: !adm })}
+          <div class="fld"><label>Atananlar</label><div class="asg" id="asg">${asg.map((a) => `<span class="p"><span class="av s">${esc(initials(pname(a.user_id)))}</span>${esc(pname(a.user_id))}${adm ? `<button type="button" data-del="${a.id}" title="Çıkar">×</button>` : ''}</span>`).join('') || '<span class="muted">—</span>'}
+            ${adm ? `<select id="addasg" style="width:auto;padding:4px 8px"><option value="">+ Kişi ekle</option>${S.profiles.filter((p) => p.is_active && !asg.some((a) => a.user_id === p.id)).map((p) => `<option value="${p.id}">${esc(p.full_name || p.email)}</option>`).join('')}<option value="__new">＋ Yeni kişi tanımla…</option></select>` : ''}</div></div>
+          ${fIn('start_date', 'Başlangıç Tarihi', w.start_date, { type: 'date', dis })}
+          ${fIn('due_date', 'Bitiş Tarihi', w.due_date, { type: 'date', dis })}
+          ${fIn('estimated_hours', 'Tahmini Süre (saat)', w.estimated_hours, { type: 'number', step: '0.5', dis })}
+          ${fIn('actual_hours', 'Gerçekleşen Süre (saat)', w.actual_hours, { type: 'number', step: '0.5', dis })}
+          ${fIn('next_action', 'Sıradaki Adım (kısa not)', w.next_action, { dis })}
+          ${fIn('next_action_date', 'Sıradaki Adım Tarihi', w.next_action_date, { type: 'date', dis })}
+          ${w.item_type === 'surec' || w.process_name ? fIn('process_name', 'Süreç Adı', w.process_name, { dis }) + fIn('current_step', 'Mevcut Adım', w.current_step, { dis }) : ''}
+          <div class="sub full">Bekleme ve Tıkanma</div>
+          ${fSel('waiting_on', 'Kimi Bekliyoruz?', WAIT, w.waiting_on, { dis })}
+          ${fIn('waiting_party', 'Beklenen Kişi / Firma', w.waiting_party, { dis, ph: 'Ör. Logo Yazılım, Genel Müdür' })}
+          <div class="fld full"><label class="chk"><input type="checkbox" name="is_blocked" ${w.is_blocked ? 'checked' : ''} ${dis ? 'disabled' : ''}> Bu kayıt tıkalı (ilerleyemiyor)</label></div>
+          <div class="full blockbox" id="bbox" style="${w.is_blocked ? '' : 'display:none'}">
+            ${w.is_blocked ? `<b class="lock" style="font-size:13px">${ico('lock')}${daysSince(w.blocked_since)} gündür tıkalı · ${fDT(w.blocked_since)} tarihinden beri</b>` : ''}
+            <div class="fld" style="margin-top:8px"><label>Tıkanma Nedeni *</label><textarea name="blocker_note" ${dis ? 'disabled' : ''}>${esc(w.blocker_note ?? '')}</textarea></div>
+          </div>
+          ${cr ? crFields(cr, dis) : ''}
+          ${pr ? prFields(pr, dis) : ''}
+        </div>
+        ${edit ? `<div class="form-actions">${adm ? `<button type="button" class="btn ghost" id="del">${ico('x')}Kaydı Sil</button><span class="sp"></span>` : ''}<button class="btn" type="submit">${ico('check')}Değişiklikleri Kaydet</button></div>` : ''}
+      </form>
+    </div>
+    <div>
+    ${S.actionsReady ? `<div class="card" id="actc" style="margin-bottom:14px"><div class="ch">${ico('task')}Aksiyonlar <span class="muted" style="font-weight:500;font-size:12px">${acts.filter((a) => a.status === 'acik').length} açık</span><span class="sp"></span>${S.me.is_active ? `<button class="btn sm" id="addAct">${ico('plus')}Aksiyon Ekle</button>` : ''}</div>
+      ${acts.length ? acts.map((a) => actRow(a, { showAssignee: true, noLink: true })).join('') : '<div class="empty" style="padding:14px">Bu kayda bağlı aksiyon yok.</div>'}</div>` : ''}
+    <div class="card">
+      <div class="ch">${ico('clock')}Tarihçe ve Notlar</div>
+      ${edit || (S.actionsReady && S.me.is_active) ? `<form class="addnote" id="nf">
+        <div class="kind">${edit ? `<label><input type="radio" name="kind" value="not" checked>Not</label>` : ''}${S.actionsReady ? `<label><input type="radio" name="kind" value="aksiyon" ${edit ? '' : 'checked'}>Aksiyon</label><label><input type="radio" name="kind" value="gorev">Görev</label>` : ''}</div>
+        <textarea name="body" placeholder="${edit ? 'Not yaz… (ör. Tedarikçiyle görüşüldü, yarın dönüş yapacak)' : 'Ne yapılacak?'}"></textarea>
+        <div class="row" id="nrow-not" ${edit ? '' : 'style="display:none"'}><select name="note_type">${opts(NOTE_T, 'guncelleme')}</select><span class="sp"></span><button class="btn sm" type="submit">${ico('plus')}Not Ekle</button></div>
+        <div id="nrow-act" ${edit ? 'style="display:none"' : ''}>
+          <div class="grid2" style="margin-top:8px">
+            <div class="fld"><label>Kime atanacak?</label><select name="assignee_id">${opts(assignableFor(w), S.me.id)}${isAdmin() ? '<option value="__new">＋ Yeni kişi tanımla…</option>' : ''}</select></div>
+            <div class="fld"><label>Son tarih (deadline)</label><input type="date" name="due_date"></div>
+            <div class="fld full"><label>Önce bitmesi gereken aksiyon (isteğe bağlı)</label><select name="depends_on"><option value="">— Yok</option>${acts.filter((a) => a.status === 'acik').map((a) => `<option value="${a.id}">${(a.ref_code || 'AKS')} · ${esc(a.title)} (${esc(pname(a.assignee_id))})</option>`).join('')}</select></div>
+          </div>
+          <div class="row"><span class="sp"></span><button class="btn sm" type="submit">${ico('plus')}<span id="nbtn">Aksiyon Ekle</span></button></div>
+        </div>
+      </form>` : ''}
+      <div class="tabs" id="htabs"><a class="on" data-k="all">Tümü</a><a data-k="note">Notlar</a><a data-k="chg">Değişiklikler</a></div>
+      <div class="tl" id="tl"></div>
+    </div>
+    </div>
+  </div>
+      ${PLAN_TYPES.includes(w.item_type) || wProds.length || wAssets.length ? `<div class="card" style="margin-top:14px" id="buys"><div class="ch">${ico('cart')}Satın Alınan Sistem / Ürünler<span class="sp"></span>${edit || isManager() ? `<button class="btn sm" id="wpn">${ico('plus')}Sistem / Ürün Ekle</button>` : ''}</div>
+        ${productTable(wProds, { item: false, empty: 'Bu projeye bağlı sistem / ürün yok. Ör. “XX tedarikçisinden YY sistemi”: lisans, bakım ve danışmanlık bedelleriyle ekleyin.' })}
+        <div class="ch" style="margin-top:16px">${ico('device')}Cihazlar (kalem kalem)<span class="sp"></span>${edit || isManager() ? `<button class="btn sm" id="wan">${ico('plus')}Cihaz Ekle</button>` : ''}</div>
+        ${assetTable(wAssets, { item: false, empty: 'Bu projeye bağlı cihaz yok. Ör. CCTV projesinde kameraları marka, model, seri no ile tek tek ekleyin.' })}
+      </div>` : ''}
+      <div class="card" style="margin-top:14px" id="costc"><div class="ch">${ico('money')}Maliyet ve Masraf Merkezi</div><div class="muted">Yükleniyor…</div></div>`;
+  costCard($('#costc'), w, edit).catch((e) => { console.error(e); if ($('#costc')) $('#costc').innerHTML = '<div class="muted">Maliyet bilgisi yüklenemedi.</div>'; });
+
+  // aksiyonlar
+  const reload = () => { viewDetail(main, no); renderSide(); };
+  if ($('#actc')) { bindActs($('#actc'), reload); $('#addAct') && ($('#addAct').onclick = () => actionForm({ work_item_id: w.id }, reload)); }
+  // tarihçe
+  const events = buildHistory(w, notesR.data || [], auditR.data || []);
+  const drawTl = (k) => { const ev = events.filter((e) => k === 'all' || e.kind === k); $('#tl').innerHTML = ev.length ? ev.map((e) => `<div class="tli"><span class="dot ${e.cls}">${ico(e.icon)}</span><div class="c"><b>${esc(e.who)}</b><small>${fDT(e.at)} · ${esc(e.label)}</small>${e.html}</div></div>`).join('') : '<div class="empty">Kayıt yok.</div>'; };
+  drawTl('all');
+  $$('#htabs a').forEach((a) => (a.onclick = () => { $$('#htabs a').forEach((x) => x.classList.toggle('on', x === a)); drawTl(a.dataset.k); }));
+
+  const lines = cr ? bindCr($('#df'), crLines, dis) : null;
+  if ($('#buys')) {
+    const rl = () => viewDetail(main, no);
+    $('#wpn') && ($('#wpn').onclick = () => productForm({ work_item_id: w.id }, rl));
+    $('#wan') && ($('#wan').onclick = () => assetForm({ work_item_id: w.id, asset_type: /cctv|kamera/i.test(w.title) ? 'kamera' : undefined }, rl));
+    if (edit || isManager()) { bindProducts($('#buys'), wProds, rl); bindAssets($('#buys'), wAssets, rl); }
+  }
+  // tıkalı kutusu aç/kapa
+  const cb = $('input[name=is_blocked]');
+  if (cb) cb.onchange = () => { $('#bbox').style.display = cb.checked ? '' : 'none'; if (cb.checked && $('select[name=waiting_on]').value === 'yok') $('select[name=waiting_on]').focus(); };
+
+  // kaydet
+  if (edit) $('#df').onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = $('button[type=submit]', e.target); btn.disabled = true;
+    let f; try { f = fixUrls(readForm(e.target)); } catch (err) { toast(err.message, true); btn.disabled = false; return; }
+    const diff = (orig, upd) => Object.fromEntries(Object.entries(upd).filter(([k, v]) => (orig?.[k] ?? null) !== v && !(typeof v === 'number' && Number(orig?.[k]) === v)));
+    const dw = diff(w, f.w);
+    const isBl = 'is_blocked' in f.w ? f.w.is_blocked : w.is_blocked;
+    if (isBl) {
+      const note = 'blocker_note' in f.w ? f.w.blocker_note : w.blocker_note;
+      const won = 'waiting_on' in f.w ? f.w.waiting_on : w.waiting_on;
+      if (!note || won === 'yok') { toast('Tıkalı kayıtta "Tıkanma Nedeni" ve "Kimi Bekliyoruz" alanları dolu olmalı.', true); btn.disabled = false; return; }
+    }
+    try {
+      if (Object.keys(dw).length) { const { error } = await sb.from('work_items').update(dw).eq('id', w.id); if (error) throw error; }
+      if (cr && lines && (f.cr.request_kind || cr.request_kind) !== 'gelistirme') { const m = lines.check(); if (m) throw new Error(m); }
+      if (cr) { const d = diff(cr, f.cr); if (Object.keys(d).length) { const { error } = await sb.from('change_requests').update(d).eq('id', cr.id); if (error) throw error; } }
+      if (cr) await saveLines(w.id, f.cr.request_kind || cr.request_kind, lines, crLines);
+      if (pr) { const d = diff(pr, f.pr); if (Object.keys(d).length) { const { error } = await sb.from('procurement_requests').update(d).eq('id', pr.id); if (error) throw error; } }
+      toast('Kaydedildi.');
+      viewDetail(main, no);
+    } catch (err) { toast(trErr(err), true); btn.disabled = false; }
+  };
+  // not ekle
+  if ($('#nf')) {
+    const nf = $('#nf');
+    const kind = () => (nf.querySelector('input[name=kind]:checked') || {}).value || 'not';
+    $$('input[name=kind]', nf).forEach((r) => (r.onchange = () => { const k = kind(); $('#nrow-not').style.display = k === 'not' ? '' : 'none'; $('#nrow-act').style.display = k === 'not' ? 'none' : ''; $('#nbtn').textContent = k === 'gorev' ? 'Görev Ekle' : 'Aksiyon Ekle'; nf.body.placeholder = k === 'not' ? 'Not yaz…' : 'Ne yapılacak?'; }));
+    const asel = nf.assignee_id;
+    if (asel) asel.onchange = () => { if (asel.value !== '__new') return; asel.value = S.me.id; personForm((id) => { asel.insertAdjacentHTML('afterbegin', `<option value="${id}">${esc(pname(id))}</option>`); asel.value = id; }); };
+    nf.onsubmit = async (e) => {
+      e.preventDefault();
+      const body = nf.body.value.trim();
+      if (!body) return toast(kind() === 'not' ? 'Not boş olamaz.' : 'Ne yapılacağını yazın.', true);
+      const btn = $$('button[type=submit]', nf).find((b) => b.offsetParent); if (btn) btn.disabled = true;
+      let error;
+      if (kind() === 'not') ({ error } = await sb.from('work_notes').insert({ work_item_id: w.id, body, note_type: nf.note_type.value }));
+      else {
+        const lines = body.split('\n'); const title = lines[0].slice(0, 200); const desc = (lines.slice(1).join('\n').trim() || (lines[0].length > 200 ? body : '')) || null;
+        ({ error } = await sb.from('actions').insert({ work_item_id: w.id, action_type: kind(), title, description: desc, assignee_id: nf.assignee_id.value, due_date: nf.due_date.value || null, depends_on: nf.depends_on.value || null, created_by: S.me.id }));
+      }
+      if (error) { if (btn) btn.disabled = false; return toast(trErr(error), true); }
+      toast(kind() === 'not' ? 'Not eklendi.' : `${kind() === 'gorev' ? 'Görev' : 'Aksiyon'} eklendi${nf.assignee_id.value !== S.me.id ? ', ' + pname(nf.assignee_id.value) + ' kişisine atandı' : ''}.`);
+      viewDetail(main, no); renderSide();
+    };
+  }
+  // atananlar
+  if (adm) {
+    const addAsg = async (uid) => { const { error } = await sb.from('work_assignees').insert({ work_item_id: w.id, user_id: uid }); if (error) return toast(trErr(error), true); toast(pname(uid) + ' kayda atandı.'); viewDetail(main, no); };
+    $('#addasg').onchange = (e) => { const v = e.target.value; e.target.value = ''; if (!v) return; if (v === '__new') return personForm(addAsg); addAsg(v); };
+    $$('#asg [data-del]').forEach((b) => (b.onclick = async () => { const { error } = await sb.from('work_assignees').delete().eq('id', b.dataset.del); if (error) return toast(trErr(error), true); viewDetail(main, no); }));
+    $('#del').onclick = async () => { if (!confirm(`${rc(w)} silinsin mi? (Kayıt arşive alınır, tarihçesi korunur.)`)) return; const { error } = await sb.from('work_items').update({ is_deleted: true }).eq('id', w.id); if (error) return toast(trErr(error), true); toast('Kayıt silindi.'); location.hash = '#/kayitlar'; };
+  }
+}
+
+// alan adları -> okunur etiket ve değer biçimi
+const FIELD = {
+  title: ['Başlık'], description: ['Açıklama'], status: ['Durum', STATUS], priority: ['Öncelik', PRIO], owner_id: ['Sorumlu', 'person'], company_id: ['Şirket', 'company'],
+  item_type: ['Tür', TYPES], start_date: ['Başlangıç', 'date'], due_date: ['Bitiş tarihi', 'date'], next_action: ['Sıradaki adım'], next_action_date: ['Sıradaki adım tarihi', 'date'],
+  waiting_on: ['Kimi bekliyoruz', WAIT], waiting_party: ['Beklenen kişi/firma'], is_blocked: ['Tıkalı', 'bool'], blocker_note: ['Tıkanma nedeni'], estimated_hours: ['Tahmini süre (saat)'], actual_hours: ['Gerçekleşen süre (saat)'],
+  parent_id: ['Üst kayıt', 'item'], process_name: ['Süreç adı'], current_step: ['Mevcut adım'], is_deleted: ['Silindi', 'bool'],
+  stage: ['Aşama', CR_STAGES], request_kind: ['Talep türü', REQ_KIND], ref_code: ['Kayıt no'], ticket_no: ['Ticket no'], ticket_url: ['Ticket linki'], category: ['Kategori', CR_CAT], requester_name: ['Talep eden'], department: ['Departman'], erp_module: ['ERP modülü'], business_need: ['İş ihtiyacı'], vendor_id: ['Tedarikçi', 'vendor'],
+  estimated_effort_days: ['Tahmini efor'], actual_effort_days: ['Gerçekleşen efor'], effort_unit: ['Efor birimi', EFF_U], effort_unit_price: ['Efor birim fiyatı', 'money'], currency: ['Para birimi', CUR], fx_rate: ['Döviz kuru'], estimated_cost: ['Tahmini maliyet', 'money'], actual_cost: ['Gerçekleşen maliyet', 'money'], license_cost: ['Lisans maliyeti', 'money'],
+  approved_by_name: ['Onaylayan'], approval_result: ['Onay sonucu', APPROVAL], approval_date: ['Onay tarihi', 'date'], live_date: ['Canlı tarihi', 'date'],
+  request_type: ['Talep türü', REQ_T], quantity: ['Adet'], justification: ['Gerekçe'], estimated_amount: ['Tahmini tutar', 'money'], order_no: ['Sipariş no'],
+};
+function fmtVal(k, v) {
+  if (v == null || v === '') return '—';
+  const t = FIELD[k]?.[1];
+  if (t && typeof t === 'object') return t[v] || v;
+  if (t === 'person') return pname(v);
+  if (t === 'item') { const w = itemById(v); return w ? rc(w) + ' ' + w.title : '—'; }
+  if (t === 'company') return S.companies.find((c) => c.id === v)?.name || '—';
+  if (t === 'vendor') return S.vendors.find((c) => c.id === v)?.name || '—';
+  if (t === 'date') return fD(v);
+  if (t === 'bool') return v ? 'Evet' : 'Hayır';
+  if (t === 'money') return money(v);
+  const s = String(v); return s.length > 120 ? s.slice(0, 120) + '…' : s;
+}
+function buildHistory(w, notes, audit) {
+  const ev = [];
+  notes.forEach((n) => ev.push({ at: n.created_at, who: pname(n.author_id), kind: 'note', label: 'Not · ' + NOTE_T[n.note_type], icon: n.note_type === 'tikanma' ? 'lock' : n.note_type === 'cozum' ? 'check' : 'chat', cls: n.note_type === 'tikanma' ? 'd-block' : n.note_type === 'cozum' ? 'd-solve' : 'd-note', html: `<p>${esc(n.body)}</p>` }));
+  let hasCreate = false;
+  audit.forEach((a) => {
+    const who = a.changed_by ? pname(a.changed_by) : 'Sistem';
+    if (a.table_name === 'work_notes') return; // notlar ayrıca gösteriliyor
+    if (a.table_name === 'consultancy_logs') {
+      const n = a.new_data || a.old_data || {};
+      if (a.action === 'UPDATE') return;
+      ev.push({ at: a.changed_at, who, kind: 'chg', label: a.action === 'DELETE' ? 'Danışmanlık kaydı silindi' : 'Danışmanlık girildi', icon: 'clock', cls: a.action === 'DELETE' ? 'd-block' : 'd-chg', html: `<p>${fD(n.work_date)} · ${Number(n.quantity).toLocaleString('tr-TR')} ${EFF_S[n.unit] || ''} × ${money(n.unit_price, n.currency)} = ${money(n.amount, n.currency)}${n.description ? ' · ' + esc(n.description) : ''}</p>` });
+      return;
+    }
+    if (a.table_name === 'cost_allocations') {
+      const n = a.new_data || a.old_data || {}; const tg = { kayit: 'kayıt', kalem: 'talep kalemi', urun: 'sistem / ürün', cihaz: 'cihaz' }[n.target] || '';
+      if (a.action === 'UPDATE') return;
+      ev.push({ at: a.changed_at, who, kind: 'chg', label: 'Masraf merkezi dağılımı', icon: 'money', cls: a.action === 'DELETE' ? 'd-block' : 'd-chg', html: `<p>${a.action === 'DELETE' ? 'Kaldırıldı' : 'Eklendi'}: ${esc(ccL(n.cost_center_id))} %${Number(n.percent).toLocaleString('tr-TR')} <small class="muted">(${tg})</small></p>` });
+      return;
+    }
+    if (a.table_name === 'work_assignees') {
+      const uid = (a.new_data || a.old_data)?.user_id;
+      ev.push({ at: a.changed_at, who, kind: 'chg', label: 'Atama', icon: 'users', cls: 'd-chg', html: `<p>${esc(pname(uid))} ${a.action === 'DELETE' ? 'atamadan çıkarıldı' : 'kayda atandı'}</p>` });
+      return;
+    }
+    if (a.table_name === 'request_lines') {
+      const n = a.new_data || a.old_data || {}, o = a.old_data || {};
+      const t = lineDesc(n);
+      if (a.action === 'UPDATE' && ['quantity', 'unit_price', 'description', 'currency', 'fx_rate', 'acquisition', 'rent_period', 'rent_term'].every((k) => String(o[k] ?? '') === String(n[k] ?? ''))) return;
+      ev.push({ at: a.changed_at, who, kind: 'chg', label: a.action === 'INSERT' ? 'Kalem eklendi' : a.action === 'DELETE' ? 'Kalem silindi' : 'Kalem güncellendi', icon: 'cart', cls: a.action === 'DELETE' ? 'd-block' : a.action === 'INSERT' ? 'd-new' : 'd-chg', html: `<p>${esc(t)}${a.action === 'UPDATE' ? `<br><small class="muted">önce: ${esc(lineDesc(o))}${o.fx_rate != n.fx_rate && n.currency !== 'TRY' ? ` · kur ${Number(o.fx_rate).toLocaleString('tr-TR')} → ${Number(n.fx_rate).toLocaleString('tr-TR')}` : ''}</small>` : ''}</p>` });
+      return;
+    }
+    if (a.table_name === 'vendor_products' || a.table_name === 'assets') {
+      const n = a.new_data || a.old_data || {};
+      const t = a.table_name === 'assets' ? `${ASSET_T[n.asset_type] || 'Cihaz'} ${n.brand || ''} ${n.model || ''} (SN ${n.serial_no})` : `${n.name} · ${vendName(n.vendor_id)}`;
+      const lbl = (a.table_name === 'assets' ? 'Cihaz ' : 'Sistem/ürün ') + (a.action === 'INSERT' ? 'eklendi' : a.action === 'DELETE' ? 'silindi' : 'güncellendi');
+      if (a.action === 'UPDATE' && n.work_item_id !== w.id) ev.push({ at: a.changed_at, who, kind: 'chg', label: lbl, icon: 'edit', cls: 'd-chg', html: `<p>${esc(t)} projeden ayrıldı</p>` });
+      else ev.push({ at: a.changed_at, who, kind: 'chg', label: lbl, icon: a.table_name === 'assets' ? 'device' : 'cart', cls: a.action === 'DELETE' ? 'd-block' : a.action === 'INSERT' ? 'd-new' : 'd-chg', html: `<p>${esc(t)}</p>` });
+      return;
+    }
+    if (a.table_name === 'actions') {
+      const n = a.new_data || a.old_data || {}, o = a.old_data || {};
+      const t = `${(n.ref_code || 'AKS')} “${n.title}”`;
+      if (a.action === 'DELETE') ev.push({ at: a.changed_at, who, kind: 'chg', label: 'Aksiyon silindi', icon: 'x', cls: 'd-block', html: `<p>${ACT_T[n.action_type] || 'Aksiyon'}: ${esc(t)} (${esc(pname(n.assignee_id))})</p>` });
+      else if (a.action === 'INSERT') ev.push({ at: a.changed_at, who, kind: 'chg', label: 'Aksiyon eklendi', icon: 'task', cls: 'd-new', html: `<p>${ACT_T[n.action_type]}: ${esc(t)} → ${esc(pname(n.assignee_id))}${n.due_date ? ' · son tarih ' + fD(n.due_date) : ''}</p>` });
+      else if (n.approval_result && n.approval_result !== o.approval_result) ev.push({ at: a.changed_at, who, kind: 'chg', label: n.approval_result === 'onaylandi' ? 'Onaylandı' : 'Reddedildi', icon: n.approval_result === 'onaylandi' ? 'check' : 'x', cls: n.approval_result === 'onaylandi' ? 'd-solve' : 'd-block', html: `<p>${esc(t)}${n.result_note ? '<br>Not: ' + esc(n.result_note) : ''}</p>` });
+      else if (n.status !== o.status) ev.push({ at: a.changed_at, who, kind: 'chg', label: n.status === 'tamamlandi' ? 'Aksiyon tamamlandı' : n.status === 'iptal' ? 'Aksiyon iptal' : 'Aksiyon yeniden açıldı', icon: n.status === 'tamamlandi' ? 'check' : 'task', cls: n.status === 'tamamlandi' ? 'd-solve' : 'd-chg', html: `<p>${esc(t)}</p>` });
+      else if (n.assignee_id !== o.assignee_id) ev.push({ at: a.changed_at, who, kind: 'chg', label: 'Aksiyon devredildi', icon: 'users', cls: 'd-chg', html: `<p>${esc(t)}: ${esc(pname(o.assignee_id))} → ${esc(pname(n.assignee_id))}</p>` });
+      else if (n.due_date !== o.due_date) ev.push({ at: a.changed_at, who, kind: 'chg', label: 'Aksiyon tarihi değişti', icon: 'clock', cls: 'd-chg', html: `<p>${esc(t)}: ${fD(o.due_date)} → ${fD(n.due_date)}</p>` });
+      return;
+    }
+    if (a.action === 'INSERT') {
+      if (a.table_name === 'work_items') { hasCreate = true; ev.push({ at: a.changed_at, who, kind: 'chg', label: 'Oluşturuldu', icon: 'plus', cls: 'd-new', html: `<p>Kayıt açıldı: ${TYPES[a.new_data.item_type]} · ${STATUS[a.new_data.status]} · Sorumlu ${esc(pname(a.new_data.owner_id))}</p>` }); }
+      return;
+    }
+    if (a.action === 'UPDATE') {
+      const ch = Object.keys(FIELD).filter((k) => k in (a.new_data || {}) && JSON.stringify(a.old_data?.[k] ?? null) !== JSON.stringify(a.new_data?.[k] ?? null));
+      if (!ch.length) return;
+      const st = ch.includes('status') || ch.includes('stage');
+      ev.push({ at: a.changed_at, who, kind: 'chg', label: ch.includes('is_blocked') ? (a.new_data.is_blocked ? 'Tıkandı' : 'Tıkanma çözüldü') : st ? 'Durum değişti' : 'Güncellendi', icon: ch.includes('is_blocked') ? (a.new_data.is_blocked ? 'lock' : 'check') : 'edit', cls: ch.includes('is_blocked') ? (a.new_data.is_blocked ? 'd-block' : 'd-solve') : 'd-chg',
+        html: `<ul>${ch.map((k) => `<li><b>${FIELD[k][0]}:</b> ${esc(fmtVal(k, a.old_data[k]))} → ${esc(fmtVal(k, a.new_data[k]))}</li>`).join('')}</ul>` });
+    }
+  });
+  if (!hasCreate) ev.push({ at: w.created_at, who: pname(w.created_by), kind: 'chg', label: 'Oluşturuldu', icon: 'plus', cls: 'd-new', html: `<p>Kayıt açıldı.</p>` });
+  return ev.sort((a, b) => new Date(b.at) - new Date(a.at));
+}
+
+// ---------------------------------------------------------------- AKSİYONLAR (ortak)
+const itemById = (id) => (S.items || []).find((w) => w.id === id);
+const canManageAct = (a) => isManager() || a.assignee_id === S.me.id || a.created_by === S.me.id || (a.work_item_id && itemById(a.work_item_id) && canEdit(itemById(a.work_item_id)));
+function actRow(a, o = {}) {
+  const w = a.work_item_id ? itemById(a.work_item_id) : null;
+  const done = a.status !== 'acik';
+  const late = actLate(a);
+  const isToday = a.status === 'acik' && a.due_date && dt(a.due_date).getTime() === today().getTime();
+  const mineA = a.assignee_id === S.me.id;
+  const ctl = a.action_type === 'onay'
+    ? (done ? `<span class="tag ${a.approval_result === 'onaylandi' ? 't-tamamlandi' : a.approval_result === 'reddedildi' ? 't-devam' : 't-iptal'}">${a.approval_result === 'onaylandi' ? 'Onaylandı' : a.approval_result === 'reddedildi' ? 'Reddedildi' : 'İptal'}</span>`
+      : mineA || isManager() ? `<span class="acts2"><button class="btn sm" data-apr="onaylandi" data-id="${a.id}">${ico('check')}Onayla</button><button class="btn sm o" data-apr="reddedildi" data-id="${a.id}">Reddet</button></span>` : '<span class="tag t-bekliyor">Onay bekliyor</span>')
+    : canManageAct(a) ? `<input type="checkbox" class="cbx" data-done="${a.id}" ${done ? 'checked' : ''} title="${done ? 'Yeniden aç' : 'Tamamlandı olarak işaretle'}">` : '';
+  return `<div class="act ${done ? 'done' : ''}">
+    ${a.action_type === 'onay' ? '' : ctl}
+    <div class="ab">
+      <div class="at"><span class="atype a-${a.action_type}">${ico(ACT_ICON[a.action_type])}${ACT_T[a.action_type]}</span><b>${esc(a.title)}</b></div>
+      <small><span class="muted">${(a.ref_code || 'AKS')}</span> · ${o.noLink ? '' : w ? `<a class="code" href="#/kayit/${w.item_no}">${rc(w)}</a> ${esc(w.title)} · ` : a.work_item_id ? 'Bağlı kayıt · ' : 'Kişisel · '}
+      ${o.showAssignee || !mineA ? `Atanan: <b>${esc(pname(a.assignee_id))}</b> · ` : ''}${a.created_by !== a.assignee_id ? `Atayan: ${esc(pname(a.created_by))} · ` : ''}
+      ${done ? `Kapandı ${fD(a.completed_at)}` : a.due_date ? `<span class="${late ? 'late' : isToday ? 'today' : ''}">Son tarih ${fD(a.due_date)}${late ? ` (${daysSince(a.due_date)} gün gecikti)` : isToday ? ' (bugün)' : ''}</span>` : 'Son tarih yok'}</small>
+      ${a.depends_on ? (() => { const d = S.actions.find((x) => x.id === a.depends_on); return d ? `<small class="dep ${d.status === 'acik' ? 'wait' : ''}">${ico('right')}${d.status === 'acik' ? 'Önce bitmesi bekleniyor' : 'Bağlı olduğu aksiyon bitti'}: ${(d.ref_code || 'AKS')} ${esc(d.title)} · ${esc(pname(d.assignee_id))}</small>` : ''; })() : ''}
+      ${(() => { const nx = S.actions.filter((x) => x.depends_on === a.id && x.status === 'acik'); return nx.length && a.status === 'acik' ? `<small class="dep">${ico('users')}Bunu bekleyen: ${nx.map((x) => `${(x.ref_code || 'AKS')} (${esc(pname(x.assignee_id))})`).join(', ')}</small>` : ''; })()}
+      ${a.description ? `<p>${esc(a.description)}</p>` : ''}${a.result_note ? `<p><b>Karar notu:</b> ${esc(a.result_note)}</p>` : ''}
+    </div>
+    ${a.action_type === 'onay' ? ctl : ''}
+    ${canManageAct(a) ? `<button class="iconbtn" data-edit="${a.id}" title="Düzenle (kişi, son tarih, durum)">${ico('edit')}</button>` : ''}
+  </div>`;
+}
+function bindActs(root, after) {
+  $$('[data-edit]', root).forEach((b) => (b.onclick = (e) => { e.stopPropagation(); const a = S.actions.find((x) => x.id === b.dataset.edit); if (a) actionForm(a, after); }));
+  $$('[data-done]', root).forEach((c) => (c.onchange = async () => {
+    const { error } = await sb.from('actions').update({ status: c.checked ? 'tamamlandi' : 'acik' }).eq('id', c.dataset.done);
+    if (error) { c.checked = !c.checked; return toast(trErr(error), true); }
+    toast(c.checked ? 'Aksiyon tamamlandı.' : 'Aksiyon yeniden açıldı.'); after();
+  }));
+  $$('[data-apr]', root).forEach((b) => (b.onclick = async () => {
+    const ok = b.dataset.apr === 'onaylandi';
+    const note = prompt(ok ? 'Onay notu (isteğe bağlı):' : 'Ret gerekçesi:');
+    if (note === null) return;
+    if (!ok && !note.trim()) return toast('Reddederken gerekçe yazmalısınız.', true);
+    const { error } = await sb.from('actions').update({ approval_result: b.dataset.apr, result_note: note.trim() || null }).eq('id', b.dataset.id);
+    if (error) return toast(trErr(error), true);
+    toast(ok ? 'Onaylandı.' : 'Reddedildi.'); after();
+  }));
+}
+function actTable(list, f) {
+  const th = (k, l) => `<th data-s="${k}" class="srt ${f.sort === k ? 'on' : ''}">${l}${f.sort === k ? (f.dir > 0 ? ' ▲' : ' ▼') : ''}</th>`;
+  const DUR = { acik: ['Açık', 't-test'], tamamlandi: ['Tamamlandı', 't-tamamlandi'], iptal: ['İptal', 't-iptal'] };
+  return `<table class="atab"><thead><tr><th style="width:34px"></th>${th('no', 'No')}${th('tur', 'Tür')}${th('ad', 'Aksiyon')}${th('kayit', 'Bağlı Kayıt')}${th('kisi', 'Atanan')}${th('atayan', 'Atayan')}${th('tarih', 'Son Tarih')}${th('durum', 'Durum')}<th></th></tr></thead><tbody>${list.map((a) => {
+    const w = a.work_item_id ? itemById(a.work_item_id) : null, done = a.status !== 'acik', late = actLate(a);
+    const isToday = !done && a.due_date && dt(a.due_date).getTime() === today().getTime();
+    const mineA = a.assignee_id === S.me.id;
+    const d = a.depends_on && S.actions.find((x) => x.id === a.depends_on);
+    const ctl = a.action_type === 'onay' ? '' : canManageAct(a) ? `<input type="checkbox" class="cbx" data-done="${a.id}" ${done ? 'checked' : ''} title="${done ? 'Yeniden aç' : 'Tamamlandı olarak işaretle'}">` : '';
+    const stt = a.action_type === 'onay'
+      ? (a.approval_result ? `<span class="tag ${a.approval_result === 'onaylandi' ? 't-tamamlandi' : 't-devam'}">${a.approval_result === 'onaylandi' ? 'Onaylandı' : 'Reddedildi'}</span>`
+        : a.status === 'iptal' ? '<span class="tag t-iptal">İptal</span>'
+        : mineA || isManager() ? `<span class="acts2"><button class="btn sm" data-apr="onaylandi" data-id="${a.id}">${ico('check')}Onayla</button><button class="btn sm o" data-apr="reddedildi" data-id="${a.id}">Reddet</button></span>` : '<span class="tag t-bekliyor">Onay bekliyor</span>')
+      : `<span class="tag ${DUR[a.status][1]}">${DUR[a.status][0]}</span>`;
+    return `<tr class="${done ? 'adone' : ''}">
+      <td>${ctl}</td>
+      <td class="mono">${esc(a.ref_code || 'AKS')}</td>
+      <td><span class="atype a-${a.action_type}">${ico(ACT_ICON[a.action_type])}${ACT_T[a.action_type]}</span></td>
+      <td class="aname"><b>${esc(a.title)}</b>${a.description ? `<small>${esc(a.description)}</small>` : ''}${d ? `<small class="dep ${d.status === 'acik' ? 'wait' : ''}">${ico('right')}${d.status === 'acik' ? 'Önce bitmesi bekleniyor' : 'Bağlı olduğu aksiyon bitti'}: ${esc(d.ref_code || 'AKS')}</small>` : ''}${a.result_note ? `<small><b>Karar notu:</b> ${esc(a.result_note)}</small>` : ''}</td>
+      <td>${w ? `<a class="code" href="#/kayit/${w.item_no}">${rc(w)}</a><small class="rsub" title="${esc(w.title)}">${esc(w.title)}</small>` : '<span class="muted">Kişisel</span>'}</td>
+      <td class="nw">${esc(pname(a.assignee_id))}</td>
+      <td class="nw muted">${a.created_by !== a.assignee_id ? esc(pname(a.created_by)) : '—'}</td>
+      <td class="nw">${done ? `<span class="muted">Kapandı ${fD(a.completed_at)}</span>` : a.due_date ? `<span class="${late ? 'late' : isToday ? 'today' : ''}">${fD(a.due_date)}${late ? `<small>${daysSince(a.due_date)} gün gecikti</small>` : isToday ? '<small>bugün</small>' : ''}</span>` : '<span class="muted">—</span>'}</td>
+      <td>${stt}</td>
+      <td>${canManageAct(a) ? `<button class="iconbtn" data-edit="${a.id}" title="Düzenle / Sil">${ico('edit')}</button>` : ''}</td>
+    </tr>`; }).join('')}</tbody></table>`;
+}
+const assignableFor = (w) => (isManager() || (w && canEdit(w)) ? activeProfiles() : { [S.me.id]: S.me.full_name || S.me.email });
+function actionForm(defaults = {}, after) {
+  defaults = { ...defaults };
+  if (!S.actionsReady) return toast('Aksiyon özelliği henüz veritabanında kurulmadı.', true);
+  const ed = !!defaults.id;
+  const openItems = (S.items || []).filter((w) => OPEN(w) || w.id === defaults.work_item_id);
+  const assignable = (wid) => { const w = wid ? itemById(wid) : null; return isManager() || (w && canEdit(w)) ? activeProfiles() : { [S.me.id]: S.me.full_name || S.me.email }; };
+  const bg = document.createElement('div');
+  bg.className = 'modal-bg';
+  bg.innerHTML = `<form class="modal card" id="af">
+    <div class="ch">${ico(ed ? 'edit' : 'plus')}${ed ? (defaults.ref_code || 'AKS') + ' · Aksiyonu Düzenle' : 'Yeni Aksiyon'}<span class="sp"></span><a id="afx">${ico('x')}</a></div>
+    <div class="grid2">
+      ${fIn('title', 'Ne yapılacak?', defaults.title || '', { req: true, full: true, ph: 'Ör. Tedarikçiden revize teklif iste' })}
+      ${fSel('action_type', 'Tür', ACT_T, defaults.action_type || 'aksiyon', { dis: ed && !!defaults.approval_result })}
+      ${fIn('due_date', 'Son Tarih', defaults.due_date || '', { type: 'date' })}
+      <div class="fld full"><label>Bağlı Kayıt</label><select name="work_item_id" ${ed && !isAdmin() ? 'disabled' : ''}><option value="">— Kişisel aksiyon (kayda bağlı değil)</option>${openItems.map((w) => `<option value="${w.id}" ${w.id === defaults.work_item_id ? 'selected' : ''}>${rc(w)} · ${esc(w.title)}</option>`).join('')}</select></div>
+      <div class="fld full" id="asgf"></div>
+      <div class="fld full" id="depf"></div>
+      ${fTa('description', 'Açıklama', defaults.description || '', { ph: 'İsteğe bağlı' })}
+      ${ed && defaults.action_type !== 'onay' ? fSel('status', 'Durum', { acik: 'Açık', tamamlandi: 'Tamamlandı', iptal: 'İptal' }, defaults.status) : ''}
+      ${ed && defaults.action_type === 'onay' && !defaults.approval_result ? fSel('status', 'Durum', { acik: 'Açık (onay bekliyor)', iptal: 'İptal' }, defaults.status) : ''}
+    </div>
+    <p class="muted" id="ahint" style="font-size:12px;margin-top:8px"></p>
+    <div class="form-actions">${ed && (isManager() || defaults.created_by === S.me.id || (defaults.work_item_id && itemById(defaults.work_item_id) && canEdit(itemById(defaults.work_item_id)))) ? `<button type="button" class="btn ghost" id="adl">${ico('x')}Aksiyonu Sil</button><span class="sp"></span>` : ''}<button type="button" class="btn o" id="afc">Vazgeç</button><button class="btn" type="submit">${ico('check')}Kaydet</button></div>
+  </form>`;
+  document.body.appendChild(bg);
+  const f = $('#af', bg);
+  const drawAsg = () => {
+    const wid = f.work_item_id.value; const m = assignable(wid);
+    $('#asgf', bg).innerHTML = `<label>Kime atanacak?</label><select name="assignee_id">${opts(m, defaults.assignee_id && m[defaults.assignee_id] ? defaults.assignee_id : S.me.id)}${isAdmin() ? '<option value="__new">＋ Yeni kişi tanımla…</option>' : ''}</select>`;
+    const sel = $('select[name=assignee_id]', bg); let prev = sel.value;
+    sel.onchange = () => { if (sel.value !== '__new') { prev = sel.value; return; } sel.value = prev; personForm((id) => { defaults = { ...defaults, assignee_id: id }; drawAsg(); }); };
+    $('#ahint', bg).textContent = Object.keys(m).length > 1 ? '' : 'Başkasına aksiyon atamak için, sorumlusu ya da atananı olduğunuz bir kayda bağlayın.';
+  };
+  const drawDep = () => {
+    const wid = f.work_item_id.value;
+    const cands = S.actions.filter((x) => x.work_item_id === (wid || null) && wid && x.id !== defaults.id && x.status === 'acik' || x.id === defaults.depends_on);
+    $('#depf', bg).innerHTML = wid ? `<label>Önce bitmesi gereken aksiyon (isteğe bağlı)</label><select name="depends_on"><option value="">— Yok</option>${cands.map((x) => `<option value="${x.id}" ${x.id === defaults.depends_on ? 'selected' : ''}>${(x.ref_code || 'AKS')} · ${esc(x.title)} (${esc(pname(x.assignee_id))})</option>`).join('')}</select>` : '';
+  };
+  drawAsg(); drawDep();
+  f.work_item_id.onchange = () => { drawAsg(); drawDep(); };
+  const close = () => bg.remove();
+  $('#afx', bg).onclick = close; $('#afc', bg).onclick = close;
+  const dl = $('#adl', bg);
+  if (dl) dl.onclick = async () => {
+    const deps = S.actions.filter((x) => x.depends_on === defaults.id).length;
+    if (!confirm(`${defaults.ref_code || 'AKS'} · "${defaults.title}" aksiyonu silinsin mi?${deps ? `\n\nBu aksiyona bağlı ${deps} aksiyonun bağımlılığı kaldırılacak.` : ''}\n\nBu işlem geri alınamaz (geçmişte iz kalır).`)) return;
+    dl.disabled = true;
+    const { data, error } = await sb.from('actions').delete().eq('id', defaults.id).select('id');
+    if (error || !data || !data.length) { dl.disabled = false; return toast(error ? trErr(error) : 'Bu aksiyonu silme yetkiniz yok.', true); }
+    toast(`${defaults.ref_code || 'AKS'} silindi.`); close(); after && after();
+  };
+  bg.onclick = (e) => { if (e.target === bg) close(); };
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const v = readForm(f).w;
+    if (!v.title) return toast('Başlık zorunlu.', true);
+    const btn = $('button[type=submit]', f); btn.disabled = true;
+    if (ed) {
+      const d = Object.fromEntries(Object.entries(v).filter(([k, x]) => (defaults[k] ?? null) !== x));
+      if (Object.keys(d).length) { const { error } = await sb.from('actions').update(d).eq('id', defaults.id); if (error) { btn.disabled = false; return toast(trErr(error), true); } }
+      toast(`${(defaults.ref_code || 'AKS')} güncellendi.`);
+      close(); after && after(); return;
+    }
+    v.created_by = S.me.id;
+    const { data, error } = await sb.from('actions').insert(v).select('action_no,ref_code').single();
+    if (error) { btn.disabled = false; return toast(trErr(error), true); }
+    toast(`${(data.ref_code || 'AKS')} eklendi${v.assignee_id !== S.me.id ? ', ' + pname(v.assignee_id) + ' kişisine atandı' : ''}.`);
+    close(); after && after();
+  };
+  f.title.focus();
+}
+
+// ---------------------------------------------------------------- AKSİYONLAR SAYFASI
+async function viewActions(main, q) {
+  await Promise.all([loadItems(), loadActions()]);
+  if (!S.actionsReady) { main.innerHTML = `<div class="ph"><h1>Aksiyonlar</h1></div><div class="card empty">Aksiyon özelliği için veritabanı tablosu henüz kurulmadı.</div>`; return; }
+  const f = { q: '', tur: '', durum: 'acik', kisi: q.get('kisi') || '', kayit: q.get('kayit') || '', hizli: '', sort: 'tarih', dir: 1 };
+  const people = [...new Set(S.actions.map((a) => a.assignee_id))];
+  const recs = [...new Set(S.actions.map((a) => a.work_item_id).filter(Boolean))].map(itemById).filter(Boolean);
+  main.innerHTML = `
+  <div class="ph"><div><h1>Aksiyonlar</h1><p><span id="acnt"></span>${isManager() ? '' : ' · Size atanan, sizin açtığınız, sorumlusu olduğunuz kayıtlardaki ve sizinkine bağlı aksiyonlar görünür.'}</p></div><span class="sp"></span><button class="btn o" id="acsv">${ico('doc')}Excel'e Aktar</button><button class="btn" id="anew">${ico('plus')}Yeni Aksiyon</button></div>
+  <div class="filters">
+    <input id="aq" placeholder="Aksiyon ara…">
+    <select id="atur"><option value="">Tür: Tümü</option>${opts(ACT_T, '')}</select>
+    <select id="adur"><option value="acik" selected>Açık olanlar</option><option value="tamamlandi">Tamamlananlar</option><option value="iptal">İptal edilenler</option><option value="">Tümü</option></select>
+    <select id="akisi"><option value="">Atanan: Herkes</option>${people.map((id) => `<option value="${id}" ${id === f.kisi ? 'selected' : ''}>${esc(pname(id))}</option>`).join('')}</select>
+    <select id="akay"><option value="">Bağlı kayıt: Tümü</option><option value="-">Kişisel (kayda bağlı değil)</option>${recs.map((w) => `<option value="${w.id}" ${w.id === f.kayit ? 'selected' : ''}>${rc(w)} · ${esc(w.title)}</option>`).join('')}</select>
+    <span class="sp"></span><div class="chips" id="achips"></div>
+  </div>
+  <div class="card tw" id="alst"></div>`;
+  let shown = [];
+  const quick = { '': () => true, benim: (a) => a.assignee_id === S.me.id, geciken: actLate, onay: (a) => a.action_type === 'onay' && a.status === 'acik' };
+  const draw = () => {
+    const base = S.actions.filter((a) => (!f.tur || a.action_type === f.tur) && (!f.durum || a.status === f.durum) && (!f.kisi || a.assignee_id === f.kisi) && (!f.kayit || (f.kayit === '-' ? !a.work_item_id : a.work_item_id === f.kayit)) && (!f.q || (a.title + ' ' + (a.description || '') + ' ' + (a.ref_code || 'AKS')).toLocaleLowerCase('tr-TR').includes(f.q.toLocaleLowerCase('tr-TR'))));
+    $('#achips').innerHTML = [['', 'Tümü'], ['benim', 'Bana Atanan'], ['geciken', 'Geciken'], ['onay', 'Onay Bekleyen']].map(([k, l]) => `<span class="chip ${k === 'geciken' || k === 'onay' ? 'warn' : ''} ${f.hizli === k ? 'on' : ''}" data-k="${k}">${l} ${base.filter(quick[k]).length}</span>`).join('');
+    $$('#achips .chip').forEach((c) => (c.onclick = () => { f.hizli = c.dataset.k; draw(); }));
+    shown = base.filter(quick[f.hizli]);
+    $('#acnt').textContent = `${shown.length} aksiyon`;
+    const sk = { no: (a) => a.ref_code || '', tur: (a) => ACT_T[a.action_type], ad: (a) => a.title, kayit: (a) => { const w = itemById(a.work_item_id); return w ? rc(w) : '~'; }, kisi: (a) => pname(a.assignee_id), atayan: (a) => pname(a.created_by), tarih: (a) => a.due_date || '9999', durum: (a) => a.status };
+    shown.sort((x, y) => { const c = String(sk[f.sort](x)).localeCompare(String(sk[f.sort](y)), 'tr', { numeric: true }); return f.dir * c || String(x.due_date || '9999').localeCompare(String(y.due_date || '9999')); });
+    $('#alst').innerHTML = shown.length ? actTable(shown, f) : '<div class="empty">Bu filtrelere uyan aksiyon yok.</div>';
+    $$('#alst th[data-s]').forEach((th) => (th.onclick = () => { f.dir = f.sort === th.dataset.s ? -f.dir : 1; f.sort = th.dataset.s; draw(); }));
+    bindActs($('#alst'), async () => { await loadActions(); draw(); renderSide(); });
+  };
+  $('#aq').oninput = (e) => { f.q = e.target.value.trim(); draw(); };
+  $('#atur').onchange = (e) => { f.tur = e.target.value; draw(); };
+  $('#adur').onchange = (e) => { f.durum = e.target.value; draw(); };
+  $('#akisi').onchange = (e) => { f.kisi = e.target.value; draw(); };
+  $('#akay').onchange = (e) => { f.kayit = e.target.value; draw(); };
+  $('#anew').onclick = () => actionForm({}, async () => { await loadActions(); draw(); renderSide(); });
+  $('#acsv').onclick = () => {
+    const cols = [['No', (a) => (a.ref_code || 'AKS')], ['Tür', (a) => ACT_T[a.action_type]], ['Aksiyon', (a) => a.title], ['Bağlı Kayıt', (a) => { const w = itemById(a.work_item_id); return w ? rc(w) + ' ' + w.title : 'Kişisel'; }], ['Atanan', (a) => pname(a.assignee_id)], ['Atayan', (a) => pname(a.created_by)], ['Son Tarih', (a) => fD(a.due_date)], ['Durum', (a) => ({ acik: 'Açık', tamamlandi: 'Tamamlandı', iptal: 'İptal' })[a.status]], ['Onay Sonucu', (a) => APPROVAL[a.approval_result] || ''], ['Gecikti', (a) => (actLate(a) ? 'Evet' : 'Hayır')], ['Açıklama', (a) => a.description]];
+    const qq = (v) => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+    const csv = '\ufeff' + [cols.map((c) => qq(c[0])).join(';'), ...shown.map((a) => cols.map((c) => qq(c[1](a))).join(';'))].join('\r\n');
+    const el = document.createElement('a'); el.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })); el.download = `Aksiyonlar ${new Date().toLocaleDateString('tr-TR')}.csv`; el.click();
+  };
+  draw();
+}
+
+// ---------------------------------------------------------------- GÖREVLERİM
+async function viewMine(main) {
+  await Promise.all([loadItems(), loadActions()]);
+  if (!S.actionsReady) {
+    main.innerHTML = `<div class="ph"><h1>Görevlerim</h1></div><div class="card empty">Aksiyon özelliği için veritabanı tablosu henüz kurulmadı.</div>`;
+    return;
+  }
+  const me = S.me.id, t0 = today(), in7 = new Date(+t0 + 7 * 864e5);
+  const mine = myOpenActions();
+  const approvals = mine.filter((a) => a.action_type === 'onay');
+  const todo = mine.filter((a) => a.action_type !== 'onay');
+  const myItems = S.items.filter((w) => OPEN(w) && (w.owner_id === me || (w.work_assignees || []).some((x) => x.user_id === me)));
+  const dueSoon = myItems.filter((w) => w.due_date && dt(w.due_date) <= in7).sort((a, b) => dt(a.due_date) - dt(b.due_date));
+  const nextSteps = myItems.filter((w) => w.next_action && !dueSoon.includes(w)).sort((a, b) => (a.next_action_date || '9') < (b.next_action_date || '9') ? -1 : 1);
+  const follow = S.actions.filter((a) => a.created_by === me && a.assignee_id !== me && a.status === 'acik');
+  const waiting = myItems.filter((w) => w.is_blocked || w.waiting_on !== 'yok');
+  const doneRecent = S.actions.filter((a) => a.assignee_id === me && a.status !== 'acik' && a.completed_at && new Date(a.completed_at) > new Date(Date.now() - 14 * 864e5)).sort((a, b) => new Date(b.completed_at) - new Date(a.completed_at));
+  const lateN = mine.filter(actLate).length;
+
+  const groups = [
+    ['Gecikmiş', todo.filter(actLate)],
+    ['Bugün', todo.filter((a) => a.due_date && dt(a.due_date).getTime() === t0.getTime())],
+    ['Bu Hafta', todo.filter((a) => a.due_date && dt(a.due_date) > t0 && dt(a.due_date) <= in7)],
+    ['Daha Sonra', todo.filter((a) => a.due_date && dt(a.due_date) > in7)],
+    ['Tarihsiz', todo.filter((a) => !a.due_date)],
+  ].filter((g) => g[1].length);
+
+  const itemLine = (w, extra) => `<a class="bi" href="#/kayit/${w.item_no}"><div><b>${rc(w)} · ${esc(w.title)}</b><br><small>${extra}</small></div>${tagS(w.status)}</a>`;
+
+  main.innerHTML = `
+  <div class="ph"><div><h1>Görevlerim</h1><p>Size atanan aksiyonlar, onayınızı bekleyenler, bitişi yaklaşan kayıtlarınız ve takip ettikleriniz.</p></div><span class="sp"></span>
+    <button class="btn" id="newAct">${ico('plus')}Yeni Aksiyon</button></div>
+  <div class="kpis">
+    <div class="card kpi"><div class="ic r">${ico('clock')}</div><div><div class="lbl">Açık Aksiyonlarım</div><div class="val">${todo.length}</div>${lateN ? `<span class="dn">${lateN} tanesi gecikmiş</span>` : '<span class="up">Geciken yok</span>'}</div></div>
+    <div class="card kpi"><div class="ic y">${ico('shield')}</div><div><div class="lbl">Onayımı Bekleyen</div><div class="val">${approvals.length}</div>${approvals.length ? '<span class="dn">Karar vermeniz gerekiyor</span>' : '<span class="up">Bekleyen onay yok</span>'}</div></div>
+    <div class="card kpi"><div class="ic b">${ico('folder')}</div><div><div class="lbl">Bitişi 7 Gün İçinde</div><div class="val">${dueSoon.length}</div><span class="muted" style="font-size:11.5px">Sorumlu/atandığım kayıtlar</span></div></div>
+    <div class="card kpi"><div class="ic g">${ico('eye')}</div><div><div class="lbl">Takip Ettiklerim</div><div class="val">${follow.length + waiting.length}</div><span class="muted" style="font-size:11.5px">Başkasından beklenenler</span></div></div>
+  </div>
+  <div class="mine">
+    <div>
+      ${approvals.length ? `<div class="card" style="margin-bottom:14px;border-color:#F3D48A"><div class="ch">${ico('shield')}Onayımı Bekleyenler</div><div id="aprs">${approvals.map((a) => actRow(a)).join('')}</div></div>` : ''}
+      <div class="card"><div class="ch">${ico('task')}Aksiyonlarım</div>
+        ${groups.length ? groups.map(([g, arr]) => `<div class="grp-h ${g === 'Gecikmiş' ? 'late' : ''}">${g} <span>${arr.length}</span></div>${arr.map((a) => actRow(a)).join('')}`).join('') : `<div class="empty">Açık aksiyonunuz yok. ${ico('check')}</div>`}
+        ${doneRecent.length ? `<details class="donebox"><summary>Son 14 günde tamamlananlar (${doneRecent.length})</summary>${doneRecent.map((a) => actRow(a)).join('')}</details>` : ''}
+      </div>
+    </div>
+    <div>
+      <div class="card"><div class="ch">${ico('clock')}Bitişi Yaklaşan Kayıtlarım</div>
+        <div class="blk">${dueSoon.length ? dueSoon.map((w) => itemLine(w, `<span class="${isLate(w) ? 'late' : ''}">Bitiş ${fD(w.due_date)}${isLate(w) ? ` · ${daysSince(w.due_date)} gün gecikti` : ''}</span>${w.next_action ? ' · Sıradaki: ' + esc(w.next_action) : ''}`)).join('') : '<div class="empty">7 gün içinde bitişi olan kaydınız yok.</div>'}</div>
+      </div>
+      ${nextSteps.length ? `<div class="card" style="margin-top:14px"><div class="ch">${ico('right')}Kayıtlarımdaki Sıradaki Adımlar</div><div class="blk">${nextSteps.slice(0, 8).map((w) => itemLine(w, `${esc(w.next_action)}${w.next_action_date ? ' · ' + fD(w.next_action_date) : ''}`)).join('')}</div></div>` : ''}
+      <div class="card" style="margin-top:14px"><div class="ch">${ico('eye')}Takip Ettiklerim</div>
+        ${follow.length ? `<div class="grp-h">Başkalarına atadığım aksiyonlar <span>${follow.length}</span></div><div id="fol">${follow.map((a) => actRow(a, { showAssignee: true })).join('')}</div>` : ''}
+        ${waiting.length ? `<div class="grp-h">Beklemedeki kayıtlarım <span>${waiting.length}</span></div><div class="blk">${waiting.map((w) => itemLine(w, `${w.is_blocked ? `<span class="late">Tıkalı ${daysSince(w.blocked_since)} gün</span> · ` : ''}${esc(WAIT[w.waiting_on])} bekleniyor${w.waiting_party ? ' · ' + esc(w.waiting_party) : ''}`)).join('')}</div>` : ''}
+        ${!follow.length && !waiting.length ? '<div class="empty">Takip edilecek bir şey yok.</div>' : ''}
+      </div>
+    </div>
+  </div>`;
+  const refresh = () => { viewMine(main); renderSide(); };
+  bindActs(main, refresh);
+  $('#newAct').onclick = () => actionForm({}, refresh);
+}
+
+// ---------------------------------------------------------------- TEDARİKÇİ / SİSTEM / CİHAZ
+const vendName = (id) => S.vendors.find((v) => v.id === id)?.name || '—';
+const maintEq = (p) => { const y = yearlyMaint(p); if (!y) return ''; const m = y / 12, cur = p.currency, r = p.fx_rate; const t = (x) => money(Math.round(cur && cur !== 'TRY' ? toTry(x, cur, r) : x)); return `<small class="meq">Aylık ≈ ${t(m)}<br>Yıllık ≈ ${t(y)}</small>`; };
+const amtH = (v, cur, rate) => (v == null ? '—' : `${money(v, cur)}${cur && cur !== 'TRY' ? `<br><small class="muted">≈ ${money(Math.round(toTry(v, cur, rate)))}</small>` : ''}`);
+const loadProducts = async (filter) => { let q = sb.from('vendor_products').select('*, consultancy_logs(quantity,amount,currency,fx_rate)').order('purchase_date', { ascending: false, nullsFirst: false }); if (filter) q = filter(q); const { data, error } = await q; if (error) throw error; return data || []; };
+const loadAssets = async (filter) => { let q = sb.from('assets').select('*').order('created_at', { ascending: false }); if (filter) q = filter(q); const { data, error } = await q; if (error) throw error; return data || []; };
+function modal(html, width) {
+  const bg = document.createElement('div');
+  bg.className = 'modal-bg';
+  bg.innerHTML = `<form class="modal card" ${width ? `style="width:min(${width}px,100%)"` : ''}>${html}</form>`;
+  document.body.appendChild(bg);
+  const f = $('form', bg), close = () => bg.remove();
+  $$('[data-close]', bg).forEach((b) => (b.onclick = close));
+  bg.onclick = (e) => { if (e.target === bg) close(); };
+  return { bg, f, close };
+}
+const mHead = (icon, title) => `<div class="ch">${ico(icon)}${title}<span class="sp"></span><a data-close>${ico('x')}</a></div>`;
+
+// ---- tedarikçi formu
+function vendorForm(v = {}, after) {
+  if (!isManager()) return toast('Tedarikçi kartını yönetici veya birim müdürü düzenleyebilir.', true);
+  const ed = !!v.id;
+  const { f, close } = modal(`${mHead(ed ? 'edit' : 'plus', ed ? 'Tedarikçiyi Düzenle' : 'Yeni Tedarikçi')}
+    <div class="grid2">
+      ${fIn('name', 'Ünvan', v.name, { req: true, full: true, ph: 'Ör. ABC Bilişim Teknolojileri A.Ş.' })}
+      ${fIn('tax_no', 'VKN / TCKN', v.tax_no, { ph: '10 haneli vergi no' })}${fIn('tax_office', 'Vergi Dairesi', v.tax_office)}
+      ${fIn('phone', 'Telefon', v.phone, { type: 'tel', ph: '0212 xxx xx xx' })}${fIn('email', 'E-posta', v.email, { type: 'email' })}
+      ${fIn('contact', 'Yetkili Kişi', v.contact, { full: true })}
+      ${fTa('address', 'Adres', v.address)}
+      <div class="sub full">Efor (Danışmanlık) Birim Fiyatı</div>
+      ${fSel('effort_unit', 'Birim', EFF_U, v.effort_unit || 'gun')}
+      ${fIn('effort_unit_price', 'Birim Fiyat', v.effort_unit_price, { type: 'number', step: '0.01', ph: 'Ör. 12500' })}
+      ${fSel('effort_currency', 'Para Birimi', CUR, v.effort_currency || 'TRY')}
+      ${ed ? `<div class="fld"><label>Durum</label><label class="chk" style="margin-top:8px"><input type="checkbox" name="is_active" ${v.is_active !== false ? 'checked' : ''}> Aktif (seçim listelerinde görünsün)</label></div>` : ''}
+      ${fTa('notes', 'Notlar', v.notes)}
+    </div>
+    ${ed && v.effort_unit_price != null ? '<p class="muted" style="font-size:12px;margin-top:8px">Fiyatı değiştirmek yalnızca bundan sonra seçilen taleplere yansır; mevcut talepler kendi kaydedildiği fiyatı korur.</p>' : ''}
+    <div class="form-actions"><button type="button" class="btn o" data-close>Vazgeç</button><button class="btn" type="submit">${ico('check')}Kaydet</button></div>`);
+  f.name.focus();
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const d = readForm(f).w;
+    if (!d.name) return toast('Ünvan zorunlu.', true);
+    if (d.tax_no && !/^\d{10,11}$/.test(d.tax_no)) return toast('VKN 10, TCKN 11 haneli rakam olmalı.', true);
+    if (d.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(d.email)) return toast('E-posta geçersiz.', true);
+    const btn = $('button[type=submit]', f); btn.disabled = true;
+    const r = ed ? await sb.from('vendors').update(d).eq('id', v.id).select().single() : await sb.from('vendors').insert(d).select().single();
+    if (r.error) { btn.disabled = false; return toast(trErr(r.error), true); }
+    toast(ed ? 'Tedarikçi güncellendi.' : `${d.name} eklendi.`);
+    await loadRefs(); close(); after && after(r.data);
+  };
+}
+
+// ---- sistem / ürün formu (lisans, bakım, danışmanlık, garanti)
+function productForm(d = {}, after) {
+  const w = d.work_item_id ? itemById(d.work_item_id) : null;
+  if (!(isManager() || (w && canEdit(w)))) return toast('Sistem/ürün eklemek için yönetici, birim müdürü ya da ilgili projenin sorumlusu olmalısınız.', true);
+  const ed = !!d.id;
+  const vends = S.vendors.filter((v) => v.is_active !== false || v.id === d.vendor_id);
+  if (!vends.length) { toast('Önce bir tedarikçi tanımlayın.', true); if (isManager()) vendorForm({}, () => productForm(d, after)); return; }
+  const items = (S.items || []).filter((x) => PLAN_TYPES.includes(x.item_type) || x.id === d.work_item_id);
+  const { f, close } = modal(`${mHead(ed ? 'edit' : 'plus', ed ? 'Sistem / Ürünü Düzenle' : 'Yeni Sistem / Ürün')}
+    <div class="grid2">
+      <div class="fld"><label>Tedarikçi *</label><select name="vendor_id" required><option value="">— Seçiniz</option>${vends.map((v) => `<option value="${v.id}" ${v.id === d.vendor_id ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}${isManager() ? '<option value="__new">＋ Yeni tedarikçi…</option>' : ''}</select></div>
+      <div class="fld"><label>Bağlı Proje (isteğe bağlı)</label><select name="work_item_id" ${!isManager() && w ? 'disabled' : ''}><option value="">— Yok</option>${items.map((x) => `<option value="${x.id}" ${x.id === d.work_item_id ? 'selected' : ''}>${rc(x)} · ${esc(x.title)}</option>`).join('')}</select></div>
+      ${fIn('name', 'Sistem / Ürün Adı', d.name, { req: true, full: true, ph: 'Ör. WMS Depo Yönetim Sistemi' })}
+      ${fTa('description', 'Açıklama', d.description)}
+      ${fIn('purchase_date', 'Alım Tarihi', d.purchase_date || isoToday(), { type: 'date' })}
+      ${fxFields('', d.currency || 'TRY', d.currency && d.currency !== 'TRY' ? d.fx_rate : '')}
+      <div class="sub full">Bedeller</div>
+      ${fIn('license_cost', 'Lisans Bedeli', d.license_cost, { type: 'number', step: '0.01' })}
+      <div class="fld"></div>
+      ${fIn('maintenance_cost', 'Bakım Bedeli (her fatura dönemi için)', d.maintenance_cost, { type: 'number', step: '0.01' })}
+      ${fSel('maintenance_period', 'Bakım Fatura Dönemi', MPER, d.maintenance_period || 'yillik')}
+      ${fIn('consultancy_unit_price', 'Danışmanlık (Efor) Birim Fiyatı', d.consultancy_unit_price, { type: 'number', step: '0.01' })}
+      ${fSel('consultancy_unit', 'Efor Birimi', EFF_U, d.consultancy_unit || 'gun')}
+      ${fSel('consultancy_currency', 'Danışmanlık Para Birimi', CUR, d.consultancy_currency || d.currency || 'TRY')}
+      <div class="sub full">Garanti ve Bakım Anlaşması</div>
+      ${fIn('warranty_months', 'Garanti Süresi (ay)', d.warranty_months ?? 0, { type: 'number', step: '1', ph: '0 = garanti yok' })}
+      ${fIn('maintenance_end', 'Bakım Anlaşması Bitişi (varsa)', d.maintenance_end, { type: 'date' })}
+      <div class="full costbox" id="pinfo"></div>
+    </div>
+    <div class="form-actions">${ed && isManager() ? `<button type="button" class="btn ghost" id="pdel">${ico('x')}Sil</button>` : ''}${ed ? `<button type="button" class="btn o sm" id="pcc">${ico('money')}Masraf Merkezi</button>` : ''}${ed && d.consultancy_unit_price != null ? `<button type="button" class="btn o sm" id="pcons">${ico('clock')}Danışmanlık Gün/Saat</button>` : ''}${ed ? '<span class="sp"></span>' : ''}<button type="button" class="btn o" data-close>Vazgeç</button><button class="btn" type="submit">${ico('check')}Kaydet</button></div>`, 720);
+  const info = () => {
+    const v = readForm(f).w; const cur = f.currency.value, rate = num(f.fx_rate.value);
+    const wm = Number(v.warranty_months || 0), pd = v.purchase_date;
+    const wEnd = pd && wm > 0 ? addMonths(pd, wm) : null, mStart = pd ? wEnd || pd : null;
+    const nb = nextBill({ maintenance_start: mStart, maintenance_cost: v.maintenance_cost, maintenance_period: v.maintenance_period, maintenance_end: v.maintenance_end });
+    const ym = yearlyMaint(v);
+    const ln = (l, x) => (x == null || x === '' ? '' : `<div><label>${l}</label><b>${x}</b></div>`);
+    $('#pinfo', f).innerHTML = `<div class="costs">
+      ${ln('Garanti Bitişi', wEnd ? fD(wEnd) : 'Garanti yok')}
+      ${ln('Bakım Başlangıcı (otomatik)', mStart ? fD(mStart) + (wEnd ? '<small>garanti bitince başlar</small>' : '<small>alım tarihinden itibaren</small>') : '—')}
+      ${v.maintenance_cost ? ln('Sonraki Bakım Faturası', nb ? fD(nb) : '—') : ''}
+      ${v.maintenance_cost ? ln('Aylık Bakım Karşılığı', money(Math.round(ym / 12 * 100) / 100, cur) + (cur !== 'TRY' && rate ? `<small>≈ ${money(Math.round(toTry(ym / 12, cur, rate)))}</small>` : '')) : ''}
+      ${v.maintenance_cost ? ln('Yıllık Bakım Karşılığı', money(ym, cur) + (cur !== 'TRY' && rate ? `<small>≈ ${money(Math.round(toTry(ym, cur, rate)))}</small>` : '')) : ''}
+      ${v.license_cost && cur !== 'TRY' && rate ? ln('Lisans TL Karşılığı', money(Math.round(toTry(v.license_cost, cur, rate)))) : ''}
+    </div>`;
+  };
+  f.vendor_id.onchange = () => {
+    if (f.vendor_id.value === '__new') { f.vendor_id.value = d.vendor_id || ''; return vendorForm({}, (nv) => { close(); productForm({ ...d, ...readForm(f).w, vendor_id: nv.id }, after); }); }
+    const v = S.vendors.find((x) => x.id === f.vendor_id.value);
+    if (v && v.effort_unit_price != null && !f.consultancy_unit_price.value) { f.consultancy_unit_price.value = v.effort_unit_price; f.consultancy_unit.value = v.effort_unit || 'gun'; f.consultancy_currency.value = v.effort_currency || 'TRY'; }
+  };
+  $$('input,select', f).forEach((el) => el.addEventListener('input', info));
+  $$('select', f).forEach((el) => el.addEventListener('change', info));
+  bindFx(f, '', 'purchase_date', info);
+  info();
+  f.name.focus();
+  $('#pcons', f) && ($('#pcons', f).onclick = () => { close(); consultForm(d, after); });
+  $('#pcc', f) && ($('#pcc', f).onclick = async () => { const r = await loadCost((q) => q.eq('kind', 'urun').eq('source_id', d.id)).catch(() => []); const amt = r.filter((x) => x.phase !== 'yillik').reduce((a, x) => a + Number(x.allocated_try || 0), 0); overrideAlloc('urun', d.id, d.name + ' (lisans, bakım ve bağlı cihazlar)', amt || null, r.length && r[0].allocation_source !== 'ozel' ? r.filter((x) => x.phase === r[0].phase) : [], after); });
+  $('#pdel', f) && ($('#pdel', f).onclick = async () => {
+    if (!confirm(`"${d.name}" silinsin mi? Bağlı cihazların ürün bağlantısı kaldırılır.`)) return;
+    const { error } = await sb.from('vendor_products').delete().eq('id', d.id);
+    if (error) return toast(trErr(error), true);
+    toast('Silindi.'); close(); after && after();
+  });
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const v = readForm(f).w;
+    if (f.work_item_id.disabled) v.work_item_id = d.work_item_id;
+    if (!v.vendor_id || v.vendor_id === '__new') return toast('Tedarikçi seçin.', true);
+    if (!v.name) return toast('Sistem / ürün adı zorunlu.', true);
+    if (v.currency !== 'TRY' && !v.fx_rate) return toast('Döviz kuru girin (TCMB düğmesiyle getirebilirsiniz).', true);
+    v.warranty_months = v.warranty_months || 0;
+    if (!ed) v.created_by = S.me.id;
+    const btn = $('button[type=submit]', f); btn.disabled = true;
+    const { error } = ed ? await sb.from('vendor_products').update(v).eq('id', d.id) : await sb.from('vendor_products').insert(v);
+    if (error) { btn.disabled = false; return toast(trErr(error), true); }
+    toast(ed ? 'Güncellendi.' : `${v.name} eklendi.`); close(); after && after();
+  };
+}
+
+// ---- danışmanlık kullanımı (gün / saat)
+const consSum = (p) => (p.consultancy_logs || []).reduce((a, l) => { a.q += Number(l.quantity || 0); a.amt += Number(l.amount || 0); a.tr += toTry(l.amount, l.currency, l.fx_rate) || 0; return a; }, { q: 0, amt: 0, tr: 0 });
+async function consultForm(p, after) {
+  const unit = EFF_S[p.consultancy_unit || 'gun'], cur = p.consultancy_currency || p.currency || 'TRY';
+  const items = (S.items || []).filter((x) => OPEN(x) || x.id === p.work_item_id);
+  const { f, close } = modal(`${mHead('clock', 'Danışmanlık Kullanımı')}
+    <p class="almeta"><b>${esc(p.name)}</b> · ${esc(vendName(p.vendor_id))}${p.consultancy_unit_price != null ? ` · Birim fiyat <b>${money(p.consultancy_unit_price, cur)} / ${unit}</b>` : ''}</p>
+    ${p.consultancy_unit_price == null ? `<div class="ccwarn">${ico('warn')}<span>Bu ürün için danışmanlık birim fiyatı girilmemiş. Önce ürün kartındaki “Danışmanlık (Efor) Birim Fiyatı” alanını doldurun.</span></div>` : `
+    <div class="cfadd">
+      <div class="fld"><label>Tarih</label><input type="date" name="work_date" value="${isoToday()}"></div>
+      <div class="fld"><label>Miktar (${unit})</label><input type="number" name="quantity" step="0.25" min="0" placeholder="Ör. 2"></div>
+      <div class="fld cfwide"><label>Ne yapıldı?</label><input name="description" placeholder="Ör. Depo kurulum desteği, eğitim"></div>
+      <div class="fld cfwide"><label>Proje</label><select name="work_item_id"><option value="">— Ürünün projesi${p.work_item_id && itemById(p.work_item_id) ? ` (${rc(itemById(p.work_item_id))})` : ''}</option>${items.map((x) => `<option value="${x.id}">${rc(x)} · ${esc(x.title)}</option>`).join('')}</select></div>
+      ${cur !== 'TRY' ? `<div class="fld"><label>Kur (${cur})</label><input type="number" name="fx_rate" step="0.0001" placeholder="TCMB"></div>` : ''}
+      <div class="fld cfbtn"><label id="cfprev">&nbsp;</label><button type="button" class="btn" id="cfadd">${ico('plus')}Ekle</button></div>
+    </div>`}
+    <div class="tw" id="cflist" style="margin-top:12px"><div class="muted">Yükleniyor…</div></div>
+    <div class="form-actions"><span class="sp"></span><button type="button" class="btn o" data-close>Kapat</button></div>`, 820);
+  let changed = false;
+  const fin = close; const closeAll = () => { fin(); if (changed && after) after(); };
+  $$('[data-close]', f.parentNode).forEach((b) => (b.onclick = closeAll));
+  f.parentNode.onclick = (e) => { if (e.target === f.parentNode) closeAll(); };
+  const list = async () => {
+    const { data, error } = await sb.from('consultancy_logs').select('*').eq('product_id', p.id).order('work_date', { ascending: false });
+    if (error) { $('#cflist', f).innerHTML = `<div class="muted">${esc(trErr(error))}</div>`; return; }
+    const t = data.reduce((a, l) => { a.q += Number(l.quantity); a.amt += Number(l.amount || 0); a.tr += toTry(l.amount, l.currency, l.fx_rate) || 0; return a; }, { q: 0, amt: 0, tr: 0 });
+    $('#cflist', f).innerHTML = data.length ? `<table class="ctab"><thead><tr><th>Tarih</th><th class="r">Miktar</th><th>Açıklama</th><th>Proje</th><th class="r">Tutar</th>${cur !== 'TRY' ? '<th class="r">TL</th>' : ''}<th></th></tr></thead><tbody>${data.map((l) => { const w = itemById(l.work_item_id); return `<tr><td class="nw">${fD(l.work_date)}</td><td class="r nw">${Number(l.quantity).toLocaleString('tr-TR')} ${EFF_S[l.unit] || unit}</td><td>${esc(l.description || '—')}<br><small class="muted">${esc(pname(l.created_by))}</small></td><td>${w ? `<a class="code" href="#/kayit/${w.item_no}">${rc(w)}</a>` : '—'}</td><td class="r nw">${money(l.amount, l.currency)}<br><small class="muted">${money(l.unit_price, l.currency)} / ${EFF_S[l.unit] || unit}</small></td>${cur !== 'TRY' ? `<td class="r nw">${money(Math.round(toTry(l.amount, l.currency, l.fx_rate)))}<br><small class="muted">kur ${Number(l.fx_rate).toLocaleString('tr-TR')}</small></td>` : ''}<td><a class="alx" data-cdel="${l.id}" title="Sil">${ico('x')}</a></td></tr>`; }).join('')}</tbody>
+      <tfoot><tr><td><b>Toplam</b></td><td class="r nw"><b>${t.q.toLocaleString('tr-TR')} ${unit}</b></td><td colspan="2"></td><td class="r nw"><b>${money(Math.round(t.amt * 100) / 100, cur)}</b></td>${cur !== 'TRY' ? `<td class="r nw"><b>${money(Math.round(t.tr))}</b></td>` : ''}<td></td></tr></tfoot></table>`
+      : '<div class="empty" style="padding:14px">Henüz danışmanlık kullanımı girilmemiş.</div>';
+    $$('[data-cdel]', f).forEach((a) => (a.onclick = async () => {
+      if (!confirm('Bu danışmanlık kaydı silinsin mi?')) return;
+      const { error: e2 } = await sb.from('consultancy_logs').delete().eq('id', a.dataset.cdel);
+      if (e2) return toast(trErr(e2), true);
+      changed = true; toast('Silindi.'); list();
+    }));
+  };
+  if (p.consultancy_unit_price != null) {
+    const prev = () => { const q = num(f.quantity.value); const r = cur === 'TRY' ? 1 : num(f.fx_rate?.value); $('#cfprev', f).innerHTML = q > 0 ? `= ${money(Math.round(q * p.consultancy_unit_price * 100) / 100, cur)}${cur !== 'TRY' && r > 1 ? ` ≈ ${money(Math.round(q * p.consultancy_unit_price * r))}` : ''}` : '&nbsp;'; };
+    const fx = async () => { if (cur === 'TRY') return; try { const r = await getRate(cur, f.work_date.value); f.fx_rate.value = r.rate; prev(); } catch (e) { toast(e.message, true); } };
+    f.quantity.oninput = prev; f.fx_rate && (f.fx_rate.oninput = prev);
+    let fxT; f.work_date.oninput = f.work_date.onchange = () => { clearTimeout(fxT); fxT = setTimeout(fx, 250); }; fx();
+    $('#cfadd', f).onclick = async () => {
+      const q = num(f.quantity.value);
+      if (!(q > 0)) return toast(`Kaç ${unit} olduğunu girin.`, true);
+      if (!f.work_date.value) return toast('Tarih girin.', true);
+      const v = { product_id: p.id, work_date: f.work_date.value, quantity: q, description: f.description.value.trim() || null, work_item_id: f.work_item_id.value || null };
+      if (cur !== 'TRY') { const r = num(f.fx_rate.value); if (!(r > 1)) return toast('Döviz kurunu girin.', true); v.fx_rate = r; }
+      const b = $('#cfadd', f); b.disabled = true;
+      const { error } = await sb.from('consultancy_logs').insert(v);
+      b.disabled = false;
+      if (error) return toast(trErr(error), true);
+      changed = true; toast(`${q.toLocaleString('tr-TR')} ${unit} danışmanlık eklendi.`);
+      f.quantity.value = ''; f.description.value = ''; prev(); list(); f.quantity.focus();
+    };
+    f.onsubmit = (e) => { e.preventDefault(); $('#cfadd', f).click(); };
+  }
+  list();
+}
+
+function productTable(rows, o = {}) {
+  if (!rows.length) return `<div class="empty" style="padding:14px">${o.empty || 'Kayıtlı sistem / ürün yok.'}</div>`;
+  const t = rows.reduce((a, p) => { a.lic += toTry(p.license_cost, p.currency, p.fx_rate) || 0; a.ym += toTry(yearlyMaint(p), p.currency, p.fx_rate) || 0; return a; }, { lic: 0, ym: 0 });
+  return `<div class="tw"><table class="mtable"><thead><tr><th>Sistem / Ürün</th>${o.vendor !== false ? '<th>Tedarikçi</th>' : ''}<th>Alım</th><th>Lisans Bedeli</th><th>Bakım Bedeli</th><th>Danışmanlık</th><th>Garanti</th><th>Bakım Başlangıcı</th><th>Sonraki Bakım Faturası</th></tr></thead><tbody>
+  ${rows.map((p) => { const w = p.work_item_id && itemById(p.work_item_id); const nb = nextBill(p); const soon = nb && (dt(nb) - today()) / 864e5 <= 30; return `<tr data-prod="${p.id}"><td><b>${esc(p.name)}</b>${w && o.item !== false ? `<br><a class="code" href="#/kayit/${w.item_no}">${rc(w)}</a> <small class="muted">${esc(w.title)}</small>` : ''}</td>${o.vendor !== false ? `<td><a href="#/tedarikci/${p.vendor_id}">${esc(vendName(p.vendor_id))}</a></td>` : ''}<td>${fD(p.purchase_date)}</td><td>${amtH(p.license_cost, p.currency, p.fx_rate)}</td><td>${p.maintenance_cost != null ? `${amtH(p.maintenance_cost, p.currency, p.fx_rate)}<br><small class="muted">${MPER[p.maintenance_period]} fatura</small>${maintEq(p)}` : '—'}</td><td>${p.consultancy_unit_price != null ? `${money(p.consultancy_unit_price, p.consultancy_currency || p.currency)}<small class="muted"> / ${EFF_S[p.consultancy_unit]}</small>${(() => { const c = consSum(p); return c.q ? `<small class="meq">Kullanılan: ${c.q.toLocaleString('tr-TR')} ${EFF_S[p.consultancy_unit]}<br>${money(Math.round(c.tr))}</small>` : ''; })()}<button type="button" class="btn sm o cbtn" data-cons="${p.id}">${ico('clock')}Gün/Saat Gir</button>` : '—'}</td><td>${warH(p.warranty_end)}</td><td>${fD(p.maintenance_start)}</td><td class="${soon ? 'late' : ''}">${nb ? fD(nb) : '—'}</td></tr>`; }).join('')}
+  </tbody><tfoot><tr><td colspan="${o.vendor !== false ? 3 : 2}"><b>Toplam (TL karşılığı)</b></td><td><b>${money(Math.round(t.lic))}</b></td><td colspan="5"><b>${money(Math.round(t.ym))}</b> <span class="muted">/ yıl bakım</span></td></tr></tfoot></table></div>`;
+}
+function bindProducts(root, rows, after) {
+  $$('[data-prod]', root).forEach((tr) => (tr.onclick = (e) => { if (e.target.closest('a,button')) return; productForm(rows.find((p) => p.id === tr.dataset.prod), after); }));
+  $$('[data-cons]', root).forEach((b) => (b.onclick = (e) => { e.stopPropagation(); consultForm(rows.find((p) => p.id === b.dataset.cons), after); }));
+}
+
+// ---- cihaz formu (kalem kalem: marka, model, seri no, garanti, fiyat)
+function assetForm(d = {}, after) {
+  if (!S.me.is_active) return;
+  const ed = !!d.id;
+  const items = (S.items || []).filter((x) => OPEN(x) || x.id === d.work_item_id);
+  let added = 0;
+  const { f, close } = modal(`${mHead(ed ? 'edit' : 'device', ed ? 'Cihazı Düzenle' : 'Yeni Cihaz')}
+    <div class="grid2">
+      ${fSel('asset_type', 'Cihaz Türü', ASSET_T, d.asset_type || 'kamera', { req: true })}
+      ${fSel('status', 'Durum', ASSET_ST, d.status || 'stokta')}
+      ${fIn('brand', 'Marka', d.brand, { ph: 'Ör. Hikvision' })}${fIn('model', 'Model', d.model, { ph: 'Ör. DS-2CD2143G2' })}
+      ${fIn('serial_no', 'Seri No', d.serial_no, { req: true })}${fIn('asset_tag', 'Demirbaş No (varsa)', d.asset_tag)}
+      <div class="fld"><label>Bağlı Proje</label><select name="work_item_id"><option value="">— Yok</option>${items.map((x) => `<option value="${x.id}" ${x.id === d.work_item_id ? 'selected' : ''}>${rc(x)} · ${esc(x.title)}</option>`).join('')}</select></div>
+      <div class="fld"><label>Tedarikçi</label><select name="vendor_id"><option value="">— Yok</option>${S.vendors.filter((v) => v.is_active !== false || v.id === d.vendor_id).map((v) => `<option value="${v.id}" ${v.id === d.vendor_id ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select></div>
+      <div class="sub full">Alım, Fiyat ve Garanti</div>
+      ${fIn('purchase_date', 'Alım Tarihi', d.purchase_date || isoToday(), { type: 'date' })}
+      ${fIn('invoice_no', 'Fatura No', d.invoice_no)}
+      ${fIn('purchase_cost', 'Birim Fiyat', d.purchase_cost, { type: 'number', step: '0.01' })}
+      ${fxFields('', d.currency || 'TRY', d.currency && d.currency !== 'TRY' ? d.fx_rate : '')}
+      ${fIn('warranty_months', 'Garanti Süresi (ay)', d.warranty_months ?? '', { type: 'number', step: '1', ph: 'Ör. 24' })}
+      <div class="fld"><label>Garanti Bitişi</label><div class="ro" id="wend">—</div></div>
+      ${fTa('notes', 'Not / Konum', d.notes, { ph: 'Ör. Depo A giriş kapısı' })}
+    </div>
+    <p class="muted" id="acnt" style="font-size:12px;margin-top:8px">${ed ? '' : '“Kaydet ve Yenisini Ekle” ile aynı marka/model/fiyat bilgileri korunur; sadece seri numarasını değiştirip hızlıca çok sayıda cihaz girebilirsiniz.'}</p>
+    <div class="form-actions">${ed ? `<button type="button" class="btn ghost" id="adel">${ico('x')}Sil</button><button type="button" class="btn o sm" id="acc">${ico('money')}Masraf Merkezi</button><span class="sp"></span>` : ''}<button type="button" class="btn o" data-close>${ed ? 'Vazgeç' : 'Kapat'}</button>${ed ? '' : `<button type="button" class="btn o" id="again">${ico('plus')}Kaydet ve Yenisini Ekle</button>`}<button class="btn" type="submit">${ico('check')}Kaydet</button></div>`, 720);
+  const wend = () => { const pd = f.purchase_date.value, m = num(f.warranty_months.value); $('#wend', f).textContent = pd && m != null ? fD(addMonths(d.warranty_start || pd, m)) : '—'; };
+  f.purchase_date.addEventListener('input', wend); f.warranty_months.addEventListener('input', wend); wend();
+  bindFx(f, '', 'purchase_date');
+  const save = async (again) => {
+    const v = readForm(f).w;
+    if (!v.serial_no) { f.serial_no.focus(); return toast('Seri no zorunlu.', true); }
+    if (v.currency !== 'TRY' && !v.fx_rate) return toast('Döviz kuru girin (TCMB düğmesiyle getirebilirsiniz).', true);
+    if (v.warranty_months != null && ed && v.purchase_date !== d.purchase_date) v.warranty_start = v.purchase_date;
+    $$('.form-actions button', f).forEach((b) => (b.disabled = true));
+    const { error } = ed ? await sb.from('assets').update(v).eq('id', d.id) : await sb.from('assets').insert(v);
+    $$('.form-actions button', f).forEach((b) => (b.disabled = false));
+    if (error) return toast(trErr(error), true);
+    added++;
+    toast(`${ASSET_T[v.asset_type]} ${v.serial_no} kaydedildi.`);
+    if (again) { f.serial_no.value = ''; f.asset_tag.value = ''; $('#acnt', f).innerHTML = `<b>${added} cihaz eklendi.</b> Sıradaki cihazın seri numarasını girin.`; f.serial_no.focus(); return; }
+    close(); after && after();
+  };
+  f.onsubmit = (e) => { e.preventDefault(); save(false); };
+  $('#again', f) && ($('#again', f).onclick = () => save(true));
+  $$('[data-close]', f.parentElement).forEach((b) => b.addEventListener('click', () => added && after && after()));
+  $('#acc', f) && ($('#acc', f).onclick = async () => { const r = await loadCost((q) => q.eq('kind', 'cihaz').eq('source_id', d.id)).catch(() => []); overrideAlloc('cihaz', d.id, [d.brand, d.model, d.serial_no].filter(Boolean).join(' '), r.length ? Number(r[0].amount_try) : null, r.length && r[0].allocation_source !== 'ozel' ? r : [], after); });
+  $('#adel', f) && ($('#adel', f).onclick = async () => {
+    if (!confirm(`${d.brand || ''} ${d.model || ''} (${d.serial_no}) silinsin mi?`)) return;
+    const { error } = await sb.from('assets').delete().eq('id', d.id);
+    if (error) return toast(trErr(error), true);
+    toast('Cihaz silindi.'); close(); after && after();
+  });
+  (ed ? f.brand : f.serial_no).focus();
+}
+function assetTable(rows, o = {}) {
+  if (!rows.length) return `<div class="empty" style="padding:14px">${o.empty || 'Kayıtlı cihaz yok.'}</div>`;
+  const tot = rows.reduce((a, x) => a + (toTry(x.purchase_cost, x.currency, x.fx_rate) || 0), 0);
+  const soon = rows.filter((x) => { const l = warrantyLeft(x.warranty_end); return l != null && l >= 0 && l <= 60; }).length;
+  return `<div class="tw"><table class="mtable"><thead><tr><th>Tür</th><th>Marka / Model</th><th>Seri No</th>${o.item !== false ? '<th>Proje</th>' : ''}${o.vendor !== false ? '<th>Tedarikçi</th>' : ''}<th>Alım</th><th>Fiyat</th><th>Garanti</th><th>Durum</th></tr></thead><tbody>
+  ${rows.map((x) => { const w = x.work_item_id && itemById(x.work_item_id); return `<tr data-asset="${x.id}"><td>${esc(ASSET_T[x.asset_type] || x.asset_type)}</td><td><b>${esc(x.brand || '—')}</b> ${esc(x.model || '')}${x.notes ? `<br><small class="muted">${esc(x.notes)}</small>` : ''}</td><td class="code">${esc(x.serial_no)}${x.asset_tag ? `<br><small class="muted">Demirbaş: ${esc(x.asset_tag)}</small>` : ''}</td>${o.item !== false ? `<td>${w ? `<a class="code" href="#/kayit/${w.item_no}">${rc(w)}</a>` : '—'}</td>` : ''}${o.vendor !== false ? `<td>${x.vendor_id ? `<a href="#/tedarikci/${x.vendor_id}">${esc(vendName(x.vendor_id))}</a>` : '—'}</td>` : ''}<td>${fD(x.purchase_date)}</td><td>${amtH(x.purchase_cost, x.currency, x.fx_rate)}</td><td>${warH(x.warranty_end)}</td><td>${esc(ASSET_ST[x.status] || x.status)}</td></tr>`; }).join('')}
+  </tbody></table></div><p class="muted" style="font-size:12px;margin:8px 2px 0">${rows.length} cihaz · Toplam ${money(Math.round(tot))} (TL karşılığı)${soon ? ` · <span class="late">${soon} cihazın garantisi 60 gün içinde bitiyor</span>` : ''}</p>`;
+}
+function bindAssets(root, rows, after) {
+  $$('[data-asset]', root).forEach((tr) => (tr.onclick = (e) => { if (e.target.closest('a')) return; assetForm(rows.find((x) => x.id === tr.dataset.asset), after); }));
+}
+
+// ---- TEDARİKÇİLER
+async function viewVendors(main) {
+  await Promise.all([loadRefs(), loadItems()]);
+  const prods = await loadProducts();
+  const f = { q: '', pasif: false };
+  main.innerHTML = `
+  <div class="ph"><div><h1>Tedarikçiler</h1><p>Ünvan, VKN, iletişim bilgileri ve efor birim fiyatları. Talep ve isteklerde tedarikçi seçildiğinde bu fiyat otomatik gelir.</p></div><span class="sp"></span>
+    ${isManager() ? `<button class="btn" id="vnew">${ico('plus')}Yeni Tedarikçi</button>` : ''}</div>
+  <div class="filters"><input id="vq" placeholder="Ünvan, VKN veya telefon ara…"><label class="chk"><input type="checkbox" id="vp"> Pasifleri de göster</label></div>
+  <div class="card" style="padding:6px 10px" id="vl"></div>`;
+  const draw = () => {
+    const ql = f.q.toLocaleLowerCase('tr-TR');
+    const rows = S.vendors.filter((v) => (f.pasif || v.is_active !== false) && (!ql || [v.name, v.tax_no, v.phone].some((x) => (x || '').toLocaleLowerCase('tr-TR').includes(ql))));
+    $('#vl').innerHTML = rows.length ? `<div class="tw"><table class="mtable"><thead><tr><th>Ünvan</th><th>VKN</th><th>Telefon</th><th>Efor Birim Fiyatı</th><th>Sistem / Ürün</th><th>Yıllık Bakım (TL)</th><th>Durum</th></tr></thead><tbody>
+      ${rows.map((v) => { const ps = prods.filter((p) => p.vendor_id === v.id); const ym = ps.reduce((a, p) => a + (toTry(yearlyMaint(p), p.currency, p.fx_rate) || 0), 0); return `<tr data-v="${v.id}"><td><b>${esc(v.name)}</b>${v.contact ? `<br><small class="muted">${esc(v.contact)}</small>` : ''}</td><td class="code">${esc(v.tax_no || '—')}</td><td>${esc(v.phone || '—')}</td><td>${v.effort_unit_price != null ? `<b>${money(v.effort_unit_price, v.effort_currency)}</b> <small class="muted">/ ${EFF_S[v.effort_unit]}</small>` : '<span class="muted">Girilmemiş</span>'}</td><td>${ps.length}</td><td>${ym ? money(Math.round(ym)) : '—'}</td><td>${v.is_active === false ? '<span class="tag t-iptal">Pasif</span>' : '<span class="tag t-tamamlandi">Aktif</span>'}</td></tr>`; }).join('')}
+      </tbody></table></div>` : `<div class="empty">${S.vendors.length ? 'Aramaya uyan tedarikçi yok.' : 'Henüz tedarikçi yok.'}${isManager() && !S.vendors.length ? `<br><br><button class="btn" id="vnew2">${ico('plus')}İlk tedarikçiyi ekle</button>` : ''}</div>`;
+    $$('[data-v]', $('#vl')).forEach((tr) => (tr.onclick = () => (location.hash = '#/tedarikci/' + tr.dataset.v)));
+    $('#vnew2') && ($('#vnew2').onclick = () => vendorForm({}, (v) => (location.hash = '#/tedarikci/' + v.id)));
+  };
+  $('#vq').oninput = (e) => { f.q = e.target.value.trim(); draw(); };
+  $('#vp').onchange = (e) => { f.pasif = e.target.checked; draw(); };
+  $('#vnew') && ($('#vnew').onclick = () => vendorForm({}, (v) => (location.hash = '#/tedarikci/' + v.id)));
+  draw();
+}
+
+async function viewVendor(main, id) {
+  await Promise.all([loadRefs(), loadItems()]);
+  const v = S.vendors.find((x) => x.id === id);
+  if (!v) { main.innerHTML = '<div class="card empty">Tedarikçi bulunamadı.</div>'; return; }
+  const [prods, assets, crs] = await Promise.all([
+    loadProducts((q) => q.eq('vendor_id', id)),
+    loadAssets((q) => q.eq('vendor_id', id)),
+    sb.from('change_requests').select('*').eq('vendor_id', id).then((r) => r.data || []),
+  ]);
+  const reload = () => viewVendor(main, id);
+  const crRows = crs.map((c) => [c, itemById(c.work_item_id)]).filter((x) => x[1]);
+  const ln = (l, x) => `<div><label>${l}</label><b>${x || '—'}</b></div>`;
+  main.innerHTML = `
+  <div class="ph"><div><p class="crumb"><a href="#/tedarikciler">Tedarikçiler</a> › ${esc(v.name)}</p><h1>${esc(v.name)} ${v.is_active === false ? '<span class="tag t-iptal">Pasif</span>' : ''}</h1></div><span class="sp"></span>
+    ${isManager() ? `<button class="btn o" id="ved">${ico('edit')}Düzenle / Fiyat Güncelle</button>` : ''}</div>
+  <div class="card"><div class="vcard">
+    ${ln('VKN / TCKN', esc(v.tax_no))}${ln('Vergi Dairesi', esc(v.tax_office))}${ln('Telefon', esc(v.phone))}${ln('E-posta', v.email ? `<a href="mailto:${esc(v.email)}">${esc(v.email)}</a>` : '')}${ln('Yetkili', esc(v.contact))}
+    <div class="hl"><label>Efor Birim Fiyatı</label><b>${v.effort_unit_price != null ? `${money(v.effort_unit_price, v.effort_currency)} <small>/ ${EFF_U[v.effort_unit]}</small>` : '—'}</b></div>
+    <div class="wide"><label>Adres</label><b>${esc(v.address || '—')}</b></div>
+    ${v.notes ? `<div class="wide"><label>Notlar</label><b>${esc(v.notes)}</b></div>` : ''}
+  </div></div>
+  <div class="card" style="margin-top:14px" id="vprod"><div class="ch">${ico('key')}Bu Tedarikçiden Alınan Sistem / Ürünler <span class="sp"></span>${isManager() ? `<button class="btn sm" id="pnew">${ico('plus')}Sistem / Ürün Ekle</button>` : ''}</div>${productTable(prods, { vendor: false })}</div>
+  <div class="card" style="margin-top:14px" id="vast"><div class="ch">${ico('device')}Bu Tedarikçiden Alınan Cihazlar <span class="sp"></span><button class="btn sm" id="anew2">${ico('plus')}Cihaz Ekle</button></div>${assetTable(assets, { vendor: false })}</div>
+  <div class="card" style="margin-top:14px"><div class="ch">${ico('cr')}Bu Tedarikçiye Bağlı Talep ve İstekler</div>
+    ${crRows.length ? `<div class="tw"><table class="mtable"><thead><tr><th>No</th><th>Başlık</th><th>Durum</th><th>Efor</th><th>Birim Fiyat</th><th>Tahmini Maliyet</th><th>Gerçekleşen</th></tr></thead><tbody>${crRows.map(([c, w]) => `<tr data-no="${w.item_no}"><td class="code">${rc(w)}</td><td>${esc(w.title)}</td><td>${tagS(w.status)}</td><td>${c.estimated_effort_days != null ? c.estimated_effort_days.toLocaleString('tr-TR') + ' ' + EFF_S[c.effort_unit] : '—'}</td><td>${c.effort_unit_price != null ? money(c.effort_unit_price, c.currency) : '—'}</td><td>${amtH(c.estimated_cost, c.currency, c.fx_rate)}</td><td>${amtH(c.actual_cost, c.currency, c.fx_rate)}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty" style="padding:14px">Bu tedarikçi seçilmiş talep yok.</div>'}</div>`;
+  $('#ved') && ($('#ved').onclick = () => vendorForm(v, reload));
+  $('#pnew') && ($('#pnew').onclick = () => productForm({ vendor_id: id }, reload));
+  $('#anew2').onclick = () => assetForm({ vendor_id: id }, reload);
+  bindProducts($('#vprod'), prods, reload);
+  bindAssets($('#vast'), assets, reload);
+  bindRows(main);
+}
+
+// ---- SİSTEMLER VE LİSANSLAR
+async function viewProducts(main) {
+  await Promise.all([loadRefs(), loadItems()]);
+  const prods = await loadProducts();
+  const f = { q: '', v: '' };
+  const lic = prods.reduce((a, p) => a + (toTry(p.license_cost, p.currency, p.fx_rate) || 0), 0);
+  const ym = prods.reduce((a, p) => a + (toTry(yearlyMaint(p), p.currency, p.fx_rate) || 0), 0);
+  const in30 = prods.filter((p) => { const nb = nextBill(p); return nb && (dt(nb) - today()) / 864e5 <= 30; });
+  const wSoon = prods.filter((p) => { const l = warrantyLeft(p.warranty_end); return l != null && l >= 0 && l <= 60; });
+  main.innerHTML = `
+  <div class="ph"><div><h1>Sistemler ve Lisanslar</h1><p>Tedarikçilerden alınan sistem ve ürünler: lisans, bakım ve danışmanlık bedelleri. Garanti bitince bakım anlaşması otomatik başlar.</p></div><span class="sp"></span>
+    ${isManager() ? `<button class="btn" id="pnew">${ico('plus')}Yeni Sistem / Ürün</button>` : ''}</div>
+  <div class="kpis">
+    ${kpiH('', 'r', 'key', 'Kayıtlı Sistem / Ürün', prods.length, `<span class="muted" style="font-size:11.5px">${new Set(prods.map((p) => p.vendor_id)).size} tedarikçi</span>`)}
+    ${kpiH('', 'b', 'money', 'Toplam Lisans Bedeli', moneyK(lic), '<span class="muted" style="font-size:11.5px">TL karşılığı</span>')}
+    ${kpiH('', 'g', 'gear', 'Yıllık Bakım Yükü', moneyK(ym), '<span class="muted" style="font-size:11.5px">Tüm dönemler yıllığa çevrildi</span>')}
+    ${kpiH('', 'y', 'clock', '30 Gün İçinde Bakım Faturası', in30.length, wSoon.length ? `<span class="dn">${wSoon.length} garanti 60 gün içinde bitiyor</span>` : '<span class="up">Yakın garanti bitişi yok</span>')}
+  </div>
+  <div class="filters" style="margin-top:14px"><input id="pq" placeholder="Sistem / ürün ara…"><select id="pv"><option value="">Tedarikçi: Tümü</option>${opts(vendMap(), '')}</select></div>
+  <div class="card" id="pl"></div>`;
+  const draw = () => {
+    const ql = f.q.toLocaleLowerCase('tr-TR');
+    const rows = prods.filter((p) => (!f.v || p.vendor_id === f.v) && (!ql || (p.name + ' ' + (p.description || '')).toLocaleLowerCase('tr-TR').includes(ql)));
+    $('#pl').innerHTML = productTable(rows, { empty: prods.length ? 'Aramaya uyan kayıt yok.' : 'Henüz sistem / ürün girilmedi.' });
+    bindProducts($('#pl'), rows, () => viewProducts(main));
+  };
+  $('#pq').oninput = (e) => { f.q = e.target.value.trim(); draw(); };
+  $('#pv').onchange = (e) => { f.v = e.target.value; draw(); };
+  $('#pnew') && ($('#pnew').onclick = () => productForm({}, () => viewProducts(main)));
+  draw();
+}
+
+// ---- CİHAZLAR
+async function viewAssets(main) {
+  await Promise.all([loadRefs(), loadItems()]);
+  const all = await loadAssets();
+  const f = { q: '', t: '', w: '', g: '' };
+  const projs = [...new Set(all.map((x) => x.work_item_id).filter(Boolean))].map(itemById).filter(Boolean);
+  main.innerHTML = `
+  <div class="ph"><div><h1>Cihazlar</h1><p>Projelerde alınan cihazlar kalem kalem: marka, model, seri no, fiyat ve garanti.</p></div><span class="sp"></span>
+    <button class="btn o" id="xcsv">${ico('doc')}Excel'e Aktar</button><button class="btn" id="anew">${ico('plus')}Yeni Cihaz</button></div>
+  <div class="filters"><input id="xq" placeholder="Marka, model veya seri no ara…">
+    <select id="xt"><option value="">Tür: Tümü</option>${opts(ASSET_T, '')}</select>
+    <select id="xw"><option value="">Proje: Tümü</option>${projs.map((w) => `<option value="${w.id}">${rc(w)} · ${esc(w.title)}</option>`).join('')}</select>
+    <select id="xg"><option value="">Garanti: Tümü</option><option value="var">Garantisi devam eden</option><option value="yakin">60 gün içinde bitecek</option><option value="bitti">Garantisi bitmiş</option></select></div>
+  <div class="card" id="xl"></div>`;
+  let shown = [];
+  const draw = () => {
+    const ql = f.q.toLocaleLowerCase('tr-TR');
+    shown = all.filter((x) => (!f.t || x.asset_type === f.t) && (!f.w || x.work_item_id === f.w) && (!ql || [x.brand, x.model, x.serial_no, x.asset_tag, x.notes].some((y) => (y || '').toLocaleLowerCase('tr-TR').includes(ql))) && (() => { const l = warrantyLeft(x.warranty_end); return !f.g || (f.g === 'var' ? l != null && l >= 0 : f.g === 'yakin' ? l != null && l >= 0 && l <= 60 : l != null && l < 0); })());
+    $('#xl').innerHTML = assetTable(shown, { empty: all.length ? 'Filtrelere uyan cihaz yok.' : 'Henüz cihaz girilmedi.' });
+    bindAssets($('#xl'), shown, () => viewAssets(main));
+  };
+  $('#xq').oninput = (e) => { f.q = e.target.value.trim(); draw(); };
+  $('#xt').onchange = (e) => { f.t = e.target.value; draw(); };
+  $('#xw').onchange = (e) => { f.w = e.target.value; draw(); };
+  $('#xg').onchange = (e) => { f.g = e.target.value; draw(); };
+  $('#anew').onclick = () => assetForm({}, () => viewAssets(main));
+  $('#xcsv').onclick = () => {
+    const cols = [['Tür', (x) => ASSET_T[x.asset_type]], ['Marka', (x) => x.brand], ['Model', (x) => x.model], ['Seri No', (x) => x.serial_no], ['Demirbaş No', (x) => x.asset_tag], ['Proje', (x) => { const w = itemById(x.work_item_id); return w ? rc(w) + ' ' + w.title : ''; }], ['Tedarikçi', (x) => (x.vendor_id ? vendName(x.vendor_id) : '')], ['Alım Tarihi', (x) => fD(x.purchase_date)], ['Fatura No', (x) => x.invoice_no], ['Fiyat', (x) => x.purchase_cost], ['Para Birimi', (x) => x.currency], ['Kur', (x) => x.fx_rate], ['TL Karşılığı', (x) => toTry(x.purchase_cost, x.currency, x.fx_rate)], ['Garanti (ay)', (x) => x.warranty_months], ['Garanti Bitişi', (x) => fD(x.warranty_end)], ['Durum', (x) => ASSET_ST[x.status]], ['Not', (x) => x.notes]];
+    const qq = (v) => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+    const csv = '﻿' + [cols.map((c) => qq(c[0])).join(';'), ...shown.map((x) => cols.map((c) => qq(c[1](x))).join(';'))].join('\r\n');
+    const el = document.createElement('a'); el.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })); el.download = `Cihazlar ${new Date().toLocaleDateString('tr-TR')}.csv`; el.click();
+  };
+  draw();
+}
+
+// ---------------------------------------------------------------- TALEP KALEMLERİ ve ÜRÜN KATALOĞU
+const catLabel = (c) => [c.name, [c.brand, c.model].filter(Boolean).join(' ')].filter(Boolean).join(' · ');
+const catById = (id) => S.catalog.find((c) => c.id === id);
+async function loadCatalog() {
+  const [r, fx] = await Promise.all([
+    sb.from('catalog_items').select('*, catalog_prices(*)').order('name'),
+    sb.from('fx_rates').select('currency,forex_selling,rate_date').order('rate_date', { ascending: false }).limit(60),
+  ]);
+  if (!r.error) S.catalog = (r.data || []).map((c) => ({ ...c, catalog_prices: (c.catalog_prices || []).sort((a, b) => String(b.price_date).localeCompare(String(a.price_date)) || String(b.updated_at).localeCompare(String(a.updated_at))) }));
+  S.lastFx = {}; (fx.data || []).forEach((x) => { if (!S.lastFx[x.currency]) S.lastFx[x.currency] = Number(x.forex_selling); });
+  return S.catalog;
+}
+// fiyat yardımcıları
+const ACQ = { satin: 'Satın alma', kira_aylik: 'Kiralık – aylık', kira_yillik: 'Kiralık – yıllık' };
+const acqKey = (x) => (x.acquisition === 'kira' ? (x.rent_period === 'yillik' ? 'kira_yillik' : 'kira_aylik') : 'satin');
+const setAcq = (x, k) => { if (k === 'satin') { x.acquisition = 'satin'; x.rent_period = null; x.rent_term = null; } else { x.acquisition = 'kira'; x.rent_period = k === 'kira_yillik' ? 'yillik' : 'aylik'; x.rent_term = x.rent_term || (x.rent_period === 'yillik' ? 1 : 12); } };
+const perS = (x) => (x.acquisition === 'kira' ? (x.rent_period === 'yillik' ? '/ yıl' : '/ ay') : '');
+const lineMult = (x) => (x.acquisition === 'kira' ? Number(x.rent_term) || 0 : 1);
+const pTry = (p) => (p.currency === 'TRY' ? Number(p.unit_price) : S.lastFx?.[p.currency] ? Number(p.unit_price) * S.lastFx[p.currency] : null);
+const priceFor = (c, vendorId, key) => (c?.catalog_prices || []).find((p) => (p.vendor_id || null) === (vendorId || null) && (!key || acqKey(p) === key));
+const vnOr = (id) => (id ? vendName(id) : 'Tedarikçi belirtilmemiş');
+const lineDesc = (n) => `${Number(n.quantity).toLocaleString('tr-TR')} × ${n.description} @ ${money(n.unit_price, n.currency)}${n.acquisition === 'kira' ? ` ${n.rent_period === 'yillik' ? '/ yıl' : '/ ay'} · ${n.rent_term} ${n.rent_period === 'yillik' ? 'yıl' : 'ay'} kiralık` : ''}${n.vendor_id ? ' · ' + vendName(n.vendor_id) : ''}`;
+
+function catalogForm(d = {}, after) {
+  const ed = !!d.id;
+  const P = (d.catalog_prices || []).map((p) => ({ ...p, key: acqKey(p), unit_price: Number(p.unit_price) }));
+  if (!ed && !P.length) P.push({ vendor_id: d.vendor_id || '', key: 'satin', unit_price: null, currency: 'TRY' });
+  const vends = S.vendors.filter((v) => v.is_active !== false || P.some((p) => p.vendor_id === v.id));
+  const { f, close } = modal(`${mHead(ed ? 'edit' : 'plus', ed ? 'Ürünü Düzenle' : 'Yeni Ürün (Katalog)')}
+    <div class="grid2">
+      ${fSel('kind', 'Ürün Türü', CAT_KIND, d.kind || 'donanim', { req: true })}
+      ${fIn('unit', 'Birim', d.unit || 'adet', { ph: 'adet, kullanıcı, yıl…' })}
+      ${fIn('name', 'Ürün Adı', d.name, { req: true, full: true, ph: 'Ör. IP Kamera / Office 365 E3 Lisansı' })}
+      ${fIn('brand', 'Marka', d.brand)}${fIn('model', 'Model / Sürüm', d.model)}
+      ${ed ? `<div class="fld full"><label class="chk"><input type="checkbox" name="is_active" ${d.is_active !== false ? 'checked' : ''}> Aktif (taleplerde seçilebilsin)</label></div>` : ''}
+    </div>
+    <div class="csub" style="margin-top:14px">Tedarikçi Fiyatları <small class="muted" style="font-weight:500">aynı ürün farklı tedarikçilerden farklı para birimiyle alınabilir</small></div>
+    <div class="tw"><table class="altab cptab"><thead><tr><th>Tedarikçi</th><th style="width:150px">Edinim Şekli</th><th style="width:120px">Birim Fiyat</th><th style="width:96px">Para Birimi</th><th style="width:110px" class="r">≈ TL</th><th style="width:30px"></th></tr></thead><tbody id="cpr"></tbody></table></div>
+    <div class="row" style="margin-top:6px"><button type="button" class="btn sm o" id="cpadd">${ico('plus')}Tedarikçi Fiyatı Ekle</button></div>
+    <div class="form-actions">${ed && isManager() ? `<button type="button" class="btn ghost" id="cdel">${ico('x')}Sil</button><span class="sp"></span>` : ''}<button type="button" class="btn o" data-close>Vazgeç</button><button class="btn" type="submit">${ico('check')}Kaydet</button></div>`, 760);
+  const del = [];
+  const draw = () => {
+    $('#cpr', f).innerHTML = P.length ? P.map((p, i) => `<tr data-i="${i}">
+      <td><select class="cpv"><option value="">— Belirtilmemiş</option>${vends.map((v) => `<option value="${v.id}" ${v.id === p.vendor_id ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select>${p.price_date ? `<small class="muted">${fD(p.price_date)}</small>` : ''}</td>
+      <td><select class="cpa">${opts(ACQ, p.key)}</select></td>
+      <td><input class="cpp" type="number" min="0" step="0.01" value="${p.unit_price ?? ''}"></td>
+      <td><select class="cpc">${opts(CUR, p.currency || 'TRY')}</select></td>
+      <td class="r cpt">${p.unit_price != null && pTry(p) != null ? money(Math.round(pTry(p))) : '—'}</td>
+      <td><a class="alx" title="Kaldır">${ico('x')}</a></td></tr>`).join('') : '<tr><td colspan="6" class="muted" style="padding:8px">Henüz fiyat yok.</td></tr>';
+    $$('#cpr tr[data-i]', f).forEach((tr) => {
+      const p = P[+tr.dataset.i];
+      $('.cpv', tr).onchange = (e) => { p.vendor_id = e.target.value; const v = S.vendors.find((x) => x.id === p.vendor_id); if (v && p.unit_price == null && v.effort_currency) { p.currency = v.effort_currency; draw(); } };
+      $('.cpa', tr).onchange = (e) => (p.key = e.target.value);
+      $('.cpp', tr).oninput = (e) => { p.unit_price = num(e.target.value); $('.cpt', tr).textContent = p.unit_price != null && pTry(p) != null ? money(Math.round(pTry(p))) : '—'; };
+      $('.cpc', tr).onchange = (e) => { p.currency = e.target.value; draw(); };
+      $('.alx', tr).onclick = () => { if (p.id) del.push(p.id); P.splice(+tr.dataset.i, 1); draw(); };
+    });
+  };
+  $('#cpadd', f).onclick = () => { P.push({ vendor_id: '', key: P[0]?.key || 'satin', unit_price: null, currency: 'TRY' }); draw(); $$('.cpv', f).pop()?.focus(); };
+  draw();
+  f.name.focus();
+  $('#cdel', f) && ($('#cdel', f).onclick = async () => {
+    if (!confirm(`"${d.name}" katalogdan silinsin mi? (Eski taleplerdeki kalemler korunur.)`)) return;
+    const { error } = await sb.from('catalog_items').delete().eq('id', d.id); if (error) return toast(trErr(error), true);
+    await loadCatalog(); toast('Silindi.'); close(); after && after();
+  });
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const v = readForm(f).w;
+    if (!v.name) return toast('Ürün adı zorunlu.', true);
+    const rows = P.filter((p) => p.unit_price != null);
+    if (P.some((p) => p.unit_price == null && p.vendor_id)) return toast('Tedarikçi seçilen satırlarda birim fiyat girin (ya da satırı kaldırın).', true);
+    const seen = new Set();
+    for (const p of rows) { const k = (p.vendor_id || '-') + p.key; if (seen.has(k)) return toast(`${vnOr(p.vendor_id)} için aynı edinim şekliyle iki fiyat girilmiş.`, true); seen.add(k); }
+    const btn = $('button[type=submit]', f); btn.disabled = true;
+    const r = ed ? await sb.from('catalog_items').update(v).eq('id', d.id).select().single() : await sb.from('catalog_items').insert(v).select().single();
+    if (r.error) { btn.disabled = false; return toast(/catalog_items_uq/.test(r.error.message) ? 'Bu ürün katalogda zaten var; listeden seçin.' : trErr(r.error), true); }
+    const cid = r.data.id;
+    try {
+      if (del.length) { const { error } = await sb.from('catalog_prices').delete().in('id', del); if (error) throw error; }
+      for (const p of rows) {
+        const x = { acquisition: 'satin', rent_period: null }; setAcq(x, p.key);
+        const row = { catalog_item_id: cid, vendor_id: p.vendor_id || null, acquisition: x.acquisition, rent_period: x.rent_period, unit_price: p.unit_price, currency: p.currency || 'TRY' };
+        if (p.id) {
+          const o = (d.catalog_prices || []).find((y) => y.id === p.id);
+          if (o && Number(o.unit_price) === p.unit_price && o.currency === row.currency && (o.vendor_id || null) === row.vendor_id && acqKey(o) === p.key) continue;
+          if (!o || Number(o.unit_price) !== p.unit_price || o.currency !== row.currency) row.price_date = isoToday();
+          const { error } = await sb.from('catalog_prices').update(row).eq('id', p.id); if (error) throw error;
+        } else { const { error } = await sb.from('catalog_prices').insert(row); if (error) throw error; }
+      }
+    } catch (err) { btn.disabled = false; await loadCatalog(); return toast(/catalog_prices_uq/.test(err.message) ? 'Aynı tedarikçi ve edinim şekli için iki fiyat girilmiş.' : trErr(err), true); }
+    await loadCatalog(); toast(ed ? 'Ürün güncellendi.' : `${v.name} kataloğa eklendi.`); close(); after && after(catById(cid));
+  };
+}
+
+// donanım / lisans talebinde kalem kalem ürün girişi (tedarikçi, satın alma veya kiralama)
+function linesEditor(host, kind, init, dis) {
+  const L = init.map((x) => ({ ...x, vendor_id: x.vendor_id || null, quantity: Number(x.quantity), unit_price: Number(x.unit_price), fx_rate: x.fx_rate == null ? null : Number(x.fx_rate), rent_term: x.rent_term == null ? null : Number(x.rent_term) }));
+  const rateOf = (x) => (x.currency === 'TRY' ? 1 : Number(x.fx_rate) > 1 ? Number(x.fx_rate) : null);
+  const lineTry = (x) => { const r = rateOf(x); return r == null ? null : (Number(x.quantity) || 0) * (Number(x.unit_price) || 0) * lineMult(x) * r; };
+  const fmtTry = (v) => (v == null ? '<span class="late">kur girin</span>' : money(Math.round(v * 100) / 100));
+  const hint = (x) => {
+    const c = catById(x.catalog_item_id); if (!c) return '';
+    const p = priceFor(c, x.vendor_id, acqKey(x));
+    let h = '';
+    if (!p) h = x.unit_price != null ? `<span class="lnew">${esc(vnOr(x.vendor_id))} için ilk fiyat · kaydedince kataloğa eklenir</span>` : '';
+    else if (Number(p.unit_price) === Number(x.unit_price) && p.currency === x.currency) h = `Kayıtlı fiyat · ${fD(p.price_date)}`;
+    else h = `<span class="late">Kayıtlı: ${money(p.unit_price, p.currency)} ${perS(p)} → kaydedince güncellenir</span>`;
+    // daha uygun tedarikçi var mı?
+    const mine = x.unit_price != null && rateOf(x) ? Number(x.unit_price) * rateOf(x) : null;
+    const alt = (c.catalog_prices || []).filter((q) => acqKey(q) === acqKey(x) && (q.vendor_id || null) !== (x.vendor_id || null) && pTry(q) != null).sort((a, b) => pTry(a) - pTry(b))[0];
+    if (alt && mine != null && pTry(alt) < mine - 0.5) h += `<br><span class="lalt">Daha uygun: ${esc(vnOr(alt.vendor_id))} ${money(alt.unit_price, alt.currency)}${alt.currency !== 'TRY' ? ` ≈ ${money(Math.round(pTry(alt)))}` : ''}</span>`;
+    return h;
+  };
+  const foot = () => {
+    const t = L.reduce((a, x) => a + (lineTry(x) || 0), 0), miss = L.some((x) => lineTry(x) == null);
+    const rent = L.filter((x) => x.acquisition === 'kira' && rateOf(x));
+    const monthly = rent.reduce((a, x) => a + x.quantity * x.unit_price * rateOf(x) / (x.rent_period === 'yillik' ? 12 : 1), 0);
+    $('.ltot', host).innerHTML = `Toplam: <b>${money(Math.round(t * 100) / 100)}</b>${miss ? ' <span class="late">(eksik kur var)</span>' : ''} <span class="muted">(TL karşılığı · talebin tahmini maliyeti)</span>${rent.length ? `<br><small class="muted">Kiralık kalemler: aylık ≈ ${money(Math.round(monthly))} · yıllık ≈ ${money(Math.round(monthly * 12))}</small>` : ''}`;
+  };
+  const fetchRate = async (i) => { const x = L[i]; if (!x || x.currency === 'TRY') return; x.rate_note = 'TCMB kuru alınıyor…'; draw(); try { const r = await getRate(x.currency, null); x.fx_rate = Number(Number(r.rate).toFixed(4)); x.rate_note = `TCMB ${fD(r.rate_date)}`; } catch (e) { x.rate_note = e.message; } draw(); };
+  const applyPrice = (i, p) => { const x = L[i]; const cur0 = x.currency; Object.assign(x, { unit_price: Number(p.unit_price), currency: p.currency }); setAcq(x, acqKey(p)); if (x.currency === 'TRY') { x.fx_rate = 1; x.rate_note = ''; } else if (cur0 !== x.currency || !(Number(x.fx_rate) > 1)) { x.fx_rate = null; x.rate_note = ''; } draw(); if (x.currency !== 'TRY' && !(Number(x.fx_rate) > 1)) fetchRate(i); };
+  const vendOpts = (x) => {
+    const c = catById(x.catalog_item_id), withP = c ? [...new Set((c.catalog_prices || []).map((p) => p.vendor_id || ''))] : [];
+    const pl = (vid) => { const p = priceFor(c, vid || null, acqKey(x)) || priceFor(c, vid || null); return p ? ` · ${money(p.unit_price, p.currency)}${p.acquisition === 'kira' ? (p.rent_period === 'yillik' ? '/yıl' : '/ay') : ''}` : ''; };
+    const others = S.vendors.filter((v) => (v.is_active !== false || v.id === x.vendor_id) && !withP.includes(v.id));
+    return `<option value="">— Belirtilmemiş${c && withP.includes('') ? pl('') : ''}</option>`
+      + (withP.filter(Boolean).length ? `<optgroup label="Fiyatı kayıtlı">${withP.filter(Boolean).map((vid) => `<option value="${vid}" ${vid === x.vendor_id ? 'selected' : ''}>${esc(vendName(vid))}${pl(vid)}</option>`).join('')}</optgroup>` : '')
+      + (others.length ? `<optgroup label="${c ? 'Diğer tedarikçiler' : 'Tedarikçiler'}">${others.map((v) => `<option value="${v.id}" ${v.id === x.vendor_id ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</optgroup>` : '');
+  };
+  const draw = () => {
+    const cats = S.catalog.filter((c) => c.kind === kind && (c.is_active !== false || L.some((x) => x.catalog_item_id === c.id)));
+    if (dis) {
+      host.innerHTML = L.length ? `<div class="tw"><table class="ltab"><thead><tr><th>Ürün</th><th>Tedarikçi</th><th>Şekil</th><th>Adet</th><th>Birim Fiyat</th><th>Kur</th><th>TL Karşılığı</th></tr></thead><tbody>${L.map((x) => `<tr><td>${esc(x.description)}</td><td>${x.vendor_id ? esc(vendName(x.vendor_id)) : '<span class="muted">—</span>'}</td><td>${ACQ[acqKey(x)]}${x.acquisition === 'kira' ? ` · ${x.rent_term} ${x.rent_period === 'yillik' ? 'yıl' : 'ay'}` : ''}</td><td>${x.quantity.toLocaleString('tr-TR')}</td><td>${money(x.unit_price, x.currency)} ${perS(x)}</td><td>${x.currency === 'TRY' ? '—' : Number(x.fx_rate).toLocaleString('tr-TR', { maximumFractionDigits: 4 })}</td><td>${fmtTry(lineTry(x))}</td></tr>`).join('')}</tbody></table></div><div class="ltot"></div>` : '<div class="muted">Kalem yok.</div>';
+      if (L.length) foot();
+      return;
+    }
+    host.innerHTML = `<div class="tw"><table class="ltab"><thead><tr><th>${CAT_KIND[kind]} Ürünü</th><th>Tedarikçi</th><th>Şekil</th><th>Adet</th><th>Birim Fiyat</th><th>Para Birimi</th><th>Kur (1 birim = ₺)</th><th>TL Karşılığı</th><th style="width:34px"></th></tr></thead><tbody>
+      ${L.map((x, i) => `<tr data-i="${i}">
+        <td><select class="lc"><option value="">— Ürün seçin</option>${cats.map((c) => `<option value="${c.id}" ${c.id === x.catalog_item_id ? 'selected' : ''}>${esc(catLabel(c))}${(c.catalog_prices || []).length > 1 ? ` · ${new Set(c.catalog_prices.map((p) => p.vendor_id || '')).size} tedarikçi` : ''}</option>`).join('')}<option value="__new">＋ Listede yok, yeni ürün ekle…</option></select>${!x.catalog_item_id && x.description ? `<small class="muted">${esc(x.description)}</small>` : ''}</td>
+        <td><select class="lv">${vendOpts(x)}</select></td>
+        <td><select class="la">${opts(ACQ, acqKey(x))}</select>${x.acquisition === 'kira' ? `<div class="lterm"><input class="ln" type="number" min="1" step="1" value="${x.rent_term ?? ''}"><span>${x.rent_period === 'yillik' ? 'yıl' : 'ay'}</span></div>` : ''}</td>
+        <td><input class="lq" type="number" min="0" step="1" value="${x.quantity}"></td>
+        <td><input class="lp" type="number" min="0" step="0.01" value="${x.unit_price ?? ''}">${x.acquisition === 'kira' ? `<small>${x.rent_period === 'yillik' ? 'yıllık' : 'aylık'} kira bedeli</small>` : ''}</td>
+        <td><select class="lcur">${opts(CUR, x.currency || 'TRY')}</select></td>
+        <td>${x.currency === 'TRY' ? '<span class="muted">—</span>' : `<div class="lterm"><input class="lr" type="number" step="0.0001" min="0" value="${x.fx_rate || ''}" placeholder="kur"><button type="button" class="btn sm o lrb" title="TCMB kurunu getir">TCMB</button></div><small class="${Number(x.fx_rate) > 1 ? 'muted' : 'late'}">${esc(x.rate_note || (Number(x.fx_rate) > 1 ? '' : 'kur girilmeli'))}</small>`}</td>
+        <td class="lt">${fmtTry(lineTry(x))}</td>
+        <td><button type="button" class="iconbtn lx" title="Kalemi sil">${ico('x')}</button></td></tr>
+        <tr class="lhr${hint(x) ? '' : ' hide'}" data-h="${i}"><td></td><td colspan="7"><small class="lh">${hint(x)}</small></td><td></td></tr>`).join('') || `<tr><td colspan="9" class="muted" style="padding:12px">Henüz kalem yok. “Kalem Ekle” ile ${CAT_KIND[kind].toLocaleLowerCase('tr-TR')} ürünlerini ekleyin.</td></tr>`}
+      </tbody></table></div>
+      <div class="lbar"><button type="button" class="btn sm o ladd">${ico('plus')}Kalem Ekle</button><span class="sp"></span><div class="ltot"></div></div>`;
+    foot();
+    $('.ladd', host).onclick = () => { L.push({ catalog_item_id: null, vendor_id: null, description: '', quantity: 1, unit_price: null, currency: 'TRY', fx_rate: 1, acquisition: 'satin', rent_period: null, rent_term: null }); draw(); $$('.lc', host).pop()?.focus(); };
+    $$('tr[data-i]', host).forEach((tr) => {
+      const i = Number(tr.dataset.i), x = L[i];
+      const upd = () => { tr.querySelector('.lt').innerHTML = fmtTry(lineTry(x)); const hr = $(`tr[data-h="${i}"]`, host), h = hint(x); hr.querySelector('.lh').innerHTML = h; hr.classList.toggle('hide', !h); foot(); };
+      const fromCat = (c) => {
+        Object.assign(x, { catalog_item_id: c.id, description: catLabel(c), rate_note: '' });
+        // seçili tedarikçinin fiyatı, yoksa en son girilen fiyat
+        const p = (x.vendor_id && (priceFor(c, x.vendor_id, acqKey(x)) || priceFor(c, x.vendor_id))) || (c.catalog_prices || [])[0];
+        if (p) { x.vendor_id = p.vendor_id || null; applyPrice(i, p); } else { x.unit_price = null; draw(); }
+      };
+      $('.lc', tr).onchange = (e) => {
+        const v = e.target.value;
+        if (v === '__new') { e.target.value = x.catalog_item_id || ''; return catalogForm({ kind, vendor_id: x.vendor_id || '' }, fromCat); }
+        const c = catById(v);
+        if (!c) { x.catalog_item_id = null; return draw(); }
+        fromCat(c);
+      };
+      $('.lv', tr).onchange = (e) => {
+        x.vendor_id = e.target.value || null;
+        const c = catById(x.catalog_item_id), p = c && (priceFor(c, x.vendor_id, acqKey(x)) || priceFor(c, x.vendor_id));
+        if (p) applyPrice(i, p); else { const v = S.vendors.find((y) => y.id === x.vendor_id); if (v && x.unit_price == null && v.effort_currency && v.effort_currency !== x.currency) { x.currency = v.effort_currency; x.fx_rate = x.currency === 'TRY' ? 1 : null; draw(); if (x.currency !== 'TRY') fetchRate(i); } else draw(); }
+      };
+      $('.la', tr).onchange = (e) => { setAcq(x, e.target.value); const c = catById(x.catalog_item_id), p = c && priceFor(c, x.vendor_id, e.target.value); if (p) applyPrice(i, p); else draw(); };
+      $('.ln', tr) && ($('.ln', tr).oninput = (e) => { x.rent_term = num(e.target.value); upd(); });
+      $('.lq', tr).oninput = (e) => { x.quantity = num(e.target.value); upd(); };
+      $('.lp', tr).oninput = (e) => { x.unit_price = num(e.target.value); upd(); };
+      $('.lcur', tr).onchange = (e) => { x.currency = e.target.value; x.rate_note = ''; if (x.currency === 'TRY') { x.fx_rate = 1; draw(); } else { x.fx_rate = null; fetchRate(i); } };
+      $('.lr', tr) && ($('.lr', tr).oninput = (e) => { x.fx_rate = num(e.target.value); x.rate_note = 'elle girildi'; upd(); });
+      $('.lrb', tr) && ($('.lrb', tr).onclick = () => fetchRate(i));
+      $('.lx', tr).onclick = () => { L.splice(i, 1); draw(); };
+    });
+  };
+  draw();
+  if (!dis) L.forEach((x, i) => { if (x.currency !== 'TRY' && !(Number(x.fx_rate) > 1)) fetchRate(i); });
+  return {
+    get: () => L,
+    setKind(k) { if (k !== kind && k !== 'gelistirme') { kind = k; if (L.some((x) => x.catalog_item_id && catById(x.catalog_item_id)?.kind !== k)) toast('Not: mevcut kalemler önceki türün ürünleri; gerekirse değiştirin.'); draw(); } },
+    check() {
+      for (const [n, x] of L.entries()) {
+        if (!x.catalog_item_id && !x.description) return `${n + 1}. kalemde ürün seçin.`;
+        if (!(x.quantity > 0)) return `${n + 1}. kalemde adet girin.`;
+        if (x.unit_price == null || x.unit_price < 0) return `${n + 1}. kalemde birim fiyat girin.`;
+        if (x.acquisition === 'kira' && !(x.rent_term >= 1)) return `${n + 1}. kalemde kira süresini girin.`;
+        if (x.currency !== 'TRY' && !(Number(x.fx_rate) > 1)) return `${n + 1}. kalem ${x.currency} cinsinden: döviz kurunu girin (TCMB düğmesiyle getirebilirsiniz).`;
+      }
+      return null;
+    },
+  };
+}
+async function saveLines(wid, kind, ed, orig = []) {
+  if (!ed) return;
+  const L = kind === 'gelistirme' ? [] : ed.get();
+  const keep = new Set(L.filter((x) => x.id).map((x) => x.id));
+  const del = orig.filter((o) => !keep.has(o.id)).map((o) => o.id);
+  if (del.length) { const { error } = await sb.from('request_lines').delete().in('id', del); if (error) throw error; }
+  const keys = ['catalog_item_id', 'vendor_id', 'description', 'quantity', 'unit_price', 'currency', 'fx_rate', 'sort_order', 'acquisition', 'rent_period', 'rent_term'];
+  for (const [i, x] of L.entries()) {
+    const row = { work_item_id: wid, catalog_item_id: x.catalog_item_id || null, vendor_id: x.vendor_id || null, description: x.description || catLabel(catById(x.catalog_item_id) || {}), quantity: x.quantity, unit_price: x.unit_price, currency: x.currency || 'TRY', fx_rate: x.currency === 'TRY' ? 1 : x.fx_rate, sort_order: i, acquisition: x.acquisition || 'satin', rent_period: x.acquisition === 'kira' ? x.rent_period : null, rent_term: x.acquisition === 'kira' ? x.rent_term : null };
+    if (x.id) {
+      const o = orig.find((y) => y.id === x.id);
+      if (o && keys.every((k) => String(o[k] ?? '') === String(row[k] ?? '') || (o[k] != null && row[k] != null && Number(o[k]) === Number(row[k])))) continue;
+      const { error } = await sb.from('request_lines').update(row).eq('id', x.id); if (error) throw error;
+    } else { const { error } = await sb.from('request_lines').insert(row); if (error) throw error; }
+  }
+  await loadCatalog();
+}
+// talep formu: tür seçimine göre efor bölümü ya da ürün kalemleri
+function bindCr(form, lines, dis) {
+  const kEls = $$('input[name="cr.request_kind"]', form);
+  if (!kEls.length) return null;
+  const cur = () => (kEls.find((r) => r.checked) || {}).value || 'gelistirme';
+  const ed = linesEditor($('#crlines', form), cur() === 'gelistirme' ? 'donanim' : cur(), lines || [], dis);
+  const apply = () => { const k = cur(); $('.kgel', form).style.display = k === 'gelistirme' ? '' : 'none'; $('.klines', form).style.display = k === 'gelistirme' ? 'none' : ''; ed.setKind(k); };
+  kEls.forEach((r) => (r.onchange = apply));
+  apply();
+  if (!dis) bindCrCost(form);
+  return ed;
+}
+
+// ---- ÜRÜN KATALOĞU
+async function viewCatalog(main) {
+  await Promise.all([loadRefs(), loadCatalog()]);
+  const f = { q: '', k: '', v: '' };
+  main.innerHTML = `
+  <div class="ph"><div><h1>Ürün Kataloğu</h1><p>Donanım ve lisans ürünleri ile tedarikçi bazında fiyatları. Talepte bir tedarikçinin fiyatı değiştirilirse yalnızca o tedarikçinin fiyatı güncellenir.</p></div><span class="sp"></span><button class="btn" id="cnew">${ico('plus')}Yeni Ürün</button></div>
+  <div class="filters"><input id="cq" placeholder="Ürün, marka veya model ara…"><select id="ck"><option value="">Tür: Tümü</option>${opts(CAT_KIND, '')}</select><select id="cv"><option value="">Tedarikçi: Tümü</option>${S.vendors.map((v) => `<option value="${v.id}">${esc(v.name)}</option>`).join('')}</select></div>
+  <div class="card" style="padding:6px 10px" id="cl"></div>
+  <p class="muted" style="font-size:12px;margin-top:8px">≈ TL değerleri karşılaştırma içindir; en son kaydedilen TCMB kuruyla hesaplanır.</p>`;
+  const draw = () => {
+    if (!$('#cl')) return;
+    const ql = f.q.toLocaleLowerCase('tr-TR');
+    const rows = S.catalog.filter((c) => (!f.k || c.kind === f.k) && (!f.v || (c.catalog_prices || []).some((p) => p.vendor_id === f.v)) && (!ql || catLabel(c).toLocaleLowerCase('tr-TR').includes(ql)));
+    $('#cl').innerHTML = rows.length ? `<div class="tw"><table class="mtable"><thead><tr><th>Ürün</th><th>Tür</th><th>Tedarikçi Fiyatları</th><th>Durum</th></tr></thead><tbody>${rows.map((c) => {
+      const ps = c.catalog_prices || [];
+      const best = {}; ps.forEach((p) => { const k = acqKey(p), t = pTry(p); if (t != null && (best[k] == null || t < best[k])) best[k] = t; });
+      const multi = (k) => ps.filter((p) => acqKey(p) === k).length > 1;
+      return `<tr data-c="${c.id}"><td><b>${esc(c.name)}</b>${c.brand || c.model ? `<br><small class="muted">${esc([c.brand, c.model].filter(Boolean).join(' '))}</small>` : ''}</td><td>${CAT_KIND[c.kind]}</td>
+        <td>${ps.length ? `<table class="cpl">${ps.map((p) => { const t = pTry(p), k = acqKey(p); return `<tr class="${f.v && p.vendor_id !== f.v ? 'dim' : ''}"><td>${esc(vnOr(p.vendor_id))}</td><td class="r nw"><b>${money(p.unit_price, p.currency)}</b> <small class="muted">/ ${esc(c.unit)}${p.acquisition === 'kira' ? (p.rent_period === 'yillik' ? ' / yıl' : ' / ay') : ''}</small></td><td class="r nw muted">${p.currency !== 'TRY' && t != null ? '≈ ' + money(Math.round(t)) : ''}</td><td class="nw">${multi(k) && t != null && t === best[k] ? '<span class="tag t-tamamlandi">en uygun</span>' : ''}${p.acquisition === 'kira' ? '<span class="tag t-yapilacak">kiralık</span>' : ''}</td><td class="nw muted"><small>${fD(p.price_date)}</small></td></tr>`; }).join('')}</table>` : '<span class="muted">Fiyat yok</span>'}</td>
+        <td>${c.is_active === false ? '<span class="tag t-iptal">Pasif</span>' : '<span class="tag t-tamamlandi">Aktif</span>'}</td></tr>`;
+    }).join('')}</tbody></table></div>` : `<div class="empty">${S.catalog.length ? 'Aramaya uyan ürün yok.' : 'Katalog boş. Ürünleri buradan ya da talep açarken “yeni ürün ekle” ile ekleyebilirsiniz.'}</div>`;
+    $$('#cl tr[data-c]').forEach((tr) => (tr.onclick = () => catalogForm(catById(tr.dataset.c), draw)));
+  };
+  $('#cq').oninput = (e) => { f.q = e.target.value.trim(); draw(); };
+  $('#ck').onchange = (e) => { f.k = e.target.value; draw(); };
+  $('#cv').onchange = (e) => { f.v = e.target.value; draw(); };
+  $('#cnew').onclick = () => catalogForm({}, draw);
+  draw();
+}
+
+// ---------------------------------------------------------------- ZAMAN PLANI (proje ve aksiyonların zaman çizelgesi)
+async function viewPlan(main, q) {
+  await Promise.all([loadItems(), loadActions().catch(() => {})]);
+  const st = JSON.parse(sessionStorage.getItem('ssy_plan') || '{}');
+  const P = { months: st.months || 6, off: st.off ?? -1, tur: st.tur || 'plan', kisi: st.kisi || '', acts: st.acts ?? true, done: st.done ?? false };
+  const save = () => sessionStorage.setItem('ssy_plan', JSON.stringify(P));
+  main.innerHTML = `
+  <div class="ph"><div><h1>Zaman Planı</h1><p>Projelerin başlangıç–bitiş çubukları ve aksiyonların son tarihleri. Bitiş tarihi girilmemiş kayıtlar, başlangıçtan itibaren soluklaşan çubukla gösterilir. Kırmızı çizgi bugünü gösterir.</p></div></div>
+  <div class="filters">
+    <div class="seg" id="gm">${[[3, '3 Ay'], [6, '6 Ay'], [12, '12 Ay']].map(([m, l]) => `<a data-m="${m}">${l}</a>`).join('')}</div>
+    <div class="seg"><a id="gp" title="Geri">‹</a><a id="gt">Bugün</a><a id="gn" title="İleri">›</a></div>
+    <select id="gtur"><option value="plan">Projeler ve Planlar</option><option value="cr">Talep ve İstekler</option><option value="hepsi">Tüm kayıtlar</option></select>
+    <select id="gk"><option value="">Sorumlu: Herkes</option>${opts(activeProfiles(), P.kisi)}</select>
+    <label class="chk"><input type="checkbox" id="ga" ${P.acts ? 'checked' : ''}> Aksiyonlar</label>
+    <label class="chk"><input type="checkbox" id="gd" ${P.done ? 'checked' : ''}> Tamamlananlar</label>
+    <span class="sp"></span>
+    <div class="glegend"><span><i class="gb g-on"></i>Devam</span><span><i class="gb g-late"></i>Gecikmiş</span><span><i class="gb g-blk"></i>Tıkalı</span><span><i class="gb g-done"></i>Tamamlandı</span><span><i class="gb g-on g-open"></i>Bitişi belirsiz</span><span><i class="gd-ic"></i>Aksiyon son tarihi</span></div>
+  </div>
+  <div class="card gantt-card"><div class="gantt" id="gantt"></div></div>`;
+  $('#gtur').value = P.tur;
+  const draw = () => {
+    save();
+    $$('#gm a').forEach((a) => a.classList.toggle('on', Number(a.dataset.m) === P.months));
+    const t0 = today();
+    const s = new Date(t0.getFullYear(), t0.getMonth() + P.off, 1), e = new Date(s.getFullYear(), s.getMonth() + P.months, 1);
+    const span = e - s, pos = (d) => ((d - s) / span) * 100, clamp = (v) => Math.max(0, Math.min(100, v));
+    const types = P.tur === 'plan' ? PLAN_TYPES : P.tur === 'cr' ? ['cr'] : Object.keys(TYPES);
+    const items = S.items.filter((w) => types.includes(w.item_type) && (P.done || w.status !== 'tamamlandi') && w.status !== 'iptal' && (!P.kisi || w.owner_id === P.kisi || (w.work_assignees || []).some((a) => a.user_id === P.kisi) || S.actions.some((a) => a.work_item_id === w.id && a.assignee_id === P.kisi && a.status === 'acik')));
+    const startOf = (w) => dt(w.start_date) || dt(new Date(w.created_at).toDateString());
+    const endOf = (w) => dt(w.due_date);
+    const shown = items.filter((w) => (endOf(w) ? startOf(w) < e && endOf(w) >= s || (OPEN(w) && endOf(w) < s) : true));
+    // ay ve hafta başlıkları
+    const months = []; for (let d = new Date(s); d < e; d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) months.push(new Date(d));
+    const head = months.map((m) => { const l = pos(m), r = pos(new Date(m.getFullYear(), m.getMonth() + 1, 1)); return `<div class="gmo" style="left:${l}%;width:${r - l}%">${m.toLocaleDateString('tr-TR', { month: P.months > 6 ? 'short' : 'long', year: m.getMonth() === 0 || +m === +months[0] ? 'numeric' : undefined })}</div>`; }).join('');
+    const grid = months.map((m) => `<i class="gl" style="left:${pos(m)}%"></i>`).join('') + (t0 >= s && t0 < e ? `<i class="gtoday" style="left:${pos(t0)}%" title="Bugün ${fD(isoToday())}"></i>` : '');
+    const cls = (w) => (w.status === 'tamamlandi' ? 'g-done' : w.is_blocked ? 'g-blk' : isLate(w) ? 'g-late' : 'g-on');
+    const rows = treeOrder(shown).map(([w, dep]) => {
+      const open = !endOf(w), a = startOf(w), b = open ? e : new Date(+endOf(w) + 864e5);
+      const l = clamp(pos(a)), r = clamp(pos(b)), off = b <= s ? 'left' : a >= e ? 'right' : '';
+      const sLbl = fD(w.start_date || w.created_at) + (w.start_date ? '' : ' (kayıt tarihi)');
+      const tip = `${rc(w)} · ${w.title}\n${open ? `Başlangıç ${sLbl} · bitiş tarihi girilmemiş` : `${fD(w.start_date || w.created_at)} → ${fD(w.due_date)}`}\nSorumlu: ${pname(w.owner_id)} · ${STATUS[w.status]}${w.is_blocked ? ' · Tıkalı' : ''}`;
+      const acts = P.acts ? S.actions.filter((x) => x.work_item_id === w.id && (P.done || x.status === 'acik') && x.due_date && (!P.kisi || x.assignee_id === P.kisi || w.owner_id === P.kisi)) : [];
+      const dia = acts.map((x) => { const d = dt(x.due_date); if (d < s || d >= e) return ''; return `<i class="gdia ${x.status !== 'acik' ? 'done' : actLate(x) ? 'late' : ''}" style="left:${pos(d) + 50 / ((e - s) / 864e5)}%" title="${esc(`${x.ref_code || 'AKS'} · ${x.title}\nSon tarih: ${fD(x.due_date)} · ${pname(x.assignee_id)}`)}"></i>`; }).join('');
+      return `<div class="grow ${dep ? 'gsub' : ''}" data-no="${w.item_no}"><div class="gname" title="${esc(tip)}"><span class="gc code" style="padding-left:${12 + dep * 12}px">${dep ? '<i class="gsa">└</i>' : ''}${rc(w)}</span><span class="gt">${esc(w.title)}${acts.filter((x) => x.status === 'acik').length ? `<em class="gac" title="Açık aksiyon">${acts.filter((x) => x.status === 'acik').length}</em>` : ''}</span><span class="gp">${esc(pname(w.owner_id))}</span><span class="gdt ${w.start_date ? '' : 'muted'}">${fD(w.start_date || w.created_at)}</span><span class="gdt ${!w.due_date ? 'muted' : isLate(w) ? 'late' : ''}">${w.due_date ? fD(w.due_date) : '—'}</span></div>
+        <div class="gtrack">${grid}${off ? `<span class="goff ${off}">${off === 'left' ? '◂ ' + fD(w.due_date) + (isLate(w) ? ' · gecikmiş' : '') : fD(w.start_date || w.created_at) + ' ▸'}</span>` : `<div class="gbar ${cls(w)}${open ? ' g-open' : ''}" style="left:${l}%;width:${Math.max(r - l, 0.6)}%" title="${esc(tip)}"><span>${open ? `${a >= s ? '' : '◂ '}Başl. ${fD(w.start_date || w.created_at)} · bitiş yok` : esc(w.title)}</span></div>`}${dia}</div></div>`;
+    }).join('');
+    const pacts = P.acts ? S.actions.filter((x) => !x.work_item_id && x.due_date && (P.done || x.status === 'acik') && (!P.kisi || x.assignee_id === P.kisi)) : [];
+    const prow = pacts.length ? `<div class="grow"><div class="gname"><span class="gc muted">—</span><span class="gt">Kişisel aksiyonlar<em class="gac">${pacts.length}</em></span><span class="gp"></span><span class="gdt"></span><span class="gdt"></span></div><div class="gtrack">${grid}${pacts.map((x) => { const d = dt(x.due_date); return d < s || d >= e ? '' : `<i class="gdia ${x.status !== 'acik' ? 'done' : actLate(x) ? 'late' : ''}" style="left:${pos(d)}%" title="${esc(`${x.ref_code} · ${x.title}\nSon tarih: ${fD(x.due_date)} · ${pname(x.assignee_id)}`)}"></i>`; }).join('')}</div></div>` : '';
+    $('#gantt').innerHTML = `<div class="ghead"><div class="gname gh"><span class="gc">No</span><span>Kayıt</span><span class="gp">Sorumlu</span><span class="gdt">Başlangıç</span><span class="gdt">Bitiş</span></div><div class="gtrack gh">${head}</div></div>${rows || prow ? rows + prow : `<div class="empty">Bu aralıkta gösterilecek kayıt yok.</div>`}`;
+    $$('#gantt .grow[data-no]').forEach((r) => (r.onclick = () => (location.hash = '#/kayit/' + r.dataset.no)));
+  };
+  $$('#gm a').forEach((a) => (a.onclick = () => { P.months = Number(a.dataset.m); draw(); }));
+  $('#gp').onclick = () => { P.off -= 1; draw(); };
+  $('#gn').onclick = () => { P.off += 1; draw(); };
+  $('#gt').onclick = () => { P.off = -1; draw(); };
+  $('#gtur').onchange = (e) => { P.tur = e.target.value; draw(); };
+  $('#gk').onchange = (e) => { P.kisi = e.target.value; draw(); };
+  $('#ga').onchange = (e) => { P.acts = e.target.checked; draw(); };
+  $('#gd').onchange = (e) => { P.done = e.target.checked; draw(); };
+  draw();
+}
+
+// ---------------------------------------------------------------- MASRAF MERKEZLERİ ve MALİYET RAPORLARI
+const CCAT = { donanim: 'Donanım', kira: 'Donanım kiralama', lisans: 'Lisans', gelistirme: 'Geliştirme', danismanlik: 'Danışmanlık', cihaz: 'Cihaz', bakim: 'Bakım' };
+const CPH = { planlanan: 'Planlanan', gerceklesen: 'Gerçekleşen', yillik: 'Yıllık bakım' };
+const ASRC = { ozel: 'Özel dağılım', urun: 'Ürünün dağılımı', kayit: 'Kayıt dağılımı' };
+async function loadCC() {
+  const [a, b, m] = await Promise.all([sb.from('cost_centers').select('*').order('code'), sb.from('cost_projects').select('*').order('code'), sb.from('cost_center_projects').select('cost_center_id,project_id')]);
+  S.ccs = a.error ? [] : a.data || []; S.ccReady = !a.error;
+  S.cps = b.error ? [] : b.data || [];
+  S.ccMap = {}; S.cpMap = {}; (m.data || []).forEach((x) => { (S.ccMap[x.cost_center_id] ||= []).push(x.project_id); (S.cpMap[x.project_id] ||= []).push(x.cost_center_id); });
+  return S.ccs;
+}
+const ccById = (id) => (S.ccs || []).find((c) => c.id === id);
+const cpById = (id) => (S.cps || []).find((c) => c.id === id);
+// aynı adı taşıyan masraf yerlerini üst birimle ayırt et
+const ccDup = (c) => (S.ccs || []).some((x) => x.id !== c.id && x.name === c.name);
+const ccName = (c) => `${c.code} · ${c.name}${ccDup(c) && (c.umbrella_name || c.profit_center_name) ? ` (${c.umbrella_name || c.profit_center_name})` : ''}`;
+const ccL = (id) => { const c = ccById(id); return c ? ccName(c) : 'Tanımsız'; };
+const cpL = (id) => { const p = cpById(id); return p ? `${p.code} · ${p.name}` : ''; };
+const ccProjects = (ccId) => (S.ccMap?.[ccId] || []).map(cpById).filter(Boolean).sort((a, b) => a.code.localeCompare(b.code));
+// rapor kırılımları
+const DIMS = {
+  my: ['Masraf Yeri', (r) => r.cost_center_id ? ['my' + r.cost_center_id, ccL(r.cost_center_id)] : null],
+  mm: ['Mali Merkez', (r) => { const c = ccById(r.cost_center_id); return c && c.fin_center_code ? ['mm' + c.fin_center_code, `${c.fin_center_code} · ${c.fin_center_name || ''}`] : c ? ['mm-', 'Mali merkez girilmemiş'] : null; }],
+  km: ['Kâr Merkezi', (r) => { const c = ccById(r.cost_center_id); return c && c.profit_center_code ? ['km' + c.profit_center_code, `${c.profit_center_code} · ${c.profit_center_name || ''}`] : c ? ['km-', 'Kâr merkezi girilmemiş'] : null; }],
+  ac: ['Ana Çatı', (r) => { const pj = cpById(r.cost_project_id), c = ccById(r.cost_center_id), code = pj?.umbrella_code || c?.umbrella_code, nm = pj?.umbrella_code ? pj.umbrella_name : c?.umbrella_name; return code ? ['ac' + code, `${code} · ${nm || ''}`] : c ? ['ac-', 'Ana çatı yok'] : null; }],
+  pyi: ['PYI Proje', (r) => r.cost_project_id ? ['py' + r.cost_project_id, cpL(r.cost_project_id)] : r.cost_center_id ? ['py-', 'PYI seçilmemiş'] : null],
+  gl: ['Kebir Hesap', (r) => { const c = ccById(r.cost_center_id); return c && c.gl_account ? ['gl' + c.gl_account, `${c.gl_account}`] : c ? ['gl-', 'Kebir girilmemiş'] : null; }],
+};
+const ccOptions = (sel, keep) => {
+  const g = {}; (S.ccs || []).filter((c) => c.is_active || c.id === keep).forEach((c) => (g[c.umbrella_name || c.fin_center_name || 'Diğer'] ||= []).push(c));
+  return Object.keys(g).sort((a, b) => a.localeCompare(b, 'tr')).map((k) => `<optgroup label="${esc(k)}">${g[k].map((c) => `<option value="${c.id}" ${c.id === sel ? 'selected' : ''}>${esc(ccName(c))}${c.is_active ? '' : ' (pasif)'}</option>`).join('')}</optgroup>`).join('');
+};
+const allocTxt = (r, short) => { const c = ccById(r.cost_center_id); const a = short ? esc(c?.code || '?') : esc(ccL(r.cost_center_id)); const pj = cpById(r.cost_project_id); return a + (pj ? ` / ${esc(short ? pj.code : cpL(pj.id))}` : ''); };
+const subtreeIds = (id) => { const out = [id]; for (let i = 0; i < out.length; i++) (S.items || []).filter((x) => x.parent_id === out[i]).forEach((x) => out.push(x.id)); return out; };
+const rootOf = (id) => { let w = itemById(id), n = 0; while (w && w.parent_id && itemById(w.parent_id) && n++ < 20) w = itemById(w.parent_id); return w; };
+const loadCost = async (f) => { let q = sb.from('cost_report').select('*'); if (f) q = f(q); const { data, error } = await q; if (error) throw error; return data || []; };
+const sumPh = (rows) => rows.reduce((a, r) => { a[r.phase] = (a[r.phase] || 0) + Number(r.allocated_try || 0); return a; }, { planlanan: 0, gerceklesen: 0, yillik: 0 });
+const mny = (v) => (v ? money(Math.round(v)) : '<span class="muted">—</span>');
+const phCells = (s) => `<td class="r">${mny(s.planlanan)}</td><td class="r">${mny(s.gerceklesen)}</td><td class="r">${mny(s.yillik)}</td>`;
+const phHead = '<th class="r">Planlanan<br><small>talepler</small></th><th class="r">Gerçekleşen<br><small>satın alınan</small></th><th class="r">Yıllık Bakım<br><small>her yıl</small></th>';
+const csvDl = (name, cols, rows) => {
+  const qq = (v) => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+  const csv = '﻿' + [cols.map((c) => qq(c[0])).join(';'), ...rows.map((r) => cols.map((c) => qq(c[1](r))).join(';'))].join('\r\n');
+  const el = document.createElement('a'); el.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })); el.download = `${name} ${new Date().toLocaleDateString('tr-TR')}.csv`; el.click();
+};
+const numTR = (v) => (v == null ? '' : String(Math.round(Number(v) * 100) / 100).replace('.', ','));
+
+// bir kaydın geçerli dağılımı: kendisi ya da en yakın üst kaydı
+async function itemAlloc(w) {
+  const chain = []; let p = w; while (p && chain.length < 20) { chain.push(p); p = itemById(p.parent_id); }
+  const { data } = await sb.from('cost_allocations').select('*').eq('target', 'kayit').in('target_id', chain.map((x) => x.id));
+  for (const x of chain) { const rows = (data || []).filter((a) => a.target_id === x.id); if (rows.length) return { from: x, rows }; }
+  return { from: null, rows: [] };
+}
+
+// dağılım penceresi
+function allocForm(o) {
+  if (!(S.ccs || []).length) return toast(isManager() ? 'Önce “Masraf Merkezleri” sayfasından masraf yerlerini tanımlayın.' : 'Henüz masraf yeri tanımlanmamış. Yöneticinize başvurun.', true);
+  let rows = (o.rows && o.rows.length ? o.rows : o.inherited || []).map((r) => ({ cc: r.cost_center_id, pj: r.cost_project_id || '', p: Number(r.percent) }));
+  if (!rows.length) rows = [{ cc: '', pj: '', p: 100 }];
+  const { f, close } = modal(`${mHead('money', 'Masraf Merkezi Dağılımı')}
+    <p class="almeta">${esc(o.title)}${o.amount ? ` · <b>${money(Math.round(o.amount))}</b>` : ''}</p>
+    ${o.note ? `<p class="alnote">${o.note}</p>` : ''}
+    <div class="tw"><table class="altab"><thead><tr><th>Masraf Yeri</th><th>PYI Proje <small class="muted">(isteğe bağlı)</small></th><th style="width:86px">Oran (%)</th>${o.amount ? '<th class="r" style="width:120px">Tutar</th>' : ''}<th style="width:30px"></th></tr></thead><tbody id="alr"></tbody></table></div>
+    <div class="row" style="margin-top:8px;gap:6px"><button type="button" class="btn sm o" id="aladd">${ico('plus')}Satır Ekle</button><button type="button" class="btn sm o" id="aleq">Eşit Dağıt</button><span class="sp"></span><b id="altot" class="altot"></b></div>
+    <div class="form-actions">${o.clearLabel ? `<button type="button" class="btn ghost" id="alclr">${o.clearLabel}</button><span class="sp"></span>` : ''}<button type="button" class="btn o" data-close>Vazgeç</button><button class="btn" type="submit">${ico('check')}Kaydet</button></div>`, 860);
+  const tot = () => { const t = Math.round(rows.reduce((a, r) => a + r.p, 0) * 100) / 100; const el = $('#altot', f); el.textContent = `Toplam: %${t.toLocaleString('tr-TR')}`; el.classList.toggle('bad', Math.abs(t - 100) > 0.01); };
+  const draw = () => {
+    $('#alr', f).innerHTML = rows.map((r, i) => { const pjs = r.cc ? ccProjects(r.cc) : []; return `<tr data-i="${i}"><td><select class="alc"><option value="">— Masraf yeri seçin</option>${ccOptions(r.cc, r.cc)}</select></td><td><select class="alpj" ${r.cc && pjs.length ? '' : 'disabled'}><option value="">${!r.cc ? '— Önce masraf yeri' : pjs.length ? '— PYI seçilmedi' : 'Bu masraf yerine bağlı PYI yok'}</option>${pjs.map((pj) => `<option value="${pj.id}" ${pj.id === r.pj ? 'selected' : ''}>${esc(pj.code)} · ${esc(pj.name)}</option>`).join('')}</select></td><td><input class="alp" type="number" step="0.01" min="0" max="100" value="${r.p}"></td>${o.amount ? `<td class="alm r">${money(Math.round(o.amount * r.p / 100))}</td>` : ''}<td>${rows.length > 1 ? `<a class="alx" title="Kaldır">${ico('x')}</a>` : ''}</td></tr>`; }).join('');
+    tot();
+    $$('#alr tr', f).forEach((tr) => {
+      const i = +tr.dataset.i;
+      $('.alc', tr).onchange = (e) => { rows[i].cc = e.target.value; const pjs = rows[i].cc ? ccProjects(rows[i].cc) : []; rows[i].pj = pjs.length === 1 ? pjs[0].id : ''; draw(); };
+      $('.alpj', tr).onchange = (e) => { rows[i].pj = e.target.value; };
+      $('.alp', tr).oninput = (e) => { rows[i].p = Number(e.target.value) || 0; if (o.amount) $('.alm', tr).textContent = money(Math.round(o.amount * rows[i].p / 100)); tot(); };
+      $('.alx', tr) && ($('.alx', tr).onclick = () => { rows.splice(i, 1); draw(); });
+    });
+  };
+  $('#aladd', f).onclick = () => { const left = Math.max(0, Math.round((100 - rows.reduce((a, r) => a + r.p, 0)) * 100) / 100); rows.push({ cc: '', pj: '', p: left }); draw(); };
+  $('#aleq', f).onclick = () => { const n = rows.length, b = Math.floor(10000 / n) / 100; rows.forEach((r, i) => (r.p = i === n - 1 ? Math.round((100 - b * (n - 1)) * 100) / 100 : b)); draw(); };
+  const save = async (list) => {
+    const { error } = await sb.rpc('set_cost_allocation', { p_target: o.target, p_target_id: o.id, p_rows: list });
+    if (error) return toast(trErr(error), true);
+    toast(list.length ? 'Masraf merkezi dağılımı kaydedildi.' : 'Özel dağılım kaldırıldı.'); close(); o.after && o.after();
+  };
+  $('#alclr', f) && ($('#alclr', f).onclick = () => { if (confirm(o.clearConfirm || 'Dağılım kaldırılsın mı?')) save([]); });
+  f.onsubmit = (e) => {
+    e.preventDefault();
+    if (rows.some((r) => !r.cc)) return toast('Her satırda masraf yeri seçin.', true);
+    if (new Set(rows.map((r) => r.cc + '|' + r.pj)).size !== rows.length) return toast('Aynı masraf yeri ve PYI iki kez seçilmiş.', true);
+    if (rows.some((r) => !(r.p > 0))) return toast('Oranlar 0’dan büyük olmalı.', true);
+    const t = rows.reduce((a, r) => a + r.p, 0);
+    if (Math.abs(t - 100) > 0.01) return toast(`Oranların toplamı %100 olmalı (şu an %${(Math.round(t * 100) / 100).toLocaleString('tr-TR')}).`, true);
+    save(rows.map((r) => ({ cost_center_id: r.cc, cost_project_id: r.pj || null, percent: r.p })));
+  };
+  draw();
+}
+// kalem / ürün / cihaz için özel dağılım penceresi
+async function overrideAlloc(kind, id, title, amount, inheritedParts, after) {
+  const { data } = await sb.from('cost_allocations').select('*').eq('target', kind).eq('target_id', id);
+  const own = data || [];
+  allocForm({ target: kind, id, title, amount, rows: own, inherited: (inheritedParts || []).filter((r) => r.cost_center_id).map((r) => ({ cost_center_id: r.cost_center_id, cost_project_id: r.cost_project_id, percent: r.percent })),
+    note: own.length ? 'Bu kaleme özel bir dağılım tanımlı.' : 'Şu an bağlı olduğu kaydın dağılımını kullanıyor. Burada değiştirirseniz yalnızca bu kalem için özel dağılım oluşur.',
+    clearLabel: own.length ? 'Özel dağılımı kaldır' : '', clearConfirm: 'Özel dağılım kaldırılsın mı? Kalem, bağlı olduğu kaydın dağılımını kullanır.', after });
+}
+
+// kayıt detayındaki “Maliyet ve Masraf Merkezi” kartı
+async function costCard(box, w, edit) {
+  if (!S.ccReady) await loadCC();
+  const ids = subtreeIds(w.id);
+  const [al, rows] = await Promise.all([itemAlloc(w), loadCost((q) => q.in('item_id', ids)).catch(() => null)]);
+  if (!box.isConnected) return;
+  if (rows === null) { box.innerHTML = '<div class="ch">' + ico('money') + 'Maliyet ve Masraf Merkezi</div><div class="muted">Maliyet bilgisi yüklenemedi.</div>'; return; }
+  const can = edit || isManager();
+  const own = al.from && al.from.id === w.id;
+  const reload = () => costCard(box, w, edit);
+  const alH = al.rows.length
+    ? `<table class="ctab"><tbody>${[...al.rows].sort((a, b) => b.percent - a.percent).map((r) => `<tr><td>${allocTxt(r)}</td><td class="r"><b>%${Number(r.percent).toLocaleString('tr-TR')}</b></td></tr>`).join('')}</tbody></table>
+       <small class="muted">${own ? 'Bu kayda tanımlı.' : `Üst kayıttan devralındı: <a class="code" href="#/kayit/${al.from.item_no}">${rc(al.from)}</a> ${esc(al.from.title)}`}${ids.length > 1 ? ' Kendi dağılımı olmayan alt kayıtlar da bunu kullanır.' : ''}</small>`
+    : `<div class="ccwarn">${ico('warn')}<span>Masraf yeri tanımlanmamış. Bu kayda bağlı bedeller raporlarda “Tanımsız” görünür.</span></div>`;
+  const cats = Object.keys(CCAT).map((k) => [k, sumPh(rows.filter((r) => r.category === k))]).filter(([, s]) => s.planlanan || s.gerceklesen || s.yillik);
+  const tot = sumPh(rows);
+  const byCC = {}; rows.forEach((r) => (byCC[r.cost_center_id || '-'] ||= []).push(r));
+  const ccKeys = Object.keys(byCC).sort((a, b) => (a === '-') - (b === '-') || ccL(a).localeCompare(ccL(b), 'tr'));
+  const srcs = {}; rows.forEach((r) => (srcs[r.kind + r.source_id + r.phase] ||= { ...r, parts: [] }).parts.push(r));
+  const list = Object.values(srcs).sort((a, b) => (a.item_id === w.id ? 0 : 1) - (b.item_id === w.id ? 0 : 1) || String(a.cost_date || '').localeCompare(String(b.cost_date || '')));
+  box.innerHTML = `<div class="ch">${ico('money')}Maliyet ve Masraf Merkezi${ids.length > 1 ? ' <span class="muted" style="font-weight:500;font-size:12px">· bu kayıt ve alt kayıtları</span>' : ''}<span class="sp"></span><a class="btn sm o" href="#/maliyetler">${ico('chart')}Maliyet Raporu</a></div>
+    <div class="cgrid">
+      <div><div class="csub">Masraf Yeri / PYI Dağılımı ${can ? `<button type="button" class="btn sm o" id="cced">${ico('edit')}${own ? 'Düzenle' : 'Dağılım Tanımla'}</button>` : ''}</div>${alH}</div>
+      <div><div class="csub">Maliyet Özeti</div>${rows.length ? `<table class="ctab"><thead><tr><th>Kategori</th>${phHead}</tr></thead><tbody>${cats.map(([k, s]) => `<tr><td>${CCAT[k]}</td>${phCells(s)}</tr>`).join('')}</tbody><tfoot><tr><td><b>Toplam</b></td><td class="r"><b>${mny(tot.planlanan)}</b></td><td class="r"><b>${mny(tot.gerceklesen)}</b></td><td class="r"><b>${mny(tot.yillik)}</b></td></tr></tfoot></table>` : '<div class="muted">Henüz bedel girilmemiş.</div>'}</div>
+    </div>
+    ${rows.length ? `<div class="csub" style="margin-top:16px">Masraf Yerine Göre</div>
+    <div class="tw"><table class="ctab"><thead><tr><th>Masraf Yeri</th>${phHead}</tr></thead><tbody>${ccKeys.map((k) => `<tr class="${k === '-' ? 'ccund' : ''}"><td>${esc(ccL(k === '-' ? null : k))}</td>${phCells(sumPh(byCC[k]))}</tr>`).join('')}</tbody></table></div>
+    <div class="csub" style="margin-top:16px">Bedel Kalemleri</div>
+    <div class="tw"><table class="ctab"><thead><tr>${ids.length > 1 ? '<th>Kayıt</th>' : ''}<th>Kalem</th><th>Kategori</th><th>Aşama</th><th class="r">Tutar</th><th>Dağılım</th><th></th></tr></thead><tbody>${list.map((r) => {
+      const it = itemById(r.item_id), ed = ['kalem', 'urun', 'cihaz'].includes(r.kind) && (isManager() || (it && canEdit(it)));
+      const dist = r.parts.filter((p) => p.cost_center_id).map((p) => `${allocTxt(p, true)} %${Number(p.percent).toLocaleString('tr-TR')}`).join(', ');
+      return `<tr>${ids.length > 1 ? `<td>${it ? `<a class="code" href="#/kayit/${it.item_no}">${rc(it)}</a>` : '—'}</td>` : ''}<td>${esc(r.label)}</td><td>${CCAT[r.category]}</td><td>${CPH[r.phase]}</td><td class="r nw">${mny(Number(r.amount_try))}</td><td>${dist ? `${dist}<br><small class="muted">${ASRC[r.allocation_source] || ''}</small>` : '<span class="ccund-t">Tanımsız</span>'}</td><td>${ed ? `<button type="button" class="iconbtn" data-ov="${r.kind}|${r.source_id}" title="Bu kalem için farklı dağılım">${ico('money')}</button>` : ''}</td></tr>`;
+    }).join('')}</tbody></table></div>` : ''}`;
+  $('#cced', box) && ($('#cced', box).onclick = () => allocForm({ target: 'kayit', id: w.id, title: `${rc(w)} · ${w.title}`, amount: null, rows: own ? al.rows : [], inherited: own ? [] : al.rows,
+    note: own ? '' : al.from ? `Şu an üst kayıttan (${rc(al.from)}) devralınıyor. Kaydederseniz bu kayda özel dağılım oluşur.` : 'Bu kayıt ve kendi dağılımı olmayan alt kayıtları bu dağılımı kullanır.',
+    clearLabel: own ? (w.parent_id ? 'Kaldır (üst kayıttan devral)' : 'Dağılımı kaldır') : '', clearConfirm: 'Bu kaydın masraf merkezi dağılımı kaldırılsın mı?', after: reload }));
+  $$('[data-ov]', box).forEach((b) => (b.onclick = () => { const [k, id] = b.dataset.ov.split('|'); const r = list.find((x) => x.kind === k && x.source_id === id); overrideAlloc(k, id, r.label, Number(r.amount_try), r.allocation_source === 'ozel' ? [] : r.parts, reload); }));
+}
+
+// ---- MASRAF MERKEZLERİ SAYFASI (masraf yeri + PYI proje yapısı)
+function ccForm(c = {}, after) {
+  if (!isManager()) return toast('Masraf yerlerini yönetici veya birim müdürü düzenleyebilir.', true);
+  const ed = !!c.id;
+  let links = ed ? [...(S.ccMap?.[c.id] || [])] : [];
+  const { f, close } = modal(`${mHead(ed ? 'edit' : 'plus', ed ? 'Masraf Yerini Düzenle' : 'Yeni Masraf Yeri')}
+    <div class="grid2">
+      ${fIn('code', 'Masraf Yeri Kodu', c.code, { req: true, ph: 'Ör. 5090010001' })}
+      ${fIn('name', 'Masraf Yeri Tanımı', c.name, { req: true, ph: 'Ör. GENEL MÜDÜRLÜK' })}
+      ${fIn('fin_center_code', 'Mali Merkez', c.fin_center_code, { ph: 'Kod' })}
+      ${fIn('fin_center_name', 'Mali Merkez Tanımı', c.fin_center_name)}
+      ${fIn('profit_center_code', 'Kâr Merkezi', c.profit_center_code, { ph: 'Kod' })}
+      ${fIn('profit_center_name', 'Kâr Merkezi Tanımı', c.profit_center_name)}
+      ${fIn('umbrella_code', 'Ana Çatı', c.umbrella_code, { ph: 'Ör. KZY.24.011' })}
+      ${fIn('umbrella_name', 'Ana Çatı Tanımı', c.umbrella_name)}
+      ${fIn('gl_account', 'Kebir Hesap', c.gl_account, { ph: 'Ör. 740' })}
+      ${ed ? fSel('is_active', 'Durum', { true: 'Aktif', false: 'Pasif (yeni dağılımlarda seçilemez)' }, String(c.is_active !== false)) : '<div></div>'}
+      <div class="fld full"><label>Bağlı PYI Projeleri</label><div id="cclk" class="cclk"></div>
+        <select id="ccadd" style="margin-top:6px"><option value="">＋ PYI proje bağla…</option></select></div>
+      ${fTa('notes', 'Not', c.notes)}
+    </div>
+    <div class="form-actions">${ed ? `<button type="button" class="btn ghost" id="ccdel">${ico('x')}Sil</button><span class="sp"></span>` : ''}<button type="button" class="btn o" data-close>Vazgeç</button><button class="btn" type="submit">${ico('check')}Kaydet</button></div>`, 720);
+  const drawLinks = () => {
+    $('#cclk', f).innerHTML = links.length ? links.map((id) => `<span class="chip">${esc(cpL(id))}<a data-rm="${id}" title="Bağlantıyı kaldır">${ico('x')}</a></span>`).join('') : '<span class="muted" style="font-size:12.5px">Bağlı PYI yok. Dağıtımda bu masraf yeri PYI’sız seçilir.</span>';
+    $('#ccadd', f).innerHTML = '<option value="">＋ PYI proje bağla…</option>' + (S.cps || []).filter((p) => !links.includes(p.id)).map((p) => `<option value="${p.id}">${esc(p.code)} · ${esc(p.name)}</option>`).join('');
+    $$('[data-rm]', f).forEach((a) => (a.onclick = () => { links = links.filter((x) => x !== a.dataset.rm); drawLinks(); }));
+  };
+  $('#ccadd', f).onchange = (e) => { if (e.target.value) { links.push(e.target.value); drawLinks(); } };
+  drawLinks();
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const t = (k) => f[k].value.trim() || null;
+    const v = { code: f.code.value.trim(), name: f.name.value.trim(), fin_center_code: t('fin_center_code'), fin_center_name: t('fin_center_name'), profit_center_code: t('profit_center_code'), profit_center_name: t('profit_center_name'), umbrella_code: t('umbrella_code'), umbrella_name: t('umbrella_name'), gl_account: t('gl_account'), notes: t('notes') };
+    if (ed) v.is_active = f.is_active.value === 'true';
+    const r = ed ? await sb.from('cost_centers').update(v).eq('id', c.id).select('id').single() : await sb.from('cost_centers').insert(v).select('id').single();
+    if (r.error) return toast(trErr(r.error), true);
+    const id = r.data.id, old = S.ccMap?.[id] || [];
+    const add = links.filter((x) => !old.includes(x)), rem = old.filter((x) => !links.includes(x));
+    if (add.length) { const { error } = await sb.from('cost_center_projects').insert(add.map((pid) => ({ cost_center_id: id, project_id: pid }))); if (error) return toast(trErr(error), true); }
+    if (rem.length) { const { error } = await sb.from('cost_center_projects').delete().eq('cost_center_id', id).in('project_id', rem); if (error) return toast(trErr(error), true); }
+    toast(ed ? 'Güncellendi.' : 'Masraf yeri eklendi.'); await loadCC(); close(); after && after();
+  };
+  $('#ccdel', f) && ($('#ccdel', f).onclick = async () => {
+    if (!confirm(`${c.code} · ${c.name} silinsin mi?`)) return;
+    const { error } = await sb.from('cost_centers').delete().eq('id', c.id);
+    if (error) return toast(trErr(error), true);
+    toast('Silindi.'); await loadCC(); close(); after && after();
+  });
+  f.code.focus();
+}
+function cpForm(p = {}, after) {
+  if (!isManager()) return toast('PYI projelerini yönetici veya birim müdürü düzenleyebilir.', true);
+  const ed = !!p.id;
+  const my = ed ? (S.cpMap?.[p.id] || []).map(ccById).filter(Boolean) : [];
+  const { f, close } = modal(`${mHead(ed ? 'edit' : 'plus', ed ? 'PYI Projeyi Düzenle' : 'Yeni PYI Proje')}
+    <div class="grid2">
+      ${fIn('code', 'Proje Numarası', p.code, { req: true, ph: 'Ör. PYI.24.066' })}
+      ${fIn('name', 'Proje Tanımı', p.name, { req: true })}
+      ${fIn('umbrella_code', 'Ana Çatı', p.umbrella_code, { ph: 'Ör. KZY.24.011' })}
+      ${fIn('umbrella_name', 'Ana Çatı Tanımı', p.umbrella_name)}
+      ${ed ? fSel('is_active', 'Durum', { true: 'Aktif', false: 'Pasif' }, String(p.is_active !== false)) : ''}
+      <div class="fld full"><label>Bağlı Masraf Yerleri</label><div class="cclk">${my.length ? my.map((c) => `<span class="chip">${esc(ccName(c))}</span>`).join('') : '<span class="muted" style="font-size:12.5px">Henüz bağlı masraf yeri yok. Bağlantıyı masraf yeri ekranından ekleyin.</span>'}</div></div>
+    </div>
+    <div class="form-actions">${ed ? `<button type="button" class="btn ghost" id="cpdel">${ico('x')}Sil</button><span class="sp"></span>` : ''}<button type="button" class="btn o" data-close>Vazgeç</button><button class="btn" type="submit">${ico('check')}Kaydet</button></div>`, 640);
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const v = { code: f.code.value.trim(), name: f.name.value.trim(), umbrella_code: f.umbrella_code.value.trim() || null, umbrella_name: f.umbrella_name.value.trim() || null };
+    if (ed) v.is_active = f.is_active.value === 'true';
+    const { error } = ed ? await sb.from('cost_projects').update(v).eq('id', p.id) : await sb.from('cost_projects').insert(v);
+    if (error) return toast(trErr(error), true);
+    toast(ed ? 'Güncellendi.' : 'PYI proje eklendi.'); await loadCC(); close(); after && after();
+  };
+  $('#cpdel', f) && ($('#cpdel', f).onclick = async () => {
+    if (!confirm(`${p.code} · ${p.name} silinsin mi?`)) return;
+    const { error } = await sb.from('cost_projects').delete().eq('id', p.id);
+    if (error) return toast(trErr(error), true);
+    toast('Silindi.'); await loadCC(); close(); after && after();
+  });
+  f.code.focus();
+}
+// Excel’den yapıştırma: başlık satırına göre sütunları tanır
+const CC_HEAD = { MASRAFYERI: 'my', MASRAFYERITANIMI: 'my_name', MALIMERKEZ: 'fc', MALIMERKEZTANIMI: 'fc_name', KEBIRHESAP: 'gl', KEBIR: 'gl', KARMERKEZI: 'pc', KARMERKEZITANIMI: 'pc_name', ANACATI: 'uc', ANACATITANIMI: 'uc_name', PROJENUMARASI: 'pyi', PROJENO: 'pyi', PYI: 'pyi', PROJETANIMI: 'pyi_name', KOD: 'my', AD: 'my_name' };
+const hNorm = (x) => x.toLocaleUpperCase('tr-TR').replace(/İ/g, 'I').replace(/Ç/g, 'C').replace(/Ş/g, 'S').replace(/Ğ/g, 'G').replace(/Ü/g, 'U').replace(/Ö/g, 'O').replace(/Â/g, 'A').replace(/[^A-Z0-9]/g, '');
+function ccParse(txt) {
+  const lines = txt.split(/\r?\n/).filter((l) => l.trim()).map((l) => l.split('\t').map((x) => x.trim()));
+  if (!lines.length) return { rows: [], err: '' };
+  const hi = lines.findIndex((l) => l.some((x) => CC_HEAD[hNorm(x)] === 'my'));
+  let map;
+  if (hi >= 0) { map = lines[hi].map((x) => CC_HEAD[hNorm(x)] || null); }
+  else if (lines[0].length <= 3) { map = ['my', 'my_name']; }
+  else return { rows: [], err: 'Başlık satırı bulunamadı. Excel’den başlık satırıyla birlikte kopyalayın (MASRAF YERİ, MASRAF YERİ TANIMI, MALİ MERKEZ, … , Proje Numarası, Proje Tanımı).' };
+  const rows = lines.slice(hi + 1).map((l) => { const o = {}; map.forEach((k, i) => { if (k && l[i] && l[i] !== '(boş)') o[k] = l[i]; }); return o; }).filter((o) => o.my && /\d/.test(o.my));
+  return { rows, err: rows.length ? '' : 'Okunabilir satır yok.' };
+}
+function ccBulk(after) {
+  if (!isManager()) return;
+  const { f, close } = modal(`${mHead('doc', 'Excel’den Yapıştır')}
+    <p class="alnote">Excel’de tabloyu <b>başlık satırıyla birlikte</b> seçip kopyalayın ve aşağıya yapıştırın. Tanınan sütunlar: Masraf Yeri, Masraf Yeri Tanımı, Mali Merkez (+Tanımı), Kebir Hesap, Kâr Merkezi (+Tanımı), Ana Çatı (+Tanımı), Proje Numarası, Proje Tanımı. Var olan kodlar güncellenir, yeni olanlar eklenir; hiçbir kayıt silinmez.</p>
+    <textarea id="ccb" style="width:100%;min-height:220px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px" placeholder="MASRAF YERİ\tMASRAF YERİ TANIMI\tMALİ MERKEZ\t…\tProje Numarası\tProje Tanımı&#10;5090010001\tGENEL MÜDÜRLÜK\t5090010001\t…\tPYI.24.066\tGENEL MÜDÜRLÜK"></textarea>
+    <p class="muted" id="ccbp" style="font-size:12.5px;margin-top:6px"></p>
+    <div class="form-actions"><button type="button" class="btn o" data-close>Vazgeç</button><button class="btn" type="submit">${ico('check')}İçe Aktar</button></div>`, 760);
+  const low = (x) => String(x).trim().toLowerCase();
+  $('#ccb', f).oninput = () => {
+    const { rows, err } = ccParse($('#ccb', f).value);
+    if (err) return ($('#ccbp', f).innerHTML = `<span class="late">${esc(err)}</span>`);
+    const my = [...new Set(rows.map((r) => low(r.my)))], py = [...new Set(rows.filter((r) => r.pyi).map((r) => low(r.pyi)))];
+    const myN = my.filter((c) => !S.ccs.some((x) => low(x.code) === c)).length, pyN = py.filter((c) => !(S.cps || []).some((x) => low(x.code) === c)).length;
+    $('#ccbp', f).innerHTML = `${rows.length} satır okundu · <b>${my.length}</b> masraf yeri (${myN} yeni) · <b>${py.length}</b> PYI proje (${pyN} yeni)`;
+  };
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const { rows, err } = ccParse($('#ccb', f).value);
+    if (err) return toast(err, true);
+    const btn = $('button[type=submit]', f); btn.disabled = true; btn.textContent = 'Yükleniyor…';
+    const { data, error } = await sb.rpc('import_cost_structure', { p: rows });
+    btn.disabled = false; btn.innerHTML = `${ico('check')}İçe Aktar`;
+    if (error) return toast(trErr(error), true);
+    toast(`Masraf yeri: ${data.cc_new} yeni, ${data.cc_upd} güncellendi · PYI: ${data.pr_new} yeni, ${data.pr_upd} güncellendi · ${data.map_new} yeni bağlantı.`);
+    await loadCC(); close(); after && after();
+  };
+  $('#ccb', f).focus();
+}
+async function viewCC(main) {
+  await Promise.all([loadItems(), loadCC()]);
+  const [rows, al] = await Promise.all([loadCost().catch(() => []), sb.from('cost_allocations').select('cost_center_id,cost_project_id,target,target_id')]);
+  const used = {}, usedP = {}; (al.data || []).forEach((a) => { used[a.cost_center_id] = (used[a.cost_center_id] || 0) + 1; if (a.cost_project_id) usedP[a.cost_project_id] = (usedP[a.cost_project_id] || 0) + 1; });
+  const amt = (f) => rows.filter(f).reduce((a, r) => a + Number(r.allocated_try || 0), 0);
+  const st = JSON.parse(sessionStorage.getItem('ssy_cc') || '{}');
+  const F = { tab: st.tab || 'my', q: '', ac: st.ac || '' };
+  const save = () => sessionStorage.setItem('ssy_cc', JSON.stringify({ tab: F.tab, ac: F.ac }));
+  const umbs = [...new Map([...S.ccs.map((c) => [c.umbrella_code, c.umbrella_name]), ...(S.cps || []).map((p) => [p.umbrella_code, p.umbrella_name])].filter(([k]) => k)).entries()].sort((a, b) => a[0].localeCompare(b[0]));
+  const und = sumPh(rows.filter((r) => !r.cost_center_id));
+  main.innerHTML = `<div class="ph"><div><h1>Masraf Merkezleri</h1><p>${S.ccs.length} masraf yeri · ${(S.cps || []).length} PYI proje · Bedeller masraf yeri ve PYI’ya yüzde olarak dağıtılır; mali merkez, kâr merkezi, ana çatı ve kebir otomatik gelir.</p></div><span class="sp"></span>${isManager() ? `<button class="btn o" id="ccbulk">${ico('doc')}Excel’den Yapıştır</button><button class="btn" id="ccnew">${ico('plus')}<span id="ccnewt">Yeni</span></button>` : ''}</div>
+    ${und.planlanan || und.gerceklesen || und.yillik ? `<div class="ccwarn" style="margin-bottom:14px">${ico('warn')}<span>Masraf yeri atanmamış bedeller var: planlanan ${mny(und.planlanan)}, gerçekleşen ${mny(und.gerceklesen)}, yıllık bakım ${mny(und.yillik)}. Projenin ya da talebin detayındaki “Masraf Yeri / PYI Dağılımı” bölümünden atayabilirsiniz.</span></div>` : ''}
+    <div class="filters"><div class="seg" id="cctab"><a data-t="my">Masraf Yerleri</a><a data-t="py">PYI Projeleri</a></div>
+      <select id="ccac"><option value="">Ana Çatı: Tümü</option>${umbs.map(([k, n]) => `<option value="${esc(k)}">${esc(k)} · ${esc(n || '')}</option>`).join('')}<option value="-">Ana çatısı olmayanlar</option></select>
+      <input id="ccq" placeholder="Kod veya ad ara…"></div>
+    <div class="card tw" id="ccl"></div>`;
+  $('#ccac').value = F.ac;
+  const has = (txt) => !F.q || txt.toLocaleLowerCase('tr-TR').includes(F.q.toLocaleLowerCase('tr-TR'));
+  const acOk = (code) => !F.ac || (F.ac === '-' ? !code : code === F.ac);
+  const draw = () => {
+    if (!$('#ccl')) return;
+    save();
+    $$('#cctab a').forEach((a) => a.classList.toggle('on', a.dataset.t === F.tab));
+    $('#ccnewt') && ($('#ccnewt').textContent = F.tab === 'my' ? 'Yeni Masraf Yeri' : 'Yeni PYI Proje');
+    if (F.tab === 'my') {
+      const list = S.ccs.filter((c) => acOk(c.umbrella_code) && has([c.code, c.name, c.fin_center_code, c.fin_center_name, c.profit_center_code, c.profit_center_name, c.umbrella_code, c.umbrella_name, ...ccProjects(c.id).map((p) => p.code + ' ' + p.name)].join(' ')));
+      $('#ccl').innerHTML = S.ccs.length ? `<table class="ctab cclist"><thead><tr><th>Masraf Yeri</th><th>Mali Merkez</th><th>Kâr Merkezi</th><th>Ana Çatı</th><th>Kebir</th><th>PYI Projeler</th><th class="r">Dağıtılan</th><th>Durum</th></tr></thead><tbody>${list.map((c) => { const pj = ccProjects(c.id); return `<tr data-cc="${c.id}"><td><span class="code">${esc(c.code)}</span><br><b>${esc(c.name)}</b></td><td>${c.fin_center_code ? `<small class="muted">${esc(c.fin_center_code)}</small><br>${esc(c.fin_center_name || '')}` : '—'}</td><td>${c.profit_center_code ? `<small class="muted">${esc(c.profit_center_code)}</small><br>${esc(c.profit_center_name || '')}` : '—'}</td><td>${c.umbrella_code ? `<small class="muted">${esc(c.umbrella_code)}</small><br>${esc(c.umbrella_name || '')}` : '<span class="muted">—</span>'}</td><td>${esc(c.gl_account || '—')}</td><td>${pj.length ? `${pj.slice(0, 2).map((p) => `<span class="pyi" title="${esc(p.name)}">${esc(p.code)}</span>`).join(' ')}${pj.length > 2 ? ` <small class="muted">+${pj.length - 2}</small>` : ''}` : '<span class="muted">—</span>'}</td><td class="r nw">${mny(amt((r) => r.cost_center_id === c.id))}${used[c.id] ? `<br><small class="muted">${used[c.id]} dağılım</small>` : ''}</td><td>${c.is_active ? '<span class="tag t-tamamlandi">Aktif</span>' : '<span class="tag t-iptal">Pasif</span>'}</td></tr>`; }).join('') || '<tr><td colspan="8" class="muted" style="padding:14px">Aramaya uyan masraf yeri yok.</td></tr>'}</tbody></table>`
+        : `<div class="empty">Henüz masraf yeri yok.${isManager() ? ' “Excel’den Yapıştır” ile listenizi yükleyebilirsiniz.' : ''}</div>`;
+      $$('#ccl tr[data-cc]').forEach((tr) => (tr.onclick = () => ccForm(ccById(tr.dataset.cc), () => viewCC(main))));
+    } else {
+      const list = (S.cps || []).filter((p) => acOk(p.umbrella_code) && has([p.code, p.name, p.umbrella_code, p.umbrella_name, ...(S.cpMap?.[p.id] || []).map((id) => ccL(id))].join(' ')));
+      $('#ccl').innerHTML = (S.cps || []).length ? `<table class="ctab cclist"><thead><tr><th>PYI Proje</th><th>Ana Çatı</th><th>Masraf Yerleri</th><th class="r">Dağıtılan</th><th>Durum</th></tr></thead><tbody>${list.map((p) => { const my = (S.cpMap?.[p.id] || []).map(ccById).filter(Boolean); return `<tr data-cp="${p.id}"><td><span class="code">${esc(p.code)}</span><br><b>${esc(p.name)}</b></td><td>${p.umbrella_code ? `<small class="muted">${esc(p.umbrella_code)}</small><br>${esc(p.umbrella_name || '')}` : '—'}</td><td>${my.length ? `${my.slice(0, 2).map((c) => esc(ccName(c))).join('<br>')}${my.length > 2 ? `<br><small class="muted">+${my.length - 2} masraf yeri</small>` : ''}` : '<span class="muted">—</span>'}</td><td class="r nw">${mny(amt((r) => r.cost_project_id === p.id))}${usedP[p.id] ? `<br><small class="muted">${usedP[p.id]} dağılım</small>` : ''}</td><td>${p.is_active ? '<span class="tag t-tamamlandi">Aktif</span>' : '<span class="tag t-iptal">Pasif</span>'}</td></tr>`; }).join('') || '<tr><td colspan="5" class="muted" style="padding:14px">Aramaya uyan PYI proje yok.</td></tr>'}</tbody></table>`
+        : '<div class="empty">Henüz PYI proje yok.</div>';
+      $$('#ccl tr[data-cp]').forEach((tr) => (tr.onclick = () => cpForm(cpById(tr.dataset.cp), () => viewCC(main))));
+    }
+  };
+  $$('#cctab a').forEach((a) => (a.onclick = () => { F.tab = a.dataset.t; draw(); }));
+  $('#ccac').onchange = (e) => { F.ac = e.target.value; draw(); };
+  $('#ccq').oninput = (e) => { F.q = e.target.value.trim(); draw(); };
+  $('#ccnew') && ($('#ccnew').onclick = () => (F.tab === 'my' ? ccForm({}, () => viewCC(main)) : cpForm({}, () => viewCC(main))));
+  $('#ccbulk') && ($('#ccbulk').onclick = () => ccBulk(() => viewCC(main)));
+  draw();
+}
+
+// ---- MALİYETLER (rapor)
+async function viewCosts(main) {
+  await Promise.all([loadItems(), loadCC()]);
+  const all = await loadCost();
+  const st = JSON.parse(sessionStorage.getItem('ssy_cost') || '{}');
+  const F = { tab: st.tab || 'mm', dim: DIMS[st.dim] ? st.dim : 'my', yil: st.yil || '', cat: st.cat || '', ph: st.ph || '', shut: new Set(st.shut || []), open: new Set(st.open || []) };
+  const save = () => sessionStorage.setItem('ssy_cost', JSON.stringify({ tab: F.tab, dim: F.dim, yil: F.yil, cat: F.cat, ph: F.ph, shut: [...F.shut], open: [...F.open] }));
+  const years = [...new Set(all.map((r) => (r.cost_date || '').slice(0, 4)).filter(Boolean))].sort().reverse();
+  main.innerHTML = `<div class="ph"><div><h1>Maliyetler</h1><p>Talep kalemleri, satın alınan sistemler, cihazlar ve bakım bedelleri; TL karşılığıyla; masraf yeri, mali merkez, kâr merkezi, ana çatı, PYI ve kebir kırılımlarında.</p></div><span class="sp"></span><button class="btn o" id="cexp">${ico('doc')}Excel’e Aktar</button></div>
+    <div class="filters">
+      <div class="seg" id="ctab"><a data-t="mm">Masraf Kırılımı</a><a data-t="pr">Projeye Göre</a><a data-t="dt">Tüm Kalemler</a></div>
+      <select id="cdim">${Object.entries(DIMS).map(([k, [l]]) => `<option value="${k}">Kırılım: ${l}</option>`).join('')}</select>
+      <select id="cyil"><option value="">Dönem: Tümü</option>${years.map((y) => `<option value="${y}">${y}</option>`).join('')}</select>
+      <select id="ccat"><option value="">Kategori: Tümü</option>${opts(CCAT, '')}</select>
+    </div>
+    <div class="kpis ckpis" id="ckpi"></div><div id="cphf"></div>
+    <div class="card tw" id="cbody"></div>
+    <p class="muted" style="font-size:12px;margin-top:10px"><b>Planlanan:</b> talep ve isteklerdeki ürün kalemleri ile geliştirme tahmini. <b>Gerçekleşen:</b> satın alınan sistemlerin lisansı, cihazlar, girilen danışmanlık gün/saatleri ve gerçekleşen geliştirme bedeli. <b>Yıllık bakım:</b> devam eden bakım anlaşmalarının yıllık karşılığı. Dövizli tutarlar kaydedildikleri kurla TL’ye çevrilir.</p>`;
+  $('#cyil').value = F.yil; $('#ccat').value = F.cat; $('#cdim').value = F.dim;
+  const baseF = () => all.filter((r) => (!F.yil || (r.cost_date || '').startsWith(F.yil)) && (!F.cat || r.category === F.cat));
+  const rowsF = () => baseF().filter((r) => !F.ph || (F.ph === 'und' ? !r.cost_center_id : r.phase === F.ph));
+  const PHL = { planlanan: 'Planlanan (talepler)', gerceklesen: 'Gerçekleşen (satın alınan)', yillik: 'Yıllık bakım', und: 'Masraf yeri tanımsız' };
+  const draw = () => {
+    if (!$('#cbody')) return;
+    save();
+    $$('#ctab a').forEach((a) => a.classList.toggle('on', a.dataset.t === F.tab));
+    $('#cdim').style.display = F.tab === 'mm' ? '' : 'none';
+    const rows = rowsF(), b = baseF(), k = sumPh(b), u = sumPh(b.filter((r) => !r.cost_center_id)), t = sumPh(rows);
+    const cnt = (f) => { const n = new Set(b.filter(f).map((r) => r.kind + (r.item_id || r.label))).size; return n ? ` · ${n} kayıt` : ''; };
+    $('#ckpi').innerHTML = [['planlanan', kpiH('', 'b', 'cr', 'Planlanan', moneyK(k.planlanan), `<small>talepler${cnt((r) => r.phase === 'planlanan')}</small>`)], ['gerceklesen', kpiH('', 'g', 'cart', 'Gerçekleşen', moneyK(k.gerceklesen), `<small>satın alınan${cnt((r) => r.phase === 'gerceklesen')}</small>`)], ['yillik', kpiH('', 'y', 'clock', 'Yıllık Bakım', moneyK(k.yillik), '<small>her yıl tekrar eder</small>')], ['und', kpiH('', 'r', 'warn', 'Masraf Yeri Tanımsız', moneyK(u.planlanan + u.gerceklesen + u.yillik), '<small>dağılım bekleyen tutar</small>')]]
+      .map(([key, h]) => h.replace('class="card kpi"', `class="card kpi${F.ph === key ? ' on' : ''}${F.ph && F.ph !== key ? ' dim' : ''}" data-ph="${key}" title="Tabloyu buna göre süz"`)).join('');
+    $('#cphf').innerHTML = F.ph ? `<div class="cphf">Süzülüyor: <b>${PHL[F.ph]}</b> <a id="cphx">${ico('x')}Süzmeyi kaldır</a></div>` : '';
+    $$('#ckpi [data-ph]').forEach((c) => (c.onclick = () => { F.ph = F.ph === c.dataset.ph ? '' : c.dataset.ph; draw(); }));
+    $('#cphx') && ($('#cphx').onclick = () => { F.ph = ''; draw(); });
+    const tfoot = `<tfoot><tr><td><b>Toplam</b></td><td class="r"><b>${mny(t.planlanan)}</b></td><td class="r"><b>${mny(t.gerceklesen)}</b></td><td class="r"><b>${mny(t.yillik)}</b></td></tr></tfoot>`;
+    if (F.tab === 'mm') {
+      const g = {}, lbl = { '-': 'Tanımsız (masraf yeri atanmamış)' }; rows.forEach((r) => { const d = DIMS[F.dim][1](r); const k = d ? d[0] : '-'; if (d) lbl[k] = d[1]; (g[k] ||= []).push(r); });
+      const keys = Object.keys(g).sort((a, b) => (a === '-') - (b === '-') || a.endsWith('-') - b.endsWith('-') || lbl[a].localeCompare(lbl[b], 'tr', { numeric: true }));
+      $('#cbody').innerHTML = keys.length ? `<table class="ctab crep"><thead><tr><th>${DIMS[F.dim][0]}</th>${phHead}</tr></thead><tbody>${keys.map((k) => {
+        const op = !F.shut.has('mm' + F.dim + k);
+        const byRoot = {}; g[k].forEach((r) => { const ro = r.item_id ? rootOf(r.item_id) : null; (byRoot[ro ? ro.id : '-'] ||= []).push(r); });
+        return `<tr class="cgh ${k === '-' ? 'ccund' : ''}" data-o="mm${F.dim}${k}"><td><span class="tw-car">${op ? '▾' : '▸'}</span>${esc(lbl[k])}</td>${phCells(sumPh(g[k]))}</tr>` + (op ? Object.keys(byRoot).map((rid) => { const ro = itemById(rid); return `<tr class="csubr"><td>${ro ? `<a class="code" href="#/kayit/${ro.item_no}">${rc(ro)}</a> ${esc(ro.title)}` : '<span class="muted">Projeye bağlı olmayan</span>'}</td>${phCells(sumPh(byRoot[rid]))}</tr>`; }).join('') : '');
+      }).join('')}</tbody>${tfoot}</table>` : '<div class="empty">Bu filtrelere uyan bedel yok.</div>';
+    } else if (F.tab === 'pr') {
+      const roots = [...new Set(rows.map((r) => (r.item_id ? rootOf(r.item_id)?.id : null) || '-'))];
+      const node = (id, dep) => {
+        const ids = new Set(subtreeIds(id)); const mine = rows.filter((r) => ids.has(r.item_id)); if (!mine.length) return '';
+        const w = itemById(id), kids = (S.items || []).filter((x) => x.parent_id === id && rows.some((r) => subtreeIds(x.id).includes(r.item_id)));
+        const op = F.open.has('pr' + id);
+        return `<tr class="${dep ? 'csubr' : 'cgh'}" ${kids.length ? `data-o="pr${id}"` : ''}><td style="padding-left:${12 + dep * 18}px">${kids.length ? `<span class="tw-car">${op ? '▾' : '▸'}</span>` : '<span class="tw-car"></span>'}<a class="code" href="#/kayit/${w.item_no}">${rc(w)}</a> ${esc(w.title)}${kids.length ? ` <small class="muted">· ${kids.length} alt kayıt dahil</small>` : ''}</td>${phCells(sumPh(mine))}</tr>` + (op ? kids.sort((a, b) => (a.ref_seq || 0) - (b.ref_seq || 0)).map((k) => node(k.id, dep + 1)).join('') : '');
+      };
+      $('#cbody').innerHTML = roots.length ? `<table class="ctab crep"><thead><tr><th>Proje / Kayıt <small class="muted">(alt kayıtlar dahil)</small></th>${phHead}</tr></thead><tbody>${roots.filter((r) => r !== '-').sort((a, b) => rc(itemById(a)).localeCompare(rc(itemById(b)), 'tr', { numeric: true })).map((id) => node(id, 0)).join('')}${roots.includes('-') ? `<tr class="cgh"><td><span class="tw-car"></span><span class="muted">Projeye bağlı olmayan sistem / cihazlar</span></td>${phCells(sumPh(rows.filter((r) => !r.item_id)))}</tr>` : ''}</tbody>${tfoot}</table>` : '<div class="empty">Bu filtrelere uyan bedel yok.</div>';
+    } else {
+      const list = [...rows].sort((a, b) => String(b.cost_date || '').localeCompare(String(a.cost_date || '')));
+      $('#cbody').innerHTML = list.length ? `<table class="ctab crep"><thead><tr><th>Kayıt</th><th>Kalem</th><th>Kategori</th><th>Aşama</th><th>Tarih</th><th>Masraf Yeri / PYI</th><th class="r">Oran</th><th class="r">Tutar</th></tr></thead><tbody>${list.map((r) => { const it = itemById(r.item_id); return `<tr><td>${it ? `<a class="code" href="#/kayit/${it.item_no}">${rc(it)}</a>` : '—'}</td><td>${esc(r.label)}</td><td>${CCAT[r.category]}</td><td>${CPH[r.phase]}</td><td class="nw">${fD(r.cost_date)}</td><td class="${r.cost_center_id ? '' : 'ccund-t'}">${r.cost_center_id ? allocTxt(r) : 'Tanımsız'}</td><td class="r">%${Number(r.percent).toLocaleString('tr-TR')}</td><td class="r nw">${mny(Number(r.allocated_try))}</td></tr>`; }).join('')}</tbody></table>` : '<div class="empty">Bu filtrelere uyan bedel yok.</div>';
+    }
+    $$('#cbody tr[data-o]').forEach((tr) => (tr.onclick = (e) => { if (e.target.closest('a')) return; const k = tr.dataset.o; const S2 = k.startsWith('mm') ? F.shut : F.open; S2.has(k) ? S2.delete(k) : S2.add(k); draw(); }));
+  };
+  $$('#ctab a').forEach((a) => (a.onclick = () => { F.tab = a.dataset.t; draw(); }));
+  $('#cyil').onchange = (e) => { F.yil = e.target.value; draw(); };
+  $('#ccat').onchange = (e) => { F.cat = e.target.value; draw(); };
+  $('#cdim').onchange = (e) => { F.dim = e.target.value; draw(); };
+  $('#cexp').onclick = () => csvDl('Maliyetler', [
+    ['Kayıt No', (r) => (itemById(r.item_id) ? rc(itemById(r.item_id)) : '')], ['Kayıt', (r) => itemById(r.item_id)?.title || ''], ['Ana Proje', (r) => (r.item_id && rootOf(r.item_id) ? rc(rootOf(r.item_id)) + ' ' + rootOf(r.item_id).title : '')],
+    ['Kalem', (r) => r.label], ['Kategori', (r) => CCAT[r.category]], ['Aşama', (r) => CPH[r.phase]], ['Tarih', (r) => fD(r.cost_date)],
+    ['Masraf Yeri', (r) => ccById(r.cost_center_id)?.code || 'TANIMSIZ'], ['Masraf Yeri Tanımı', (r) => ccById(r.cost_center_id)?.name || ''],
+    ['Mali Merkez', (r) => ccById(r.cost_center_id)?.fin_center_code || ''], ['Mali Merkez Tanımı', (r) => ccById(r.cost_center_id)?.fin_center_name || ''],
+    ['Kebir Hesap', (r) => ccById(r.cost_center_id)?.gl_account || ''],
+    ['Kâr Merkezi', (r) => ccById(r.cost_center_id)?.profit_center_code || ''], ['Kâr Merkezi Tanımı', (r) => ccById(r.cost_center_id)?.profit_center_name || ''],
+    ['Ana Çatı', (r) => cpById(r.cost_project_id)?.umbrella_code || ccById(r.cost_center_id)?.umbrella_code || ''], ['Ana Çatı Tanımı', (r) => (cpById(r.cost_project_id)?.umbrella_code ? cpById(r.cost_project_id).umbrella_name : ccById(r.cost_center_id)?.umbrella_name) || ''],
+    ['Proje Numarası (PYI)', (r) => cpById(r.cost_project_id)?.code || ''], ['Proje Tanımı', (r) => cpById(r.cost_project_id)?.name || ''],
+    ['Oran (%)', (r) => numTR(r.percent)],
+    ['Kalem Tutarı (TL)', (r) => numTR(r.amount_try)], ["Dağıtılan Tutar (TL)", (r) => numTR(r.allocated_try)], ['Dağılım Kaynağı', (r) => ASRC[r.allocation_source] || 'Tanımsız'],
+  ], rowsF());
+  draw();
+}
+
+// ---------------------------------------------------------------- KİŞİ EKLE
+function personForm(after) {
+  if (!isAdmin()) return toast('Yeni kişiyi yalnızca yönetici tanımlayabilir.', true);
+  const bg = document.createElement('div');
+  bg.className = 'modal-bg';
+  bg.innerHTML = `<form class="modal card" id="pf" style="width:min(480px,100%)">
+    <div class="ch">${ico('users')}Yeni Kişi Tanımla<span class="sp"></span><a id="pfx">${ico('x')}</a></div>
+    <div class="grid2">
+      ${fIn('full_name', 'Ad Soyad', '', { req: true, full: true, ph: 'Ör. Ayşe Yılmaz' })}
+      ${fIn('email', 'E-posta', '', { req: true, full: true, type: 'email', ph: 'ornek@kurum.com' })}
+      ${fIn('phone', 'Telefon', '', { full: true, type: 'tel', ph: '05xx xxx xx xx' })}
+    </div>
+    <p class="muted" style="font-size:12px;margin-top:10px">Kişi sisteme <b>aktif ekip üyesi</b> olarak eklenir; ona görev ve aksiyon atanabilir. Giriş için geçici bir şifre oluşturulur ve size bir kez gösterilir.</p>
+    <div class="form-actions"><button type="button" class="btn o" id="pfc">Vazgeç</button><button class="btn" type="submit">${ico('check')}Kişiyi Ekle</button></div>
+  </form>`;
+  document.body.appendChild(bg);
+  const f = $('#pf', bg), close = () => bg.remove();
+  $('#pfx', bg).onclick = close; $('#pfc', bg).onclick = close;
+  f.full_name.focus();
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = $('button[type=submit]', f); btn.disabled = true; btn.textContent = 'Ekleniyor…';
+    const body = { full_name: f.full_name.value.trim(), email: f.email.value.trim(), phone: f.phone.value.trim() };
+    const { data, error } = await sb.functions.invoke('kisi-ekle', { body });
+    let msg = data?.error;
+    if (error) { try { msg = (await error.context.json()).error; } catch { msg = /Failed to send|404|not found/i.test(error.message) ? 'Kişi ekleme servisi henüz kurulmadı.' : error.message; } }
+    if (msg) { btn.disabled = false; btn.innerHTML = `${ico('check')}Kişiyi Ekle`; return toast(msg, true); }
+    await loadRefs();
+    f.innerHTML = `<div class="ch">${ico('check')}${esc(body.full_name)} eklendi<span class="sp"></span></div>
+      <p>Kişi aktif ve görev atanabilir durumda. Sisteme girmesi gerekirse aşağıdaki bilgileri kendisine iletin. <b>Bu şifre bir daha gösterilmeyecek.</b></p>
+      <div class="cred"><div><label>E-posta</label><b>${esc(data.email)}</b></div><div><label>Geçici şifre</label><b id="pw">${esc(data.password)}</b></div></div>
+      <div class="form-actions"><button type="button" class="btn o" id="cp">${ico('doc')}Kopyala</button><button type="button" class="btn" id="ok">Tamam</button></div>`;
+    $('#cp', f).onclick = () => { navigator.clipboard?.writeText(`E-posta: ${data.email}\nGeçici şifre: ${data.password}`); toast('Kopyalandı.'); };
+    $('#ok', f).onclick = () => { close(); after && after(data.id); };
+  };
+}
+
+// ---------------------------------------------------------------- KULLANICILAR
+async function viewUsers(main) {
+  await loadRefs();
+  const hasPhone = S.profiles.some((p) => 'phone' in p);
+  main.innerHTML = `
+  <div class="ph"><div><h1>Kullanıcılar</h1><p>Kendi kaydolan kişiler pasif başlar; aktif edilene kadar hiçbir veriyi göremez.</p></div><span class="sp"></span><button class="btn" id="newP">${ico('plus')}Yeni Kişi Ekle</button></div>
+  <div class="card" style="padding:6px 10px"><div class="tw"><table><thead><tr><th>Ad Soyad</th><th>E-posta</th>${hasPhone ? '<th>Telefon</th>' : ''}<th>Rol</th><th>Durum</th><th>Kayıt</th><th></th></tr></thead><tbody>
+  ${S.profiles.map((p) => `<tr data-id="${p.id}" style="cursor:default"><td><input class="fn" value="${esc(p.full_name || '')}" placeholder="Ad Soyad" style="border:1px solid var(--line);border-radius:7px;padding:6px 8px;width:100%"></td><td>${esc(p.email)}</td>${hasPhone ? `<td><input class="ph2" value="${esc(p.phone || '')}" placeholder="Telefon" style="border:1px solid var(--line);border-radius:7px;padding:6px 8px;width:140px"></td>` : ''}
+    <td><select class="rl" style="border:1px solid var(--line);border-radius:7px;padding:6px" ${p.id === S.me.id ? 'disabled title="Kendi rolünüzü değiştiremezsiniz"' : ''}>${opts(ROLES, p.role)}</select></td>
+    <td><label class="chk"><input type="checkbox" class="ac" ${p.is_active ? 'checked' : ''} ${p.id === S.me.id ? 'disabled' : ''}>${p.is_active ? 'Aktif' : '<span class="late">Onay bekliyor</span>'}</label></td>
+    <td>${fD(p.created_at)}</td><td><button class="btn sm o sv">Kaydet</button></td></tr>`).join('')}
+  </tbody></table></div></div>
+  `;
+  $('#newP').onclick = () => personForm(() => viewUsers(main));
+  $$('tr[data-id]').forEach((tr) => {
+    $('.sv', tr).onclick = async () => {
+      const upd = { full_name: $('.fn', tr).value.trim() || null };
+      if ($('.ph2', tr)) upd.phone = $('.ph2', tr).value.trim() || null;
+      if (!$('.rl', tr).disabled) upd.role = $('.rl', tr).value;
+      if (!$('.ac', tr).disabled) upd.is_active = $('.ac', tr).checked;
+      const { error } = await sb.from('profiles').update(upd).eq('id', tr.dataset.id);
+      if (error) return toast(trErr(error), true);
+      toast('Kullanıcı güncellendi.');
+      if (tr.dataset.id === S.me.id) S.me = { ...S.me, ...upd };
+      viewUsers(main);
+    };
+  });
+}
+
+function viewSoon(main, name) {
+  main.innerHTML = `<div class="card empty" style="padding:60px 20px"><div class="ic r" style="margin:0 auto 14px">${ico('clock')}</div><h2 style="color:var(--ink);font-size:18px">${esc(name)}</h2><p style="margin-top:6px">Bu bölüm sonraki sürümde eklenecek. Veritabanı tabloları hazır.</p></div>`;
+}
+
+// ---------------------------------------------------------------- GİRİŞ
+function viewLogin(msg) {
+  ROOT().innerHTML = `<div class="login"><form class="box" id="lf">
+    <div class="brand"><span class="logo">KL</span><b>Kızılay Lojistik<br><span class="muted" style="font-weight:500;font-size:12.5px">Sistem ve Süreç Yönetimi</span></b></div>
+    <h2>Giriş Yap</h2><p class="muted">Kurumsal e-posta adresiniz ve şifrenizle giriş yapın.</p>
+    <div class="fld"><label>E-posta</label><input name="email" type="email" autocomplete="username" required></div>
+    <div class="fld"><label>Şifre</label><input name="password" type="password" autocomplete="current-password" required></div>
+    ${msg ? `<div class="err">${esc(msg)}</div>` : ''}
+    <button class="btn" type="submit">Giriş Yap</button>
+  </form></div>`;
+  $('#lf').onsubmit = async (e) => {
+    e.preventDefault();
+    const b = $('button', e.target); b.disabled = true; b.textContent = 'Giriş yapılıyor…';
+    const { error } = await sb.auth.signInWithPassword({ email: e.target.email.value.trim(), password: e.target.password.value });
+    if (error) return viewLogin(trErr(error));
+    boot();
+  };
+}
+function viewPending() {
+  ROOT().innerHTML = `<div class="login"><div class="box"><div class="brand"><span class="logo">KL</span><b>Kızılay Lojistik</b></div>
+  <h2>Hesabınız onay bekliyor</h2><p class="muted" style="margin-top:8px">Hesabınız oluşturuldu ancak henüz bir yönetici tarafından aktif edilmedi. Aktif edildikten sonra bu sayfayı yenileyin.</p>
+  <button class="btn" id="rf">Yenile</button><button class="btn o" id="lo" style="margin-top:8px">Çıkış Yap</button></div></div>`;
+  $('#rf').onclick = boot;
+  $('#lo').onclick = async () => { await sb.auth.signOut(); boot(); };
+}
+
+// ---------------------------------------------------------------- başlat
+async function boot() {
+  ROOT().innerHTML = '<div class="loading">Yükleniyor…</div>';
+  const { data } = await sb.auth.getSession();
+  S.session = data.session;
+  if (!S.session) return viewLogin();
+  const { data: me, error } = await sb.from('profiles').select('*').eq('id', S.session.user.id).maybeSingle();
+  if (error) return viewLogin(trErr(error));
+  if (!me || !me.is_active) return viewPending();
+  S.me = me;
+  await loadRefs();
+  shell();
+  route();
+}
+sb.auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_OUT') { S.me = null; } });
+boot();

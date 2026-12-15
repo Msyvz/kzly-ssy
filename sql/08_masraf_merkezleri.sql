@@ -1,0 +1,15 @@
+-- Masraf merkezleri ve maliyet raporu (14.12.2026'da Kzly_SSY'ye "masraf_merkezleri" adıyla uygulandı)
+-- Özet:
+--  * public.cost_centers        : kod (benzersiz, büyük/küçük harf duyarsız), ad, birim, not, aktif. Ekle/düzenle/sil: admin + birim müdürü.
+--  * public.cost_allocations    : hedef = kayit (proje/alt proje/talep varsayılanı) | kalem (talep kalemi) | urun (sistem/ürün) | cihaz
+--                                 her satır: masraf merkezi + yüzde. Bir hedefin toplamı %100 olmalı (deferred constraint trigger app.alloc_sum_chk).
+--                                 Yazma: admin/müdür ya da bağlı kaydı düzenleyebilen kişi (app.can_edit_item). work_item_id hedefe göre otomatik dolar (app.alloc_rules).
+--  * public.set_cost_allocation(target, target_id, rows jsonb): dağılımı tek işlemde değiştirir; boş liste = kaldır.
+--  * app.alloc_item(item)       : kaydın kendisi ya da en yakın üst kaydı içinde dağılımı olan ilk kayıt (miras).
+--  * app.rate_try(cur, rate)    : döviz → TL çarpanı (rapor için, hata vermez).
+--  * public.cost_report (view, security_invoker): her bedel satırı × geçerli dağılım.
+--      kaynaklar: talep kalemleri (planlanan), geliştirme tahmini (planlanan) / gerçekleşen, ürün lisansı (gerçekleşen),
+--                 ürün bakımı (yıllık karşılık, devam edenler), cihaz alım bedeli (gerçekleşen)
+--      dağılım önceliği: kaleme/ürüne/cihaza özel → (cihaz için) bağlı ürünün özel dağılımı → kaydın / üst kaydın dağılımı → tanımsız
+--  * audit trigger'ları ve team_history politikasına cost_centers, cost_allocations eklendi.
+-- Tam SQL: Supabase > Database > Migrations > masraf_merkezleri

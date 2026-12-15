@@ -1,0 +1,20 @@
+-- 09 · Masraf yeri + PYI proje yapısı (Kızılay Lojistik muhasebe yapısı)
+-- Uygulanan migration'lar: masraf_yeri_pyi_yapisi, masraf_yapisi_ice_aktar, masraf_yapisi_ice_aktar_sadece_degisen
+--
+-- cost_centers (= MASRAF YERİ) yeni sütunlar:
+--   fin_center_code/name (MALİ MERKEZ), profit_center_code/name (KAR MERKEZİ),
+--   umbrella_code/name (ANA ÇATI, KZY.xx.xxx), gl_account (KEBİR HESAP: 730/740/760/770)
+-- cost_projects (= PYI proje): code (PYI.xx.xxx, benzersiz), name, umbrella_code/name, is_active
+-- cost_center_projects: masraf yeri <-> PYI çoka çok bağlantı (PK: cost_center_id, project_id)
+--   ör. PYI.23.022 KAN HİZMETLERİ 19 bölge kan merkezi masraf yerine bağlı
+-- cost_allocations.cost_project_id (isteğe bağlı). Benzersizlik: (target, target_id, cost_center_id, PYI)
+--   app.alloc_rules: PYI seçildiyse o masraf yerine bağlı olmalı, değilse
+--   'Seçilen PYI proje kodu bu masraf yerine bağlı değil.' hatası
+-- set_cost_allocation: satırlarda cost_project_id kabul eder
+-- cost_report görünümü: sonuna cost_project_id sütunu eklendi (security_invoker = on)
+-- import_cost_structure(p jsonb): yönetici/birim müdürü. Satır anahtarları:
+--   my, my_name, fc, fc_name, gl, pc, pc_name, uc, uc_name, pyi, pyi_name
+--   Koda göre ekler/günceller (yalnızca değişen alanlar), bağlantı ekler; hiçbir şey silmez.
+-- RLS: cost_projects / cost_center_projects okuma = aktif kullanıcı, yazma = yönetici
+-- İlk yükleme (15.12.2026, MASRAF YERİ - KAR MERKEZİ - PROJE KODU Excel'i, DATA sayfası):
+--   63 masraf yeri, 87 PYI proje, 105 bağlantı

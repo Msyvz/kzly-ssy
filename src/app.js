@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
+import { parseMail } from './mail.js';
 
 // ---------------------------------------------------------------- ayarlar
 const SUPABASE_URL = 'https://wjuzgxgezhzplmzbywtm.supabase.co';
@@ -117,8 +118,11 @@ function toast(msg, bad) {
   document.body.appendChild(t);
   setTimeout(() => t.remove(), bad ? 5000 : 2500);
 }
+const DOC_ERR = { documents_title_chk: 'Başlık 1–300 karakter olmalı.', documents_link_chk: 'Bağlantı http:// veya https:// ile başlamalı.', documents_body_chk: 'Metin çok uzun (en çok 200.000 karakter).', documents_size_chk: 'Dosya 25 MB sınırını aşıyor.', documents_content_chk: 'Dosya, metin ya da bağlantıdan en az biri olmalı.', documents_path_chk: 'Dosya yolu geçersiz.' };
 function trErr(e) {
   const m = e?.message || String(e);
+  { const k = Object.keys(DOC_ERR).find((x) => m.includes(x)); if (k) return DOC_ERR[k]; }
+  if (/row-level security/.test(m) && /documents|objects/.test(m)) return 'Bu kayda doküman ekleme yetkiniz yok (kaydın sorumlusu, atananı ya da yönetici olmalısınız).';
   if (/blocked_needs_reason/.test(m)) return 'Tıkalı işaretlenen kayıtta tıkanma nedeni ve "kimi bekliyoruz" alanı dolu olmalı.';
   if (/Bağlı aksiyon aynı kayda|yalnızca/.test(m)) return m;
   if (/assets_serial_no_key/.test(m)) return 'Bu seri numarası zaten kayıtlı.';
@@ -189,6 +193,7 @@ const MENU = [
   ['list', 'Projeler ve Planlar', '#/kayitlar', 'blocked'],
   ['cr', 'Talep ve İstekler', '#/kayitlar?tur=cr'],
   ['cart', 'Satın Alma Talepleri', '#/kayitlar?tur=talep'],
+  ['clip', 'Doküman Arşivi', '#/arsiv'],
   ['grp', 'Varlık ve Maliyet'],
   ['truck', 'Tedarikçiler', '#/tedarikciler'],
   ['key', 'Sistemler ve Lisanslar', '#/sistemler'],
@@ -279,6 +284,7 @@ async function route() {
     else if (path === '/yeni') await viewNew(main, q);
     else if (path === '/kullanicilar' && isAdmin()) await viewUsers(main);
     else if (path === '/sozlesmeler') await viewContracts(main);
+    else if (path === '/arsiv') await viewDocs(main);
     else if (path.startsWith('/yakinda/')) viewSoon(main, decodeURIComponent(path.split('/')[2]));
     else main.innerHTML = '<div class="empty">Sayfa bulunamadı.</div>';
   } catch (e) {
@@ -801,13 +807,14 @@ async function viewDetail(main, no) {
   const { data: w, error } = await sb.from('work_items').select('*, work_assignees(id,user_id)').eq('item_no', no).maybeSingle();
   if (error) throw error;
   if (!w) { main.innerHTML = `<div class="card empty">${code(no)} bulunamadı veya görme yetkiniz yok.</div>`; return; }
-  const [crR, prR, notesR, auditR, wProds, wAssets] = await Promise.all([
+  const [crR, prR, notesR, auditR, wProds, wAssets, wDocs] = await Promise.all([
     w.item_type === 'cr' ? sb.from('change_requests').select('*').eq('work_item_id', w.id).maybeSingle() : { data: null },
     w.item_type === 'talep' ? sb.from('procurement_requests').select('*').eq('work_item_id', w.id).maybeSingle() : { data: null },
     sb.from('work_notes').select('*').eq('work_item_id', w.id).order('created_at', { ascending: false }),
     sb.from('audit_logs').select('*').or(`and(table_name.eq.work_items,record_id.eq.${w.id}),new_data->>work_item_id.eq.${w.id},old_data->>work_item_id.eq.${w.id}`).order('changed_at', { ascending: false }).limit(300),
     loadProducts((q) => q.eq('work_item_id', w.id)).catch(() => []),
     loadAssets((q) => q.eq('work_item_id', w.id)).catch(() => []),
+    loadDocs((q) => q.eq('work_item_id', w.id)).catch(() => null),
   ]);
   const cr = crR.data, pr = prR.data;
   const crLines = cr ? (await sb.from('request_lines').select('*').eq('work_item_id', w.id).order('sort_order')).data || [] : [];
@@ -891,11 +898,12 @@ async function viewDetail(main, no) {
           <div class="row"><span class="sp"></span><button class="btn sm" type="submit">${ico('plus')}<span id="nbtn">Aksiyon Ekle</span></button></div>
         </div>
       </form>` : ''}
-      <div class="tabs" id="htabs"><a class="on" data-k="all">Tümü</a><a data-k="note">Notlar</a><a data-k="chg">Değişiklikler</a></div>
+      <div class="tabs" id="htabs"><a class="on" data-k="all">Tümü</a><a data-k="note">Notlar</a><a data-k="chg">Değişiklikler</a>${wDocs?.length ? '<a data-k="doc">Dokümanlar</a>' : ''}</div>
       <div class="tl" id="tl"></div>
     </div>
     </div>
   </div>
+      ${wDocs ? '<div class="card" style="margin-top:14px" id="docc"></div>' : ''}
       ${PLAN_TYPES.includes(w.item_type) || wProds.length || wAssets.length ? `<div class="card" style="margin-top:14px" id="buys"><div class="ch">${ico('cart')}Satın Alınan Sistem / Ürünler<span class="sp"></span>${edit || isManager() ? `<button class="btn sm" id="wpn">${ico('plus')}Sistem / Ürün Ekle</button>` : ''}</div>
         ${productTable(wProds, { item: false, empty: 'Bu projeye bağlı sistem / ürün yok. Ör. “XX tedarikçisinden YY sistemi”: lisans, bakım ve danışmanlık bedelleriyle ekleyin.' })}
         <div class="ch" style="margin-top:16px">${ico('device')}Cihazlar (kalem kalem)<span class="sp"></span>${edit || isManager() ? `<button class="btn sm" id="wan">${ico('plus')}Cihaz Ekle</button>` : ''}</div>
@@ -921,8 +929,9 @@ async function viewDetail(main, no) {
   const reload = () => { viewDetail(main, no); renderSide(); };
   if ($('#actc')) { bindActs($('#actc'), reload); $('#addAct') && ($('#addAct').onclick = () => actionForm({ work_item_id: w.id }, reload)); }
   // tarihçe
-  const events = buildHistory(w, notesR.data || [], auditR.data || []);
-  const drawTl = (k) => { const ev = events.filter((e) => k === 'all' || e.kind === k); $('#tl').innerHTML = ev.length ? ev.map((e) => `<div class="tli"><span class="dot ${e.cls}">${ico(e.icon)}</span><div class="c"><b>${esc(e.who)}</b><small>${fDT(e.at)} · ${esc(e.label)}</small>${e.html}</div></div>`).join('') : '<div class="empty">Kayıt yok.</div>'; };
+  const events = buildHistory(w, notesR.data || [], auditR.data || [], wDocs || []);
+  if ($('#docc')) docCard($('#docc'), w, wDocs, () => viewDetail(main, no));
+  const drawTl = (k) => { const ev = events.filter((e) => k === 'all' || e.kind === k); $('#tl').innerHTML = ev.length ? ev.map((e) => `<div class="tli"><span class="dot ${e.cls}">${ico(e.icon)}</span><div class="c"><b>${esc(e.who)}</b><small>${fDT(e.at)} · ${esc(e.label)}</small>${e.html}</div></div>`).join('') : '<div class="empty">Kayıt yok.</div>'; bindDocRows($('#tl'), wDocs || [], () => viewDetail(main, no)); };
   drawTl('all');
   $$('#htabs a').forEach((a) => (a.onclick = () => { $$('#htabs a').forEach((x) => x.classList.toggle('on', x === a)); drawTl(a.dataset.k); }));
 
@@ -1016,13 +1025,24 @@ function fmtVal(k, v) {
   if (t === 'money') return money(v);
   const s = String(v); return s.length > 120 ? s.slice(0, 120) + '…' : s;
 }
-function buildHistory(w, notes, audit) {
+function buildHistory(w, notes, audit, docs = []) {
   const ev = [];
+  docs.forEach((d) => {
+    const mail = d.category === 'eposta';
+    const to = mail && d.mail_to ? d.mail_to.split(/[;,]/).filter((x) => x.trim()) : [];
+    ev.push({ at: d.doc_date, who: mail && d.mail_from ? mailName(d.mail_from) : pname(d.created_by), kind: 'doc', label: (DCAT[d.category] || 'Doküman') + (mail && to.length ? ' → ' + mailName(to[0]) + (to.length > 1 ? ' +' + (to.length - 1) : '') : '') + (mail ? ' · ekleyen ' + pname(d.created_by) : ''),
+      icon: DICO[d.category] || 'doc', cls: d.category === 'onay' ? (d.approval_status === 'reddedildi' ? 'd-block' : 'd-solve') : 'd-doc',
+      html: `<div class="tdoc" data-doc="${d.id}"><b>${esc(d.title)}</b>${d.approval_status ? ` <span class="tag ${DAPPR_T[d.approval_status]}">${DAPPR[d.approval_status]}</span>` : ''}${d.body ? `<p>${esc(d.body.length > 280 ? d.body.slice(0, 280) + '…' : d.body)}</p>` : ''}${d.file_path ? `<small>${ico('clip')}${esc(d.file_name || '')} · ${fSize(d.file_size)}</small>` : ''}${safeUrl(d.link_url) ? `<small>${ico('ext')}bağlantı</small>` : ''}</div>` });
+  });
   notes.forEach((n) => ev.push({ at: n.created_at, who: pname(n.author_id), kind: 'note', label: 'Not · ' + NOTE_T[n.note_type], icon: n.note_type === 'tikanma' ? 'lock' : n.note_type === 'cozum' ? 'check' : 'chat', cls: n.note_type === 'tikanma' ? 'd-block' : n.note_type === 'cozum' ? 'd-solve' : 'd-note', html: `<p>${esc(n.body)}</p>` }));
   let hasCreate = false;
   audit.forEach((a) => {
     const who = a.changed_by ? pname(a.changed_by) : 'Sistem';
     if (a.table_name === 'work_notes') return; // notlar ayrıca gösteriliyor
+    if (a.table_name === 'documents') { // dokümanlar kendi tarihleriyle gösteriliyor; yalnızca silinenler
+      if (a.action === 'DELETE') { const o = a.old_data || {}; ev.push({ at: a.changed_at, who, kind: 'doc', label: 'Doküman silindi', icon: 'x', cls: 'd-block', html: `<p>${esc(DCAT[o.category] || 'Doküman')}: ${esc(o.title || '')}${o.file_name ? ` <small class="muted">(${esc(o.file_name)})</small>` : ''}</p>` }); }
+      return;
+    }
     if (a.table_name === 'consultancy_logs') {
       const n = a.new_data || a.old_data || {};
       if (a.action === 'UPDATE') return;
@@ -2640,6 +2660,292 @@ async function viewContracts(main) {
     ['Kalan Gün', (c) => ctrState(c).dl ?? ''], ['Yıllık Bedel', (c) => numTR(c.annual_amount)], ['Para Birimi', (c) => c.currency], ['Kur', (c) => numTR(c.fx_rate)], ['Yıllık Bedel (TL)', (c) => numTR(ctrYearTry(c))], ['Ödeme', (c) => CPAY[c.payment_period]],
     ['Sorumlu', (c) => (c.owner_id ? pname(c.owner_id) : '')], ['Bağlı Kayıt', (c) => (c.work_item_id && itemById(c.work_item_id) ? rc(itemById(c.work_item_id)) : '')], ['Sistemler', (c) => (S.ctrProds || []).filter((p) => p.contract_id === c.id).map((p) => p.name).join(', ')], ['Belge', (c) => c.document_url || ''],
   ], rowsF());
+  draw();
+}
+
+// ---- DOKÜMAN ARŞİVİ ----
+const DCAT = { eposta: 'E-posta', teknik_sartname: 'Teknik Şartname', kapsam: 'Kapsam / İş Tanımı', onay: 'Onay', teklif: 'Teklif', liste: 'Liste / Tablo', sozlesme: 'Sözleşme / Protokol', toplanti: 'Toplantı Notu', rapor: 'Rapor', diger: 'Diğer' };
+const DICO = { eposta: 'mail', teknik_sartname: 'doc', kapsam: 'list', onay: 'check', teklif: 'money', liste: 'list', sozlesme: 'doc', toplanti: 'chat', rapor: 'chart', diger: 'clip' };
+const DAPPR = { bekliyor: 'Onay bekliyor', onaylandi: 'Onaylandı', reddedildi: 'Reddedildi' };
+const DAPPR_T = { bekliyor: 't-bekliyor', onaylandi: 't-tamamlandi', reddedildi: 't-devam' };
+const DOC_MAX = 25 * 1024 * 1024;
+const DOC_BAD = /\.(exe|bat|cmd|com|scr|msi|ps1|vbs|vbe|js|jse|wsf|jar|html?|svg|hta|lnk|dll|sh)$/i;
+const fSize = (n) => (n == null ? '' : n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(0) + ' KB' : (n / 1048576).toFixed(1).replace('.', ',') + ' MB');
+const docCanAdd = (w) => !!w && (isManager() || canEdit(w));
+const docCanEdit = (d) => isManager() || d.created_by === S.me.id;
+const mailName = (s) => { const m = String(s || '').match(/^\s*"?([^"<]*?)"?\s*<[^>]+>/); return (m && m[1].trim()) || String(s || '').replace(/[<>]/g, '').trim(); };
+const toLocalDT = (iso) => { const d = iso ? new Date(iso) : new Date(); const p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; };
+const fromLocalDT = (v) => (v ? new Date(v).toISOString() : new Date().toISOString());
+function guessCat(name, mail) {
+  const n = String(name || '').toLocaleLowerCase('tr-TR');
+  if (mail || /\.(msg|eml)$/.test(n)) return 'eposta';
+  if (/şartname|sartname|spesifikasyon|specification|teknik/.test(n)) return 'teknik_sartname';
+  if (/kapsam|scope|iş tanımı|is tanimi|sow\b/.test(n)) return 'kapsam';
+  if (/onay|approv|olur\b/.test(n)) return 'onay';
+  if (/teklif|quot|proposal|offer/.test(n)) return 'teklif';
+  if (/sözleşme|sozlesme|protokol|contract|agreement/.test(n)) return 'sozlesme';
+  if (/toplantı|toplanti|tutanak|meeting|mom\b/.test(n)) return 'toplanti';
+  if (/rapor|report/.test(n)) return 'rapor';
+  if (/\.(xlsx?|csv|ods)$/.test(n)) return 'liste';
+  return 'diger';
+}
+const safeKey = (name) => { const tr = { ç: 'c', ğ: 'g', ı: 'i', ö: 'o', ş: 's', ü: 'u', Ç: 'C', Ğ: 'G', İ: 'I', Ö: 'O', Ş: 'S', Ü: 'U' }; const s = String(name).replace(/[çğıöşüÇĞİÖŞÜ]/g, (c) => tr[c]).normalize('NFKD').replace(/[^\w.\-]+/g, '_').replace(/_+/g, '_').replace(/^[._]+/, ''); return (s || 'dosya').slice(-120); };
+
+async function loadDocs(q) {
+  let r = sb.from('documents').select('*').order('doc_date', { ascending: false }).limit(3000);
+  if (q) r = q(r);
+  const { data, error } = await r;
+  if (error) throw error;
+  return data || [];
+}
+
+// dosyayı yeni sekmede aç / indir (açılır pencere engeline takılmamak için sekme önce açılır)
+async function docOpen(d, download) {
+  const win = download ? null : window.open('', '_blank');
+  if (win) win.document.write('<p style="font:14px sans-serif;color:#6B7383;padding:20px">Dosya açılıyor…</p>');
+  const { data, error } = await sb.storage.from('belgeler').download(d.file_path);
+  if (error || !data) { win && win.close(); return toast('Dosya açılamadı: ' + (error?.message || 'dosya alınamadı'), true); }
+  const url = URL.createObjectURL(d.mime_type ? new Blob([data], { type: d.mime_type }) : data);
+  if (win) { win.opener = null; win.location.href = url; } else { const a = document.createElement('a'); a.href = url; a.download = d.file_name || 'dosya'; document.body.appendChild(a); a.click(); a.remove(); }
+  setTimeout(() => URL.revokeObjectURL(url), 120000);
+}
+const canInline = (d) => /^(application\/pdf|image\/(png|jpe?g|gif|webp)|text\/plain)$/i.test(d.mime_type || '') || /\.(pdf|png|jpe?g|gif|webp|txt)$/i.test(d.file_name || '');
+
+async function docDelete(d) {
+  if (!confirm(`“${d.title}” arşivden silinsin mi?${d.file_path ? ' Dosya da silinir.' : ''}`)) return false;
+  if (d.file_path) { const { error } = await sb.storage.from('belgeler').remove([d.file_path]); if (error) { toast('Dosya silinemedi: ' + error.message, true); return false; } }
+  const { error } = await sb.from('documents').delete().eq('id', d.id);
+  if (error) { toast(trErr(error), true); return false; }
+  toast('Doküman silindi.'); return true;
+}
+
+// doküman görüntüleme
+function docView(d, after) {
+  const w = itemById(d.work_item_id), mail = d.category === 'eposta';
+  const { f, close } = modal(`${mHead(DICO[d.category] || 'doc', esc(DCAT[d.category] || 'Doküman'))}
+    <h3 class="dvt">${esc(d.title)}</h3>
+    <div class="dvm">
+      ${mail && d.mail_from ? `<div><span>Gönderen</span><b>${esc(d.mail_from)}</b></div>` : ''}
+      ${mail && d.mail_to ? `<div><span>Alıcı</span>${esc(d.mail_to)}</div>` : ''}
+      ${mail && d.mail_cc ? `<div><span>Bilgi</span>${esc(d.mail_cc)}</div>` : ''}
+      <div><span>Tarih</span>${fDT(d.doc_date)}</div>
+      ${d.approval_status ? `<div><span>Onay Durumu</span><span class="tag ${DAPPR_T[d.approval_status]}">${DAPPR[d.approval_status]}</span></div>` : ''}
+      ${w ? `<div><span>Bağlı Kayıt</span><a href="#/kayit/${w.item_no}" data-close>${rc(w)} · ${esc(w.title)}</a></div>` : ''}
+      <div><span>Ekleyen</span>${esc(pname(d.created_by))} · ${fDT(d.created_at)}</div>
+      ${d.file_path ? `<div><span>Dosya</span>${ico('clip')} ${esc(d.file_name || 'dosya')} <small class="muted">${fSize(d.file_size)}</small></div>` : ''}
+      ${safeUrl(d.link_url) ? `<div><span>Bağlantı</span><a href="${esc(d.link_url)}" target="_blank" rel="noopener noreferrer">${esc(d.link_url.length > 70 ? d.link_url.slice(0, 70) + '…' : d.link_url)} ${ico('ext')}</a></div>` : ''}
+    </div>
+    ${d.body ? `<div class="dvb">${esc(d.body)}</div>` : ''}
+    <div class="form-actions">${docCanEdit(d) ? `<button type="button" class="btn ghost" id="dvdel">${ico('x')}Sil</button><button type="button" class="btn o" id="dved">${ico('edit')}Düzenle</button>` : ''}<span class="sp"></span>
+      ${d.file_path ? `${canInline(d) ? `<button type="button" class="btn o" id="dvopen">${ico('eye')}Aç</button>` : ''}<button type="button" class="btn" id="dvdl">${ico('down')}İndir</button>` : '<button type="button" class="btn" data-close>Kapat</button>'}</div>`, 760);
+  f.onsubmit = (e) => e.preventDefault();
+  $('#dvopen', f) && ($('#dvopen', f).onclick = () => docOpen(d));
+  $('#dvdl', f) && ($('#dvdl', f).onclick = () => docOpen(d, true));
+  $('#dved', f) && ($('#dved', f).onclick = () => { close(); docForm(d, w, after); });
+  $('#dvdel', f) && ($('#dvdel', f).onclick = async () => { if (await docDelete(d)) { close(); after && after(); } });
+}
+
+// dosyasız kayıt ekleme (e-posta metni yapıştırma, link) ya da düzenleme
+function docForm(d = {}, w, after) {
+  const ed = !!d.id;
+  if (!ed && !docCanAdd(w)) return toast('Bu kayda doküman eklemek için kaydın sorumlusu, atananı ya da yönetici olmalısınız.', true);
+  const { f, close } = modal(`${mHead(ed ? 'edit' : 'plus', ed ? 'Dokümanı Düzenle' : 'Not, E-posta Metni veya Bağlantı Ekle')}
+    ${w ? `<p class="muted" style="margin:-4px 0 12px">${rc(w)} · ${esc(w.title)}</p>` : ''}
+    <div class="grid2">
+      ${fSel('category', 'Tür', DCAT, d.category || 'eposta')}
+      <div class="fld"><label>Tarih *</label><input type="datetime-local" name="doc_date" value="${toLocalDT(d.doc_date)}" required></div>
+      ${fIn('title', 'Başlık / Konu', d.title, { req: true, full: true, ph: 'Ör. Axata – teknik şartname revizyonu hk.' })}
+      <div class="full grid2 dmail" style="gap:inherit">${fIn('mail_from', 'Gönderen', d.mail_from, { ph: 'Ad Soyad <e-posta>' })}${fIn('mail_to', 'Alıcı', d.mail_to)}${fIn('mail_cc', 'Bilgi (CC)', d.mail_cc, { full: true })}</div>
+      <div class="dappr">${fSel('approval_status', 'Onay Durumu', DAPPR, d.approval_status || 'onaylandi')}</div>
+      ${fIn('link_url', 'Bağlantı (SharePoint, Drive vb.)', d.link_url, { full: true, ph: 'https://…' })}
+      ${fTa('body', 'Metin / Açıklama', d.body, { ph: 'E-posta metnini buraya yapıştırabilir ya da dokümanla ilgili açıklama yazabilirsiniz.' })}
+      ${ed && d.file_path ? `<div class="fld full"><label>Dosya</label><div>${ico('clip')} ${esc(d.file_name)} <small class="muted">${fSize(d.file_size)} · dosya değiştirilemez; gerekirse yeni doküman olarak yükleyin</small></div></div>` : ''}
+    </div>
+    <div class="form-actions">${ed && docCanEdit(d) ? `<button type="button" class="btn ghost" id="dfdel">${ico('x')}Sil</button><span class="sp"></span>` : ''}<button type="button" class="btn o" data-close>Vazgeç</button><button class="btn" type="submit">${ico('check')}Kaydet</button></div>`, 720);
+  f.body.style.minHeight = '150px';
+  const vis = () => { $('.dmail', f).style.display = f.category.value === 'eposta' ? '' : 'none'; $('.dappr', f).style.display = f.category.value === 'onay' ? '' : 'none'; };
+  f.category.onchange = vis; vis();
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const t = (k) => f[k].value.trim() || null, mail = f.category.value === 'eposta';
+    const v = { category: f.category.value, title: f.title.value.trim(), doc_date: fromLocalDT(f.doc_date.value), link_url: t('link_url'), body: t('body'),
+      mail_from: mail ? t('mail_from') : null, mail_to: mail ? t('mail_to') : null, mail_cc: mail ? t('mail_cc') : null, approval_status: f.category.value === 'onay' ? f.approval_status.value : null };
+    if (!v.title) return toast('Başlık girin.', true);
+    if (v.link_url && !safeUrl(v.link_url)) return toast('Bağlantı http:// veya https:// ile başlamalı.', true);
+    if (!ed && !v.link_url && !v.body) return toast('Metin ya da bağlantı girin. Dosya eklemek için “Dosya Yükle” düğmesini kullanın.', true);
+    const btn = $('button[type=submit]', f); btn.disabled = true;
+    const r = ed ? await sb.from('documents').update(v).eq('id', d.id) : await sb.from('documents').insert({ ...v, work_item_id: w.id, created_by: S.me.id });
+    btn.disabled = false;
+    if (r.error) return toast(trErr(r.error), true);
+    toast(ed ? 'Doküman güncellendi.' : 'Arşive eklendi.'); close(); after && after();
+  };
+  $('#dfdel', f) && ($('#dfdel', f).onclick = async () => { if (await docDelete(d)) { close(); after && after(); } });
+  (ed ? f.title : f.title).focus();
+}
+
+// dosya yükleme: seçilen her dosya için tür, başlık ve tarih kontrol edilir
+async function docUpload(w, fileList, after) {
+  if (!docCanAdd(w)) return toast('Bu kayda doküman eklemek için kaydın sorumlusu, atananı ya da yönetici olmalısınız.', true);
+  const files = [...fileList], rows = [], skipped = [];
+  for (const file of files) {
+    if (DOC_BAD.test(file.name)) { skipped.push(`${file.name} (bu dosya türüne izin verilmiyor)`); continue; }
+    if (file.size > DOC_MAX) { skipped.push(`${file.name} (25 MB sınırını aşıyor)`); continue; }
+    let mail = null, mailErr = '';
+    if (/\.(msg|eml)$/i.test(file.name)) { try { mail = await parseMail(file); } catch (e) { mailErr = e.message; } }
+    rows.push({ file, mail, mailErr, category: guessCat(file.name, mail), title: (mail?.subject || file.name.replace(/\.[^.]+$/, '')).slice(0, 300) || file.name, date: mail?.date || null, approval: 'onaylandi' });
+  }
+  if (!rows.length) return toast('Yüklenecek uygun dosya yok: ' + skipped.join(', '), true);
+  const { f, close } = modal(`${mHead('upload', 'Dosya Yükle')}
+    <p class="muted" style="margin:-4px 0 12px">${rc(w)} · ${esc(w.title)}</p>
+    ${skipped.length ? `<div class="warnbox">${ico('warn')} Atlanan dosyalar: ${esc(skipped.join(', '))}</div>` : ''}
+    <div class="uplist">${rows.map((r, i) => `<div class="upr" data-i="${i}">
+      <div class="uph">${ico(r.mail ? 'mail' : 'clip')}<b>${esc(r.file.name)}</b><small class="muted">${fSize(r.file.size)}</small><span class="sp"></span><span class="ups"></span><a data-rmf="${i}" title="Listeden çıkar">${ico('x')}</a></div>
+      ${r.mail ? `<div class="upm">${r.mail.from ? `<span><i>Gönderen</i> ${esc(r.mail.from)}</span>` : ''}${r.mail.to ? `<span><i>Alıcı</i> ${esc(r.mail.to.length > 140 ? r.mail.to.slice(0, 140) + '…' : r.mail.to)}</span>` : ''}${r.mail.attachments ? `<span><i>Ek</i> ${r.mail.attachments} dosya (e-postanın içinde saklanır)</span>` : ''}${r.mail.body ? `<span class="upb">${esc(r.mail.body.slice(0, 220))}${r.mail.body.length > 220 ? '…' : ''}</span>` : ''}</div>` : r.mailErr ? `<div class="upm"><span class="muted">${esc(r.mailErr)} Dosya yine de yüklenebilir.</span></div>` : ''}
+      <div class="upf">
+        <div class="fld"><label>Tür</label><select data-k="category">${opts(DCAT, r.category)}</select></div>
+        <div class="fld upt"><label>Başlık / Konu</label><input data-k="title" value="${esc(r.title)}" maxlength="300"></div>
+        <div class="fld"><label>Tarih</label><input type="datetime-local" data-k="date" value="${toLocalDT(r.date)}"></div>
+        <div class="fld upa" ${r.category === 'onay' ? '' : 'style="display:none"'}><label>Onay Durumu</label><select data-k="approval">${opts(DAPPR, 'onaylandi')}</select></div>
+      </div></div>`).join('')}</div>
+    <div class="form-actions"><span class="muted" style="font-size:12px">Dosya başına en çok 25 MB. Outlook e-postasını masaüstüne sürükleyip (.msg) buraya yükleyebilirsiniz.</span><span class="sp"></span><button type="button" class="btn o" data-close>Vazgeç</button><button class="btn" type="submit">${ico('upload')}<span id="upbtn">${rows.length} Dosyayı Yükle</span></button></div>`, 880);
+  const live = () => rows.filter((r) => !r.removed && !r.done);
+  $$('.upr', f).forEach((el) => {
+    const r = rows[el.dataset.i];
+    $$('[data-k]', el).forEach((inp) => (inp.oninput = inp.onchange = () => { r[inp.dataset.k] = inp.value; if (inp.dataset.k === 'category') $('.upa', el).style.display = inp.value === 'onay' ? '' : 'none'; }));
+    $('[data-rmf]', el).onclick = () => { r.removed = true; el.remove(); $('#upbtn', f).textContent = `${live().length} Dosyayı Yükle`; if (!live().length) close(); };
+  });
+  let busy = false;
+  f.onsubmit = async (e) => {
+    e.preventDefault(); if (busy) return;
+    const todo = live(); if (!todo.length) return close();
+    if (todo.some((r) => !String(r.title).trim())) return toast('Her dosya için başlık girin.', true);
+    busy = true; const btn = $('button[type=submit]', f); btn.disabled = true;
+    let ok = 0; const fails = [];
+    for (const r of todo) {
+      const el = $(`.upr[data-i="${rows.indexOf(r)}"]`, f), st = $('.ups', el);
+      st.className = 'ups run'; st.textContent = 'yükleniyor…';
+      const path = `${w.id}/${crypto.randomUUID()}/${safeKey(r.file.name)}`;
+      const up = await sb.storage.from('belgeler').upload(path, r.file, { contentType: r.file.type || (/\.msg$/i.test(r.file.name) ? 'application/vnd.ms-outlook' : /\.eml$/i.test(r.file.name) ? 'message/rfc822' : 'application/octet-stream'), upsert: false });
+      if (up.error) { st.className = 'ups err'; st.textContent = 'yüklenemedi'; fails.push(`${r.file.name}: ${up.error.message}`); continue; }
+      const m = r.mail || {};
+      const ins = await sb.from('documents').insert({ work_item_id: w.id, created_by: S.me.id, category: r.category, title: String(r.title).trim().slice(0, 300), doc_date: fromLocalDT(r.date),
+        mail_from: m.from || null, mail_to: m.to || null, mail_cc: m.cc || null, body: m.body ? m.body.slice(0, 200000) : null, approval_status: r.category === 'onay' ? r.approval : null,
+        file_path: path, file_name: r.file.name.slice(0, 250), file_size: r.file.size, mime_type: r.file.type || null });
+      if (ins.error) { await sb.storage.from('belgeler').remove([path]); st.className = 'ups err'; st.textContent = 'kaydedilemedi'; fails.push(`${r.file.name}: ${trErr(ins.error)}`); continue; }
+      r.done = true; ok++; st.className = 'ups ok'; st.textContent = '✓ yüklendi';
+    }
+    busy = false; btn.disabled = false;
+    if (fails.length) { toast(`${ok} dosya yüklendi, ${fails.length} dosya yüklenemedi: ${fails.join(' · ')}`, true); $('#upbtn', f).textContent = 'Kalanları Tekrar Dene'; if (ok) after && after(true); return; }
+    toast(ok === 1 ? 'Dosya arşive eklendi.' : `${ok} dosya arşive eklendi.`); close(); after && after();
+  };
+}
+function pickFiles(cb) { const i = document.createElement('input'); i.type = 'file'; i.multiple = true; i.onchange = () => i.files.length && cb(i.files); i.click(); }
+function dropZone(el, cb) {
+  el.addEventListener('dragover', (e) => { if ([...(e.dataTransfer?.types || [])].includes('Files')) { e.preventDefault(); el.classList.add('drop'); } });
+  el.addEventListener('dragleave', (e) => { if (!el.contains(e.relatedTarget)) el.classList.remove('drop'); });
+  el.addEventListener('drop', (e) => { if (!e.dataTransfer?.files?.length) return; e.preventDefault(); el.classList.remove('drop'); cb(e.dataTransfer.files); });
+}
+
+// doküman satırları
+function docRows(list, o = {}) {
+  if (!list.length) return `<div class="empty">${o.empty || 'Doküman yok.'}</div>`;
+  return `<div class="dlist">${list.map((d) => { const w = o.item !== false && itemById(d.work_item_id); return `<div class="dr" data-doc="${d.id}">
+    <span class="dic c-${d.category}">${ico(DICO[d.category] || 'doc')}</span>
+    <div class="dm"><b>${esc(d.title)}</b>
+      <small>${esc(DCAT[d.category])}${d.approval_status ? ` · <span class="tag ${DAPPR_T[d.approval_status]}">${DAPPR[d.approval_status]}</span>` : ''}${d.category === 'eposta' && d.mail_from ? ` · ${esc(mailName(d.mail_from))}${d.mail_to ? ' → ' + esc(mailName(d.mail_to.split(/[;,]/)[0])) + (d.mail_to.split(/[;,]/).length > 1 ? ' +' + (d.mail_to.split(/[;,]/).filter((x) => x.trim()).length - 1) : '') : ''}` : ''}${d.file_path ? ` · ${ico('clip')}${esc(d.file_name || '')} <span class="muted">${fSize(d.file_size)}</span>` : ''}${safeUrl(d.link_url) ? ` · ${ico('ext')}bağlantı` : ''}</small>
+      ${w ? `<small><a class="code" href="#/kayit/${w.item_no}">${rc(w)}</a> ${esc(w.title)}</small>` : ''}</div>
+    <div class="dd">${fD(d.doc_date)}<small>${esc(pname(d.created_by).split(' ')[0])}</small></div></div>`; }).join('')}</div>`;
+}
+function bindDocRows(box, list, after) { $$('[data-doc]', box).forEach((el) => (el.onclick = (e) => { if (e.target.closest('a')) return; const d = list.find((x) => x.id === el.dataset.doc); d && docView(d, after); })); }
+const docSearch = (d, q) => !q || [d.title, d.mail_from, d.mail_to, d.mail_cc, d.file_name, d.body, DCAT[d.category]].join(' ').toLocaleLowerCase('tr-TR').includes(q.toLocaleLowerCase('tr-TR'));
+
+// kayıt detayındaki doküman kartı
+function docCard(box, w, docs, reload) {
+  const can = docCanAdd(w), st = { c: '', q: '' };
+  const cnt = docs.reduce((a, d) => ((a[d.category] = (a[d.category] || 0) + 1), a), {});
+  box.innerHTML = `<div class="ch">${ico('folder')}Doküman Arşivi <span class="muted" style="font-weight:500;font-size:12px">${docs.length} doküman</span><span class="sp"></span>${can ? `<button class="btn sm o" id="dnote">${ico('plus')}Metin / Link</button><button class="btn sm" id="dup">${ico('upload')}Dosya Yükle</button>` : ''}</div>
+    ${docs.length ? `<div class="dflt"><div class="chips">${['', ...Object.keys(DCAT).filter((k) => cnt[k])].map((k) => `<a data-c="${k}" class="${k === '' ? 'on' : ''}">${k ? DCAT[k] : 'Tümü'} <b>${k ? cnt[k] : docs.length}</b></a>`).join('')}</div><input id="dq" placeholder="Konu, kişi veya metin ara…"></div>` : ''}
+    <div id="dls"></div>
+    ${can ? `<div class="dzone">${ico('upload')} Dosyaları buraya sürükleyin <small>e-posta (.msg, .eml), PDF, Word, Excel, görsel…</small></div>` : ''}`;
+  const draw = () => { const l = docs.filter((d) => (!st.c || d.category === st.c) && docSearch(d, st.q)); $('#dls', box).innerHTML = docRows(l, { item: false, empty: docs.length ? 'Bu filtreye uyan doküman yok.' : 'Henüz doküman yok. E-posta yazışmalarını, şartnameleri, teklifleri ve onayları buraya ekleyerek kaydın tarihçesini oluşturun.' }); bindDocRows($('#dls', box), l, reload); };
+  $$('.chips a', box).forEach((a) => (a.onclick = () => { st.c = a.dataset.c; $$('.chips a', box).forEach((x) => x.classList.toggle('on', x === a)); draw(); }));
+  $('#dq', box) && ($('#dq', box).oninput = (e) => { st.q = e.target.value.trim(); draw(); });
+  if (can) {
+    $('#dup', box).onclick = () => pickFiles((fl) => docUpload(w, fl, reload));
+    $('#dnote', box).onclick = () => docForm({}, w, reload);
+    $('.dzone', box).onclick = () => pickFiles((fl) => docUpload(w, fl, reload));
+    dropZone(box, (fl) => docUpload(w, fl, reload));
+  }
+  draw();
+}
+
+// genel doküman arşivi sayfası
+async function viewDocs(main) {
+  await Promise.all([loadRefs(), loadItems()]);
+  let docs;
+  try { docs = await loadDocs(); } catch (e) { main.innerHTML = `<div class="card empty">Doküman arşivi yüklenemedi: ${esc(trErr(e))}</div>`; return; }
+  const st = JSON.parse(sessionStorage.getItem('ssy_doc') || '{}');
+  const F = { q: '', c: st.c || '', w: st.w || '', t: st.t || '', from: '', to: '' };
+  const month = new Date(); month.setDate(1); month.setHours(0, 0, 0, 0);
+  const items = [...new Set(docs.map((d) => d.work_item_id))].map(itemById).filter(Boolean).sort((a, b) => a.item_no - b.item_no);
+  const kp = (k, cls, icon, label, val, sub) => kpiH('', cls, icon, label, val, sub).replace('class="card kpi"', `class="card kpi" data-k="${k}"`);
+  main.innerHTML = `<div class="ph"><div><h1>Doküman Arşivi</h1><p>Projelere, taleplere ve isteklere eklenen e-posta yazışmaları, şartnameler, teklifler, onaylar ve diğer belgeler.</p></div><span class="sp"></span><button class="btn o" id="dexp">${ico('doc')}Excel’e Aktar</button><button class="btn" id="dnew">${ico('upload')}Doküman Ekle</button></div>
+    <div class="kpis">
+      ${kp('', 'b', 'folder', 'Toplam Doküman', docs.length, `<small>${items.length} kayıtta</small>`)}
+      ${kp('eposta', 'g', 'mail', 'E-posta Yazışması', docs.filter((d) => d.category === 'eposta').length, '<small>tarihçeye eklenen</small>')}
+      ${kp('onay', 'y', 'check', 'Onay Belgesi', docs.filter((d) => d.category === 'onay').length, docs.some((d) => d.approval_status === 'bekliyor') ? `<span class="dn">${docs.filter((d) => d.approval_status === 'bekliyor').length} onay bekliyor</span>` : '<small>onaylar ve kararlar</small>')}
+      ${kp('ay', 'r', 'clock', 'Bu Ay Eklenen', docs.filter((d) => new Date(d.created_at) >= month).length, '<small>yeni yüklenenler</small>')}
+    </div>
+    <div class="filters">
+      <select id="dfc"><option value="">Tür: Tümü</option>${opts(DCAT, '')}</select>
+      <select id="dfw"><option value="">Kayıt: Tümü</option>${items.map((w) => `<option value="${w.id}">${esc(rc(w))} · ${esc(w.title.length > 50 ? w.title.slice(0, 50) + '…' : w.title)}</option>`).join('')}</select>
+      <select id="dft"><option value="">Kayıt türü: Tümü</option><option value="plan">Projeler ve Planlar</option><option value="cr">Talep ve İstekler</option><option value="talep">Satın Alma Talepleri</option></select>
+      <label class="dl">Tarih <input type="date" id="dff"> – <input type="date" id="dft2"></label>
+      <input id="dfq" placeholder="Konu, kişi, dosya adı veya e-posta metninde ara…" style="flex:1;min-width:220px">
+    </div>
+    <div id="dfx"></div>
+    <div class="card" id="dlc"></div>`;
+  $('#dfc').value = F.c; $('#dfw').value = items.some((w) => w.id === F.w) ? F.w : (F.w = ''); $('#dft').value = F.t;
+  const rowsF = () => docs.filter((d) => {
+    if (F.c === 'ay') { if (new Date(d.created_at) < month) return false; } else if (F.c && d.category !== F.c) return false;
+    if (F.w && d.work_item_id !== F.w) return false;
+    if (F.t) { const w = itemById(d.work_item_id); const t = w?.item_type; if (F.t === 'plan' ? !PLAN_TYPES.includes(t) : t !== F.t) return false; }
+    const dd = isoD(new Date(d.doc_date));
+    if (F.from && dd < F.from) return false;
+    if (F.to && dd > F.to) return false;
+    return docSearch(d, F.q);
+  });
+  const reload = () => viewDocs(main);
+  const draw = () => {
+    sessionStorage.setItem('ssy_doc', JSON.stringify({ c: F.c, w: F.w, t: F.t }));
+    $$('.kpis [data-k]').forEach((k) => k.classList.toggle('on', !!F.c && k.dataset.k === F.c));
+    const l = rowsF(), any = F.c || F.w || F.t || F.from || F.to || F.q;
+    $('#dfx').innerHTML = any ? `<div class="cphf">${ico('filter')}Süzülüyor · ${l.length} doküman <a id="dclr">Süzmeyi kaldır</a></div>` : '';
+    $('#dclr') && ($('#dclr').onclick = () => { Object.assign(F, { q: '', c: '', w: '', t: '', from: '', to: '' }); ['#dfc', '#dfw', '#dft', '#dff', '#dft2', '#dfq'].forEach((s) => ($(s).value = '')); draw(); });
+    $('#dlc').innerHTML = docRows(l, { empty: docs.length ? 'Bu filtreye uyan doküman yok.' : 'Henüz doküman yok. Bir projenin veya talebin detayından ya da “Doküman Ekle” düğmesiyle ekleyebilirsiniz.' });
+    bindDocRows($('#dlc'), l, reload);
+  };
+  $$('.kpis [data-k]').forEach((k) => (k.onclick = () => { F.c = F.c === k.dataset.k ? '' : k.dataset.k; $('#dfc').value = DCAT[F.c] ? F.c : ''; draw(); }));
+  $('#dfc').onchange = (e) => { F.c = e.target.value; draw(); };
+  $('#dfw').onchange = (e) => { F.w = e.target.value; draw(); };
+  $('#dft').onchange = (e) => { F.t = e.target.value; draw(); };
+  $('#dff').onchange = (e) => { F.from = e.target.value; draw(); };
+  $('#dft2').onchange = (e) => { F.to = e.target.value; draw(); };
+  $('#dfq').oninput = (e) => { F.q = e.target.value.trim(); draw(); };
+  $('#dexp').onclick = () => csvDl('Doküman Arşivi', [
+    ['Tarih', (d) => fDT(d.doc_date)], ['Tür', (d) => DCAT[d.category]], ['Başlık / Konu', (d) => d.title], ['Kayıt', (d) => (itemById(d.work_item_id) ? rc(itemById(d.work_item_id)) : '')], ['Kayıt Adı', (d) => itemById(d.work_item_id)?.title || ''],
+    ['Gönderen', (d) => d.mail_from || ''], ['Alıcı', (d) => d.mail_to || ''], ['Onay Durumu', (d) => DAPPR[d.approval_status] || ''], ['Dosya', (d) => d.file_name || ''], ['Boyut', (d) => fSize(d.file_size)], ['Bağlantı', (d) => d.link_url || ''], ['Ekleyen', (d) => pname(d.created_by)], ['Eklenme', (d) => fDT(d.created_at)],
+  ], rowsF());
+  $('#dnew').onclick = () => {
+    const cand = (S.items || []).filter((w) => !w.is_deleted && docCanAdd(w)).sort((a, b) => b.item_no - a.item_no);
+    if (!cand.length) return toast('Doküman ekleyebileceğiniz bir kayıt yok. Kaydın sorumlusu, atananı ya da yönetici olmalısınız.', true);
+    const { f, close } = modal(`${mHead('upload', 'Doküman Ekle')}
+      <div class="fld"><label>Hangi kayda eklenecek? *</label><select name="w">${cand.map((w) => `<option value="${w.id}" ${w.id === F.w ? 'selected' : ''}>${esc(rc(w))} · ${esc(w.title)}</option>`).join('')}</select></div>
+      <div class="form-actions"><button type="button" class="btn o" data-close>Vazgeç</button><span class="sp"></span><button type="button" class="btn o" id="anote">${ico('plus')}Metin / Link</button><button class="btn" type="submit">${ico('upload')}Dosya Seç</button></div>`, 560);
+    const pick = () => itemById(f.w.value);
+    f.onsubmit = (e) => { e.preventDefault(); const w = pick(); pickFiles((fl) => { close(); docUpload(w, fl, reload); }); };
+    $('#anote', f).onclick = () => { const w = pick(); close(); docForm({}, w, reload); };
+  };
   draw();
 }
 

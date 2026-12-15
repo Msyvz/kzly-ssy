@@ -360,9 +360,10 @@ async function viewHome(main, q) {
 
 // Ana sayfa: maliyet özeti (Maliyetler sayfasına süzgeçle gider)
 async function homeCost(el) {
-  const rows = await loadCost();
-  if (!el.isConnected || !rows.length) return;
+  const [rows, pers] = await Promise.all([loadCost(), isManager() ? sb.from('itf_periods').select('id,period,invoice_total').order('period', { ascending: false }).then((r) => r.data || []) : []]);
+  if (!el.isConnected || (!rows.length && !pers.length)) return;
   const y = String(new Date().getFullYear());
+  const yP = pers.filter((p) => p.period.startsWith(y)), itY = yP.reduce((a, p) => a + Number(p.invoice_total || 0), 0);
   const all = sumPh(rows), yr = sumPh(rows.filter((r) => (r.cost_date || '').startsWith(y)));
   const un = sumPh(rows.filter((r) => !r.cost_center_id)), unT = un.planlanan + un.gerceklesen + un.yillik;
   const nRec = (f) => new Set(rows.filter(f).map((r) => r.kind + (r.item_id || r.label))).size;
@@ -373,8 +374,10 @@ async function homeCost(el) {
       ${box('gerceklesen', 'g', 'cart', 'Gerçekleşen (satın alınan)', all.gerceklesen, `${nRec((r) => r.phase === 'gerceklesen')} kayıt · ${y}: ${moneyK(yr.gerceklesen)}`)}
       ${box('yillik', 'y', 'clock', 'Yıllık Bakım', all.yillik, 'her yıl tekrar eder')}
       ${box('und', 'r', 'warn', 'Masraf Merkezi Tanımsız', unT, unT ? 'dağılım bekleyen tutar' : 'tüm bedeller dağıtılmış')}
+      ${pers.length ? `<a class="hc" href="#/it-fatura?t=aylik"><div class="ic b">${ico('device')}</div><div><div class="lbl">IT Faturası (${y})</div><div class="val">${moneyK(itY)}</div><small>${yP.length} ay · son: ${perL(pers[0].period)} ${moneyK(Number(pers[0].invoice_total || 0))}</small></div></a>
+      <a class="hc" href="#/it-fatura?t=butce"><div class="ic y">${ico('chart')}</div><div><div class="lbl">Tahmini Yıllık IT Faturası</div><div class="val">${yP.length ? moneyK((itY / yP.length) * 12) : '—'}</div><small>aylık ortalama × 12 · bütçe tahmini →</small></div></a>` : ''}
     </div></div>`;
-  $$('.hc', el).forEach((a) => (a.onclick = () => {
+  $$('.hc[data-ph]', el).forEach((a) => (a.onclick = () => {
     const st = JSON.parse(sessionStorage.getItem('ssy_cost') || '{}');
     sessionStorage.setItem('ssy_cost', JSON.stringify({ ...st, ph: a.dataset.ph, yil: '', cat: '' }));
     location.hash = '#/maliyetler';
@@ -3945,6 +3948,7 @@ async function viewNotifs(main, q) {
 }
 
 // ---------------------------------------------------------------- YÖNETİM PANELİ (tek ekran dashboard)
+const DASH_G = { ozet: ['warn', 'Öne Çıkanlar'], maliyet: ['money', 'Maliyetler'], portfoy: ['list', 'Portföy'] };
 async function viewDash(main) {
   bindRepTip();
   const mgr = isManager();
@@ -3952,6 +3956,7 @@ async function viewDash(main) {
   await Promise.all([loadRefs(), loadItems(), loadActions().catch(() => {})]);
   const [cost, pers] = await Promise.all([loadCost().catch(() => []), mgr ? itfPeriods().catch(() => []) : []]);
   const Y = Number(sessionStorage.getItem('ssy_dash_y') || new Date().getFullYear());
+  const G = DASH_G[sessionStorage.getItem('ssy_dash_g')] ? sessionStorage.getItem('ssy_dash_g') : 'ozet';
   const t = today(), yS = new Date(Y, 0, 1), yE = new Date(Y + 1, 0, 1);
   const inY = (v) => { if (!v) return false; const d = dt(v); return d >= yS && d < yE; };
   // IT faturası
@@ -4019,16 +4024,25 @@ async function viewDash(main) {
       ${repKpi(actLateL.length ? 'r' : 'g', 'check', 'Açık Aksiyon', acts.length, `<small>${actLateL.length} gecikmiş · ${appr.length} onay</small>`)}
       ${repKpi(ctrNeedL.length ? 'y' : 'g', 'doc', 'Karar Bekleyen Sözleşme', ctrNeedL.length, `<small>${ctrs.filter((x) => x.s.k === 'akt' || x.s.k === 'sur').length} aktif sözleşme</small>`)}
     </div>
-    <div class="rgrid dgrid">
+    <div class="ptabs rtabs noprint dtabs">${Object.entries(DASH_G).map(([k, v]) => `<a data-g="${k}" class="${k === G ? 'on' : ''}">${ico(v[0])}${v[1]}</a>`).join('')}</div>
+    <div class="rgrid dgrp" data-g="ozet">
       ${repSec('Dikkat Gerektirenler', alerts.length ? `<div class="dal">${alerts.map(([c, i, txt, h]) => `<a class="dali" href="${h}"><span class="ic ${c}">${ico(i)}</span><span>${txt}</span>${ico('right')}</a>`).join('')}</div>` : '<div class="empty" style="padding:14px">Her şey yolunda.</div>', { icon: 'warn' })}
       ${repSec('Önümüzdeki 30 Gün', up.length ? `<div class="dup">${up.slice(0, 10).map((x) => `<a href="${x.h}"><span class="ic b">${ico(x.ic)}</span><div><b>${esc(x.t)}</b><small>${esc(x.s)}</small></div><em>${dLbl(x.d)}</em></a>`).join('')}${up.length > 10 ? `<p class="muted" style="font-size:12px;margin:6px 0 0">+${up.length - 10} kayıt daha</p>` : ''}</div>` : '<div class="empty" style="padding:14px">30 gün içinde tarih yok.</div>', { icon: 'clock' })}
+    </div>
+    <div class="rgrid dgrp" data-g="maliyet">
       ${repSec(`${Y} Aylık Maliyet`, colChart(mgr ? monthly : monthly.map((m) => ({ ...m, vals: [m.vals[1]] })), mgr ? [{ name: 'IT Faturası', color: SER[0] }, { name: 'Proje ve Talepler (gerçekleşen)', color: SER[1] }] : [{ name: 'Proje ve Talepler (gerçekleşen)', color: SER[0] }], { money: true }), { icon: 'chart', cls: 'wide' })}
       ${mgr ? repSec(`${Y} IT Maliyeti · Masraf Yeri (ilk 10)`, hbars(ccRows, { money: true, empty: 'Masraf yerine dağıtılmış maliyet yok.' }) + (unalloc > 1 ? `<p class="muted" style="font-size:12px;margin:8px 0 0">Dağıtılamayan: ${money(Math.round(unalloc))} · <a href="#/it-fatura?t=dagilim">ayrıntı</a></p>` : ''), { icon: 'folder' }) : ''}
       ${mgr ? repSec(`IT Faturası · Hizmet Grubu${lastP ? ' (' + perL(lastP.period) + ')' : ''}`, hbars(Object.entries(grp).sort((a, b) => b[1] - a[1]).map(([k, v]) => ({ label: k, v })), { money: true, empty: 'Henüz fatura yüklenmedi.' }), { icon: 'device' }) : ''}
+      ${repSec('Maliyet Özeti', `<div class="rsum dsum"><div><small>Planlanan (${Y})</small><b>${moneyK(planY)}</b></div><div><small>Gerçekleşen (${Y})</small><b>${moneyK(realT)}</b></div><div><small>Yıllık bakım</small><b>${moneyK(maint)}</b></div>${mgr ? `<div><small>IT faturası (${Y})</small><b>${moneyK(itfYear)}</b><em>${yPers.length} ay</em></div><div><small>Tahmini yıllık IT faturası</small><b>${yPers.length ? moneyK((itfYear / yPers.length) * 12) : '—'}</b><em><a href="#/it-fatura?t=butce">bütçe tahmini →</a></em></div>` : ''}</div>`, { icon: 'money', cls: 'wide' })}
+    </div>
+    <div class="rgrid dgrp" data-g="portfoy">
       ${repSec('Portföy Durumu', sbars(kinds.map((k) => ({ label: KIND_L[k], href: k === 'plan' ? '#/kayitlar' : `#/kayitlar?tur=${k}`, p: Object.fromEntries(Object.keys(STATUS).map((s) => [s, all.filter((w) => kindOf(w) === k && w.status === s).length])) })), stK), { icon: 'list' })}
       ${repSec('Talep Aşamaları', hbars(Object.entries(CR_STAGES).map(([k, l]) => ({ label: l, v: crs.filter((c) => c.stage === k && OPEN(itemById(c.work_item_id) || {})).length })).filter((x) => x.v), { empty: 'Açık talep yok.' }), { icon: 'cr' })}
-      ${repSec('Maliyet Özeti', `<div class="rsum dsum"><div><small>Planlanan (${Y})</small><b>${moneyK(planY)}</b></div><div><small>Gerçekleşen (${Y})</small><b>${moneyK(realT)}</b></div><div><small>Yıllık bakım</small><b>${moneyK(maint)}</b></div>${mgr ? `<div><small>IT faturası (${Y})</small><b>${moneyK(itfYear)}</b><em>${yPers.length} ay</em></div><div><small>Tahmini yıllık IT faturası</small><b>${yPers.length ? moneyK((itfYear / yPers.length) * 12) : '—'}</b><em><a href="#/it-fatura?t=butce">bütçe tahmini →</a></em></div>` : ''}</div>`, { icon: 'money', cls: 'wide' })}
-    </div></div>`;
+    </div>
+    </div>`;
+  const showG = (g) => { $$('.dgrp', main).forEach((x) => x.classList.toggle('off', x.dataset.g !== g)); $$('.dtabs a', main).forEach((a) => a.classList.toggle('on', a.dataset.g === g)); sessionStorage.setItem('ssy_dash_g', g); renderCharts($('#rep')); };
+  $$('.dtabs a', main).forEach((a) => (a.onclick = () => showG(a.dataset.g)));
+  showG(G);
   $('#dy').onchange = (e) => { sessionStorage.setItem('ssy_dash_y', e.target.value); route(); };
   $('#dprint').onclick = () => window.print();
   renderCharts($('#rep'));

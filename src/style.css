@@ -693,3 +693,6 @@ tr.fg-bot>td:only-child{box-shadow:inset 2px 0 0 #E8A0AB,inset -2px 0 0 #E8A0AB,
 @media (max-width:820px){.rep.dash .kpis.k6{grid-template-columns:1fr 1fr}.dph~.rep.dash .rhead{margin-top:0}}
 @media print{.rep.dash .rhead{margin-top:0!important}}
 .dup{grid-template-columns:minmax(0,1fr)}.rgrid>*{min-width:0}
+.dgrp.off{display:none}.dtabs{margin:14px 0}.dtabs a{cursor:pointer}
+@media (min-width:821px){.hcg:has(> :nth-child(5)){grid-template-columns:repeat(3,1fr)}}
+@media print{.dgrp.off{display:grid!important}.dgrp{margin-bottom:14px}}

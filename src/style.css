@@ -659,3 +659,5 @@ tr.fg-bot>td:only-child{box-shadow:inset 2px 0 0 #E8A0AB,inset -2px 0 0 #E8A0AB,
 .isel{max-width:260px;border:1px solid var(--line);border-radius:8px;padding:5px 8px;font-size:12px;background:#fff}
 .ilog{margin-top:10px;font-size:12.5px;display:grid;gap:4px}.ilog div{display:flex;gap:6px;align-items:center}.ilog svg.i{width:14px;height:14px;color:var(--green)}
 .uplist .upr select{border:1px solid var(--line);border-radius:8px;padding:6px 8px;font-size:12.5px}
+.stag{display:inline-block;padding:2px 9px;border-radius:10px;font-size:11.5px;font-weight:700}
+.stag.s-r{background:var(--red-l);color:var(--red)}.stag.s-y{background:var(--amber-l);color:#B07800}.stag.s-b{background:var(--navy-l);color:var(--navy)}

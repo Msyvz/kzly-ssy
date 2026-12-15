@@ -171,6 +171,12 @@ begin
     from public.itf_people p
     where u.period_id = p_period and p.period_id = p_period and u.sicil is null
       and lower(coalesce(u.email, u.raw_key)) = lower(p.email) and p.email like '%@%';
+  -- sicil/e-posta yoksa (ör. GIS anahtarları) tekil ad-soyad eşleşmesi
+  update public.itf_usage u set sicil = m.sicil
+    from (select lower(translate(trim(name), 'İIı', 'iii')) nm, min(sicil) sicil from public.itf_people
+          where period_id = p_period and name is not null group by 1 having count(*) = 1) m
+    where u.period_id = p_period and u.sicil is null and u.name is not null
+      and lower(translate(trim(u.name), 'İIı', 'iii')) = m.nm;
   select count(*) into a from public.itf_people where period_id = p_period and cost_center_id is null;
   select count(*) into b from public.itf_usage u where period_id = p_period
     and not exists (select 1 from public.itf_people p where p.period_id = p_period and p.sicil = u.sicil);

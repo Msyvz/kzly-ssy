@@ -3415,7 +3415,7 @@ function itfParseIK(sheets) {
 async function itfAll(table, sel, f) {
   const out = []; const N = 1000;
   for (let from = 0; ; from += N) {
-    let q = sb.from(table).select(sel).range(from, from + N - 1); q = f(q);
+    let q = f(sb.from(table).select(sel)).order('id').range(from, from + N - 1);
     const { data, error } = await q; if (error) throw error;
     out.push(...data); if (data.length < N) break;
   }
@@ -3558,7 +3558,7 @@ function itfUpload(after, defPeriod) {
 // ---- ekran
 const dlt = (a, b, o = {}) => {
   if (a == null || b == null) return '<span class="muted">—</span>';
-  const d = Number(a) - Number(b); if (Math.abs(d) < 0.005) return '<span class="muted">=</span>';
+  const d = Number(a) - Number(b); if (Math.abs(d) < 0.005) return o.eq === false ? '' : '<span class="muted">=</span>';
   const p = Number(b) ? (d / Number(b)) * 100 : null, up = d > 0;
   return `<span class="${up ? 'dn' : 'up'}">${up ? '▲' : '▼'} ${o.money ? money(Math.abs(Math.round(d))) : nTR(Math.abs(d), 2)}${p != null && o.pct !== false ? ` <small>(%${nTR(Math.abs(p), 1)})</small>` : ''}</span>`;
 };
@@ -3674,7 +3674,7 @@ const ITF_FN = {
     const total = Number(per.invoice_total ?? d.lines.reduce((a, l) => a + Number(l.amount), 0));
     const ptotal = prev ? Number(prev.invoice_total ?? pd.lines.reduce((a, l) => a + Number(l.amount), 0)) : null;
     const pm = Object.fromEntries(pd.lines.map((l) => [l.service_id, l]));
-    const checks = itfChecks(per, d, pd.lines); const nErr = checks.filter((c) => c.sev === 'r').reduce((a, c) => a + (c.rows.length || 1), 0);
+    const checks = itfChecks(per, d, pd.lines); const errs = checks.filter((c) => c.sev === 'r'), nErr = errs.length, nRow = errs.reduce((a, c) => a + (c.rows.length || 1), 0);
     const ad = d.lines.find((l) => itfSvcOfLine(l).list_code === 'AD'), pad = ad && pm[ad.service_id];
     const rows = d.lines.map(itfLineRow).sort((a, b) => (a.s.sno ?? 9999) - (b.s.sno ?? 9999));
     const byList = {}; d.usage.forEach((u) => (byList[u.list_code] ||= []).push(u));
@@ -3683,7 +3683,7 @@ const ITF_FN = {
     box.innerHTML = `<div class="kpis">
       ${repKpi('r', 'money', 'Fatura Toplamı (KDV hariç)', moneyK(total), `<span style="font-size:11.5px">${prev ? dlt(total, ptotal, { money: true }) + ' <span class="muted">önceki aya göre</span>' : '<span class="muted">ilk dönem</span>'}</span>`)}
       ${repKpi('b', 'users', 'Faturalanan Kullanıcı (AD)', ad ? nTR(ad.qty) : '—', `<span style="font-size:11.5px">${pad ? dlt(ad.qty, pad.qty, { pct: false }) + ' <span class="muted">kişi</span>' : ''}</span>`)}
-      ${repKpi(nErr ? 'r' : 'g', 'shield', 'Kontrol Bulgusu (hata)', nTR(nErr), `<a href="#/it-fatura?t=kontrol&d=${per.id}" style="font-size:11.5px">Kontrollere git →</a>`)}
+      ${repKpi(nErr ? 'r' : 'g', 'shield', 'Hatalı Kontrol', nTR(nErr), `<a href="#/it-fatura?t=kontrol&d=${per.id}" style="font-size:11.5px">${nRow ? nTR(nRow) + ' kayıt · ' : ''}Kontrollere git →</a>`)}
       ${repKpi('y', 'cr', 'İş Gücü + 3. Parti', moneyK(d.tickets.reduce((a, t) => a + Number(t.amount), 0)), `<span class="muted" style="font-size:11.5px">${d.tickets.length} bilet · ${d.tickets.filter((t) => t.auto_created).length} otomatik talep</span>`)}
     </div>
     <div class="rgrid" style="margin-top:14px">
@@ -3699,7 +3699,7 @@ const ITF_FN = {
     const ch = itfChecks(per, d, pd.lines);
     const n = (s) => ch.filter((c) => c.sev === s).length;
     box.innerHTML = `<div class="kpis">${repKpi('r', 'warn', 'Hata', n('r'), '<span class="muted" style="font-size:11.5px">düzeltilmesi / itiraz edilmesi gereken</span>')}${repKpi('y', 'warn', 'Uyarı', n('y'), '<span class="muted" style="font-size:11.5px">kontrol edilmesi önerilen</span>')}${repKpi('b', 'eye', 'Bilgi', n('b'), '<span class="muted" style="font-size:11.5px">bilgi amaçlı</span>')}${repKpi('g', 'users', 'Yüklenen Liste Satırı', nTR(d.usage.length), `<span class="muted" style="font-size:11.5px">${nTR(d.people.length)} referans · ${nTR(d.hr.length)} İK</span>`)}</div>
-      <div class="ichk">${ch.map((c, i) => `<details class="card ic-${c.sev}" ${c.sev === 'r' && i < 3 ? 'open' : ''}><summary><span class="tag ${c.sev === 'r' ? 't-iptal' : c.sev === 'y' ? 't-bekliyor' : 't-devam'}">${itfSev[c.sev][2]}</span><b>${esc(c.title)}</b>${c.rows.length ? `<span class="cnt">${nTR(c.rows.length)}</span>` : ''}<span class="sp"></span>${c.rows.length ? `<a class="btn o sm" data-csv="${i}">${ico('doc')}CSV</a>` : ''}</summary>
+      <div class="ichk">${ch.map((c, i) => `<details class="card ic-${c.sev}" ${c.sev === 'r' && i < 3 ? 'open' : ''}><summary><span class="stag s-${c.sev}">${itfSev[c.sev][2]}</span><b>${esc(c.title)}</b>${c.rows.length ? `<span class="cnt">${nTR(c.rows.length)}</span>` : ''}<span class="sp"></span>${c.rows.length ? `<a class="btn o sm" data-csv="${i}">${ico('doc')}CSV</a>` : ''}</summary>
         <p class="muted">${esc(c.desc)}</p>${c.rows.length ? miniTab(c.cols.map((k) => [k[0], (r) => esc(k[1](r)), k[2] || '']), c.rows.slice(0, 300)) + (c.rows.length > 300 ? `<p class="muted">İlk 300 satır gösteriliyor; tamamı için CSV indirin.</p>` : '') : ''}</details>`).join('') || '<div class="card empty">Bulgu yok.</div>'}</div>`;
     $$('[data-csv]', box).forEach((b) => (b.onclick = (e) => { e.preventDefault(); const c = ch[+b.dataset.csv]; csvDl(`${c.title} ${perL(per.period)}`, c.cols, c.rows); }));
     ctx.xls = () => csvDl(`IT Fatura Kontrolleri ${perL(per.period)}`, [['Seviye', (x) => itfSev[x.c.sev][2]], ['Kontrol', (x) => x.c.title], ['Ayrıntı', (x) => (x.r ? x.c.cols.map((k) => `${k[0]}: ${k[1](x.r)}`).join(' | ') : x.c.desc)]], ch.flatMap((c) => (c.rows.length ? c.rows.map((r) => ({ c, r })) : [{ c, r: null }])));
@@ -3739,7 +3739,7 @@ const ITF_FN = {
       ${repSec(`${st.y} Aylık Fatura Toplamı`, colChart(ps.map((p, k) => ({ label: perSh(p.period), full: perL(p.period), vals: [tot[k]] })), [{ name: 'Fatura', color: SER[0] }], { money: true }), { icon: 'chart', cls: 'wide' })}
       ${chg}
       ${repSec(`Hizmet × Ay (${st.v === 'tutar' ? 'tutar' : 'adet'})`, `<div class="tw"><table class="rtab imx"><thead><tr><th>Hizmet</th>${ps.map((p) => `<th class="r">${perSh(p.period)}</th>`).join('')}<th class="r">Toplam</th></tr></thead><tbody>
-        ${svcIds.map((s) => `<tr><td>${s.sno ?? ''} ${esc(s.name)}</td>${ps.map((p, k) => { const l = cell(s.id, p), pl = k ? cell(s.id, ps[k - 1]) : null; return `<td class="r">${fmt(val(l))}${k && l ? `<br><small>${pl ? dlt(val(l), val(pl), { money: st.v === 'tutar', pct: false }) : '<span class="muted">yeni</span>'}</small>` : ''}</td>`; }).join('')}<td class="r"><b>${st.v === 'tutar' ? money(Math.round(ps.reduce((a, p) => a + (val(cell(s.id, p)) || 0), 0))) : ''}</b></td></tr>`).join('')}
+        ${svcIds.map((s) => `<tr><td>${s.sno ?? ''} ${esc(s.name)}</td>${ps.map((p, k) => { const l = cell(s.id, p), pl = k ? cell(s.id, ps[k - 1]) : null; return `<td class="r">${fmt(val(l))}${k && l ? `<br><small>${pl ? dlt(val(l), val(pl), { money: st.v === 'tutar', pct: false, eq: false }) : '<span class="muted">yeni</span>'}</small>` : ''}</td>`; }).join('')}<td class="r"><b>${st.v === 'tutar' ? money(Math.round(ps.reduce((a, p) => a + (val(cell(s.id, p)) || 0), 0))) : ''}</b></td></tr>`).join('')}
         <tr class="tot"><td><b>Toplam</b></td>${tot.map((t, k) => `<td class="r"><b>${money(Math.round(t))}</b>${k ? `<br><small>${dlt(t, tot[k - 1], { money: true, pct: false })}</small>` : ''}</td>`).join('')}<td class="r"><b>${money(Math.round(tot.reduce((a, b) => a + b, 0)))}</b></td></tr>
       </tbody></table></div>`, { icon: 'list', cls: 'wide' })}</div>`;
     const save = () => sessionStorage.setItem('ssy_itfa', JSON.stringify(st));
@@ -3781,7 +3781,7 @@ const ITF_FN = {
       ${repSec(`${perL(per.period)} · ${DIMS[st.dim][0]} Bazında (ilk 15)`, hbars(rows.slice(0, 15).map((r) => ({ label: r.l, v: r.v })), { money: true }), { icon: 'chart' })}
       ${repSec(`Masraf Yeri Seçilecek Satırlar <span class="cnt">${manual.length}</span>`, manual.length ? `<p class="muted" style="margin:0 0 8px;font-size:12px">Kişi listesi olmayan (doğrudan) hizmetlerin masraf yerini seçin. Hizmet Kataloğu’nda varsayılan da tanımlayabilirsiniz.</p>${miniTab([['Hizmet', (x) => esc(x.s.name)], ['Tutar', (x) => money(x.l.amount), 'r'], ['Masraf Yeri', (x) => `<select data-ln="${x.l.id}" class="isel"><option value="">${x.s.cost_center_id ? 'Varsayılan: ' + esc(ccL(x.s.cost_center_id)) : '— Seçiniz'}</option>${ccOptions(x.l.cost_center_id)}</select>`]], manual)}` : '<div class="empty" style="padding:14px">Hepsi listelerden dağıtılıyor.</div>', { icon: 'gear' })}
       ${repSec(`${perL(per.period)} Dağılım Tablosu`, miniTab([[DIMS[st.dim][0], (r) => (r.k === '_' ? `<span class="dn">${esc(r.l)}</span>` : esc(r.l))], ['Kullanım', (r) => nTR(r.u), 'r'], ['Tutar', (r) => money(Math.round(r.v)), 'r'], ['Pay', (r) => '%' + nTR(tot ? (r.v / tot) * 100 : 0, 1), 'r']], rows), { icon: 'list', cls: 'wide' })}
-      ${repSec(`${y} Aylık ${DIMS[st.dim][0]} Dağılımı`, `<div class="tw"><table class="rtab imx"><thead><tr><th>${DIMS[st.dim][0]}</th>${ps.map((p) => `<th class="r">${perSh(p.period)}</th>`).join('')}<th class="r">Toplam</th></tr></thead><tbody>${mrows.map((r) => `<tr><td>${esc(r.l)}</td>${ps.map((p, k) => `<td class="r">${r.m[p.id] ? money(Math.round(r.m[p.id])) : '<span class="muted">—</span>'}${k && r.m[p.id] != null ? `<br><small>${dlt(r.m[p.id] || 0, r.m[ps[k - 1].id] || 0, { money: true, pct: false })}</small>` : ''}</td>`).join('')}<td class="r"><b>${money(Math.round(Object.values(r.m).reduce((a, b) => a + b, 0)))}</b></td></tr>`).join('')}</tbody></table></div>`, { icon: 'clock', cls: 'wide' })}</div>`;
+      ${repSec(`${y} Aylık ${DIMS[st.dim][0]} Dağılımı`, `<div class="tw"><table class="rtab imx"><thead><tr><th>${DIMS[st.dim][0]}</th>${ps.map((p) => `<th class="r">${perSh(p.period)}</th>`).join('')}<th class="r">Toplam</th></tr></thead><tbody>${mrows.map((r) => `<tr><td>${esc(r.l)}</td>${ps.map((p, k) => `<td class="r">${r.m[p.id] ? money(Math.round(r.m[p.id])) : '<span class="muted">—</span>'}${k && r.m[p.id] != null ? `<br><small>${dlt(r.m[p.id] || 0, r.m[ps[k - 1].id] || 0, { money: true, pct: false, eq: false })}</small>` : ''}</td>`).join('')}<td class="r"><b>${money(Math.round(Object.values(r.m).reduce((a, b) => a + b, 0)))}</b></td></tr>`).join('')}</tbody></table></div>`, { icon: 'clock', cls: 'wide' })}</div>`;
     $$('#ddim a', box).forEach((a) => (a.onclick = () => { st.dim = a.dataset.k; sessionStorage.setItem('ssy_itfd', JSON.stringify(st)); draw(); }));
     $$('select[data-ln]', box).forEach((s) => (s.onchange = async () => { const { error } = await sb.from('itf_lines').update({ cost_center_id: s.value || null }).eq('id', s.dataset.ln); if (error) return toast(trErr(error), true); itfCache.clear(); toast('Masraf yeri kaydedildi.'); draw(); }));
     ctx.xls = () => csvDl(`IT Fatura Dağılımı ${y}`, [[DIMS[st.dim][0], (r) => r.l], ...ps.map((p) => [perSh(p.period), (r) => numTR(r.m[p.id])]), ['Toplam', (r) => numTR(Object.values(r.m).reduce((a, b) => a + b, 0))]], mrows);
@@ -3811,7 +3811,7 @@ const ITF_FN = {
     const dim = DIMS[st.dim]; const keyL = (r) => dim[1](r) || ['_', 'Dağıtılamayan / masraf yeri yok'];
     const g = {}; const at = (r) => { const [k, l] = keyL(r); return (g[k] ||= { k, l, it: 0, plan: 0, cr: 0, other: 0 }); };
     const f = (1 + Number(st.inc || 0) / 100) * 12 / base.length;
-    al.filter((r) => !r.linked).forEach((r) => (at(r).it += Number(r.amount) * f));
+    al.forEach((r) => (at(r).it += Number(r.amount) * f));
     const Y = +st.y;
     cost.filter((r) => (r.phase === 'yillik' || (r.phase === 'planlanan' && r.cost_date && dt(r.cost_date).getFullYear() === Y))).forEach((r) => { const w = itemById(r.item_id); const k = w ? kindOf(w) : 'other'; const v = Number(r.allocated_try || 0); const o = at(r); if (r.phase === 'yillik') o.other += v; else if (k === 'plan') o.plan += v; else if (k === 'cr' || k === 'talep') o.cr += v; else o.other += v; });
     const rows = Object.values(g).map((r) => ({ ...r, t: r.it + r.plan + r.cr + r.other })).filter((r) => r.t > 0.5).sort((a, b) => (a.k === '_') - (b.k === '_') || b.t - a.t);
@@ -3822,7 +3822,7 @@ const ITF_FN = {
       <div class="seg" id="bdim">${Object.entries(DIMS).map(([k, v]) => `<a data-k="${k}" class="${k === st.dim ? 'on' : ''}">${v[0]}</a>`).join('')}</div></div>
       <div class="kpis">${repKpi('r', 'money', `${st.y} Toplam IT Bütçesi`, moneyK(T.t), '')}${repKpi('b', 'chart', 'Aylık IT Faturası (yıllık)', moneyK(T.it), `<span class="muted" style="font-size:11.5px">${base.length} ay ort. × 12${+st.inc ? ` · +%${st.inc}` : ''}</span>`)}${repKpi('y', 'folder', 'Projeler', moneyK(T.plan), '<span class="muted" style="font-size:11.5px">planlanan</span>')}${repKpi('g', 'cr', 'Talepler + Bakım', moneyK(T.cr + T.other), '<span class="muted" style="font-size:11.5px">donanım, lisans, geliştirme, bakım</span>')}</div>
       <div class="rgrid" style="margin-top:14px">${repSec(`${st.y} Bütçe Tahmini · ${dim[0]} Bazında`, miniTab([[dim[0], (r) => (r.k === '_' ? `<span class="dn">${esc(r.l)}</span>` : esc(r.l))], ['IT Faturası', (r) => money(Math.round(r.it)), 'r'], ['Projeler', (r) => money(Math.round(r.plan)), 'r'], ['Talepler', (r) => money(Math.round(r.cr)), 'r'], ['Bakım / Diğer', (r) => money(Math.round(r.other)), 'r'], ['Toplam', (r) => `<b>${money(Math.round(r.t))}</b>`, 'r'], ['Pay', (r) => '%' + nTR(T.t ? (r.t / T.t) * 100 : 0, 1), 'r']], [...rows, { k: 'T', l: 'TOPLAM', ...T }], 'Tahmin için veri yok.'), { icon: 'list', cls: 'wide' })}
-      ${repSec('Nasıl hesaplanır?', `<ul class="muted" style="font-size:12.5px;line-height:1.7;margin:0;padding-left:18px"><li><b>IT faturası:</b> seçilen son dönemlerin masraf yeri dağılımının aylık ortalaması × 12 × (1 + artış %). Talep/projeye bağlanmış iş gücü biletleri burada sayılmaz (çift sayım olmasın diye talep tarafında sayılır).</li><li><b>Projeler / Talepler:</b> ${st.y} yılına tarihli planlanan maliyetler (talep kalemleri, geliştirme tahminleri) ve kayıtların masraf dağılımı.</li><li><b>Bakım:</b> sistem ve lisansların yıllık bakım bedelleri.</li><li>Masraf yeri seçilmemiş tutarlar “Dağıtılamayan” satırındadır.</li></ul>`, { icon: 'eye', cls: 'wide' })}</div>`;
+      ${repSec('Nasıl hesaplanır?', `<ul class="muted" style="font-size:12.5px;line-height:1.7;margin:0;padding-left:18px"><li><b>IT faturası:</b> seçilen son dönemlerin masraf yeri dağılımının aylık ortalaması × 12 × (1 + artış %). İş gücü ve 3. parti biletleri de bu ortalamaya dahildir.</li><li><b>Projeler / Talepler:</b> ${st.y} yılına tarihli <i>planlanan</i> maliyetler (talep kalemleri, geliştirme tahminleri), kayıtların masraf dağılımına göre. Faturada zaten gerçekleşmiş tutarlar burada tekrar sayılmaz.</li><li><b>Bakım:</b> sistem ve lisansların yıllık bakım bedelleri.</li><li>Masraf yeri seçilmemiş tutarlar “Dağıtılamayan” satırındadır.</li></ul>`, { icon: 'eye', cls: 'wide' })}</div>`;
     const save = () => sessionStorage.setItem('ssy_itfb', JSON.stringify(st));
     $('#by', box).onchange = (e) => { st.y = e.target.value; save(); draw(); };
     $('#bn', box).onchange = (e) => { st.n = +e.target.value; save(); draw(); };

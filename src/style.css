@@ -806,3 +806,11 @@ html[data-theme=dark] #rtip{background:#2A3050}
   html[data-theme=dark]{--bg:#F5F6F8;--card:#fff;--soft:#F7F8FA;--soft2:#EEF0F3;--line:#E7E9EE;--line2:#E2E5EA;--ink:#1B2230;--ink2:#3A4252;--ink3:#5A6272;--mute:#6B7383;--mute2:#8A91A0;--red-l:#FDECEE;--pink:#F5C2C9;--navy:#1F3A68;--navy-l:#E8EEF8;--green:#2E9E5B;--green-l:#E7F6EC;--amber:#E8A317;--amber-l:#FFF5DD;--amber-d:#9A6A00;color-scheme:light}
   html[data-theme=dark] .klogo.lg-c{color:var(--indigo)}
 }
+/* ---- üst kayıttan masraf yeri bilgisi */
+.pinfo:empty{display:none}.pinfo{margin-top:6px}
+.pi{display:flex;gap:7px;align-items:flex-start;border-radius:8px;padding:7px 10px;font-size:12px;line-height:1.45}
+.pi svg.i{width:15px;height:15px;margin-top:1px}
+.pi.ok{background:var(--green-l);color:var(--ink2)}.pi.ok svg.i{color:var(--green)}
+.pi.warn{background:var(--amber-l);color:var(--amber-d)}.pi a{text-decoration:underline;font-weight:600}
+.pi small{color:var(--mute)}
+.csub .btn+.btn{margin-left:6px}

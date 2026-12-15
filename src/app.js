@@ -283,6 +283,7 @@ function renderSide() {
 async function route() {
   if (!S.me) return;
   const h = location.hash || '#/';
+  if (S.curHash !== h) { S.prevHash = S.curHash; S.curHash = h; }
   const [path, qs] = h.slice(1).split('?');
   const q = new URLSearchParams(qs || '');
   const main = $('#main');
@@ -685,10 +686,28 @@ function exportCsv(rows, title) {
 const fIn = (name, label, val, o = {}) => `<div class="fld ${o.full ? 'full' : ''}"><label>${label}${o.req ? ' *' : ''}</label><input name="${name}" type="${o.type || 'text'}" value="${esc(val ?? '')}" ${o.req ? 'required' : ''} ${o.dis ? 'disabled' : ''} ${o.step ? `step="${o.step}"` : ''} ${o.ph ? `placeholder="${esc(o.ph)}"` : ''}></div>`;
 const fSel = (name, label, map, val, o = {}) => `<div class="fld ${o.full ? 'full' : ''}"><label>${label}${o.req ? ' *' : ''}</label><select name="${name}" ${o.dis ? 'disabled' : ''}>${opts(map, val ?? '', o.empty)}</select></div>`;
 const fTa = (name, label, val, o = {}) => `<div class="fld full"><label>${label}</label><textarea name="${name}" ${o.dis ? 'disabled' : ''} ${o.ph ? `placeholder="${esc(o.ph)}"` : ''}>${esc(val ?? '')}</textarea></div>`;
+// üst kayıt seçilince masraf yerinin projeden otomatik alınacağını göster
+function bindParentInfo(form, self) {
+  const sel = form && $('select[name=parent_id]', form), box = form && $('[data-pinfo]', form);
+  if (!sel || !box) return;
+  const draw = async () => {
+    const par = itemById(sel.value);
+    if (!par) { box.innerHTML = ''; return; }
+    box.innerHTML = '<small class="muted">Masraf yeri kontrol ediliyor…</small>';
+    if (!S.ccReady) await loadCC().catch(() => {});
+    const al = await itemAlloc(par).catch(() => ({ rows: [] }));
+    if (itemById(sel.value) !== par) return;
+    const own = self && (await sb.from('cost_allocations').select('id').eq('target', 'kayit').eq('target_id', self.id).limit(1)).data?.length;
+    box.innerHTML = al.rows.length
+      ? `<div class="pi ok">${ico('check')}<span>Masraf yeri ${al.from.id === par.id ? 'projeden' : 'üst kayıttan'} otomatik alınır: <b>${al.rows.map((r) => `${allocTxt(r, true)} %${Number(r.percent).toLocaleString('tr-TR')}`).join(', ')}</b>${own && self.parent_id === par.id ? '<br><small>Bu kaydın kendine özel dağılımı var; projeninkine dönmek için Maliyet kartında “Projeden al”a basın.</small>' : own ? '<br><small>Kaydettiğinizde bu kaydın özel dağılımı kaldırılır ve projeninki kullanılır.</small>' : ''}</span></div>`
+      : `<div class="pi warn">${ico('warn')}<span>Seçilen ${rc(par)} kaydında masraf yeri tanımlı değil. <a href="#/kayit/${par.item_no}">Projeye tanımlayın</a>; bu kayıt otomatik onu kullanır.</span></div>`;
+  };
+  sel.addEventListener('change', draw); draw();
+}
 function parentSel(val, self) {
   const bad = new Set(); if (self) { const add = (id) => { bad.add(id); (S.items || []).filter((c) => c.parent_id === id).forEach((c) => add(c.id)); }; add(self.id); }
   const cand = (S.items || []).filter((w) => !bad.has(w.id) && (OPEN(w) || w.id === val));
-  return `<div class="fld full"><label>Üst Kayıt (Ana Proje)</label><select name="parent_id" ${self && !canEdit(self) ? 'disabled' : ''}><option value="">— Yok (bağımsız kayıt)</option>${treeOrder(cand).map(([w, d]) => `<option value="${w.id}" ${w.id === val ? 'selected' : ''}>${'\u00a0\u00a0'.repeat(d * 2)}${d ? '↳ ' : ''}${rc(w)} · ${esc(w.title)}</option>`).join('')}</select></div>`;
+  return `<div class="fld full"><label>Üst Kayıt (Ana Proje)</label><select name="parent_id" ${self && !canEdit(self) ? 'disabled' : ''}><option value="">— Yok (bağımsız kayıt)</option>${treeOrder(cand).map(([w, d]) => `<option value="${w.id}" ${w.id === val ? 'selected' : ''}>${'\u00a0\u00a0'.repeat(d * 2)}${d ? '↳ ' : ''}${rc(w)} · ${esc(w.title)}</option>`).join('')}</select><div class="pinfo" data-pinfo></div></div>`;
 }
 const activeProfiles = () => Object.fromEntries(S.profiles.filter((p) => p.is_active).map((p) => [p.id, p.full_name || p.email]));
 const compMap = () => Object.fromEntries(S.companies.map((c) => [c.id, c.name]));
@@ -807,6 +826,7 @@ async function viewNew(main, q) {
     </form>`;
     $('select[name=item_type]').onchange = (e) => { tur = e.target.value; draw(); };
     const lines = bindCr($('#nf'), [], false);
+    bindParentInfo($('#nf'));
     $('#nf').onsubmit = async (e) => {
       e.preventDefault();
       const btn = $('button[type=submit]', e.target); btn.disabled = true;
@@ -903,7 +923,7 @@ async function viewDetail(main, no) {
           ${cr ? crFields(cr, dis) : ''}
           ${pr ? prFields(pr, dis) : ''}
         </div>
-        ${edit ? `<div class="form-actions">${adm ? `<button type="button" class="btn ghost" id="del">${ico('x')}Kaydı Sil</button><span class="sp"></span>` : ''}<button class="btn" type="submit">${ico('check')}Değişiklikleri Kaydet</button></div>` : ''}
+        ${edit ? `<div class="form-actions">${adm ? `<button type="button" class="btn ghost" id="del">${ico('x')}Kaydı Sil</button><span class="sp"></span>` : ''}<button type="button" class="btn o" id="dclose">Kapat</button><button class="btn" type="submit">${ico('check')}Kaydet ve Kapat</button></div>` : ''}
       </form>
     </div>
     <div>
@@ -962,6 +982,7 @@ async function viewDetail(main, no) {
   $$('#htabs a').forEach((a) => (a.onclick = () => { $$('#htabs a').forEach((x) => x.classList.toggle('on', x === a)); drawTl(a.dataset.k); }));
 
   const lines = cr ? bindCr($('#df'), crLines, dis) : null;
+  bindParentInfo($('#df'), w);
   if ($('#buys')) {
     const rl = () => viewDetail(main, no);
     $('#wpn') && ($('#wpn').onclick = () => productForm({ work_item_id: w.id }, rl));
@@ -973,28 +994,40 @@ async function viewDetail(main, no) {
   if (cb) cb.onchange = () => { $('#bbox').style.display = cb.checked ? '' : 'none'; if (cb.checked && $('select[name=waiting_on]').value === 'yok') $('select[name=waiting_on]').focus(); };
 
   // kaydet
+  // kaydettikten / kapattıktan sonra geldiği sayfaya (yoksa listeye) dön
+  function closeDetail() {
+    const pv = S.prevHash || '';
+    location.hash = pv && !pv.startsWith('#/kayit/' + no) && !pv.startsWith('#/yeni') ? pv : listOf(w.item_type)[0];
+  }
   if (edit) $('#df').onsubmit = async (e) => {
     e.preventDefault();
-    const btn = $('button[type=submit]', e.target); btn.disabled = true;
-    let f; try { f = fixUrls(readForm(e.target)); } catch (err) { toast(err.message, true); btn.disabled = false; return; }
+    const btn = $('button[type=submit]', e.target), btnH = btn.innerHTML; btn.disabled = true; btn.innerHTML = 'Kaydediliyor…';
+    const fail = (m) => { toast(m, true); btn.disabled = false; btn.innerHTML = btnH; };
+    let f; try { f = fixUrls(readForm(e.target)); } catch (err) { fail(err.message); return; }
     const diff = (orig, upd) => Object.fromEntries(Object.entries(upd).filter(([k, v]) => (orig?.[k] ?? null) !== v && !(typeof v === 'number' && Number(orig?.[k]) === v)));
     const dw = diff(w, f.w);
     const isBl = 'is_blocked' in f.w ? f.w.is_blocked : w.is_blocked;
     if (isBl) {
       const note = 'blocker_note' in f.w ? f.w.blocker_note : w.blocker_note;
       const won = 'waiting_on' in f.w ? f.w.waiting_on : w.waiting_on;
-      if (!note || won === 'yok') { toast('Tıkalı kayıtta "Tıkanma Nedeni" ve "Kimi Bekliyoruz" alanları dolu olmalı.', true); btn.disabled = false; return; }
+      if (!note || won === 'yok') { fail('Tıkalı kayıtta "Tıkanma Nedeni" ve "Kimi Bekliyoruz" alanları dolu olmalı.'); return; }
     }
     try {
       if (Object.keys(dw).length) { const { error } = await sb.from('work_items').update(dw).eq('id', w.id); if (error) throw error; }
+      // talep/satın alma bir projeye bağlandıysa masraf yerini projeden alsın (kendi özel dağılımı kaldırılır)
+      if (dw.parent_id && ['cr', 'talep'].includes(w.item_type)) {
+        const par = itemById(dw.parent_id), pal = par ? await itemAlloc(par) : { rows: [] };
+        if (pal.rows.length) { const { error } = await sb.rpc('set_cost_allocation', { p_target: 'kayit', p_target_id: w.id, p_rows: [] }); if (error) throw error; }
+      }
       if (cr && lines && (f.cr.request_kind || cr.request_kind) !== 'gelistirme') { const m = lines.check(); if (m) throw new Error(m); }
       if (cr) { const d = diff(cr, f.cr); if (Object.keys(d).length) { const { error } = await sb.from('change_requests').update(d).eq('id', cr.id); if (error) throw error; } }
       if (cr) await saveLines(w.id, f.cr.request_kind || cr.request_kind, lines, crLines);
       if (pr) { const d = diff(pr, f.pr); if (Object.keys(d).length) { const { error } = await sb.from('procurement_requests').update(d).eq('id', pr.id); if (error) throw error; } }
-      toast('Kaydedildi.');
-      viewDetail(main, no);
-    } catch (err) { toast(trErr(err), true); btn.disabled = false; }
+      toast(`${rc(w)} kaydedildi.`);
+      closeDetail();
+    } catch (err) { fail(trErr(err)); }
   };
+  $('#dclose') && ($('#dclose').onclick = closeDetail);
   // not ekle
   if ($('#nf')) {
     const nf = $('#nf');
@@ -2220,9 +2253,13 @@ async function costCard(box, w, edit) {
   const can = edit || isManager();
   const own = al.from && al.from.id === w.id;
   const reload = () => costCard(box, w, edit);
+  const par = itemById(w.parent_id);
+  const pal = own && par ? await itemAlloc(par).catch(() => ({ rows: [] })) : { rows: [] };
+  if (!box.isConnected) return;
   const alH = al.rows.length
     ? `<table class="ctab"><tbody>${[...al.rows].sort((a, b) => b.percent - a.percent).map((r) => `<tr><td>${allocTxt(r)}</td><td class="r"><b>%${Number(r.percent).toLocaleString('tr-TR')}</b></td></tr>`).join('')}</tbody></table>
        <small class="muted">${own ? 'Bu kayda tanımlı.' : `Üst kayıttan devralındı: <a class="code" href="#/kayit/${al.from.item_no}">${rc(al.from)}</a> ${esc(al.from.title)}`}${ids.length > 1 ? ' Kendi dağılımı olmayan alt kayıtlar da bunu kullanır.' : ''}</small>`
+    : par ? `<div class="ccwarn">${ico('warn')}<span>Bağlı olduğu <a class="code" href="#/kayit/${par.item_no}">${rc(par)}</a> kaydında masraf yeri tanımlı değil. Projeye tanımladığınızda bu kayıt otomatik onu kullanır.</span></div>`
     : `<div class="ccwarn">${ico('warn')}<span>Masraf yeri tanımlanmamış. Bu kayda bağlı bedeller raporlarda “Tanımsız” görünür.</span></div>`;
   const cats = Object.keys(CCAT).map((k) => [k, sumPh(rows.filter((r) => r.category === k))]).filter(([, s]) => s.planlanan || s.gerceklesen || s.yillik);
   const tot = sumPh(rows);
@@ -2232,7 +2269,7 @@ async function costCard(box, w, edit) {
   const list = Object.values(srcs).sort((a, b) => (a.item_id === w.id ? 0 : 1) - (b.item_id === w.id ? 0 : 1) || String(a.cost_date || '').localeCompare(String(b.cost_date || '')));
   box.innerHTML = `<div class="ch">${ico('money')}Maliyet ve Masraf Merkezi${ids.length > 1 ? ' <span class="muted" style="font-weight:500;font-size:12px">· bu kayıt ve alt kayıtları</span>' : ''}<span class="sp"></span><a class="btn sm o" href="#/maliyetler">${ico('chart')}Maliyet Raporu</a></div>
     <div class="cgrid">
-      <div><div class="csub">Masraf Yeri / PYI Dağılımı ${can ? `<button type="button" class="btn sm o" id="cced">${ico('edit')}${own ? 'Düzenle' : 'Dağılım Tanımla'}</button>` : ''}</div>${alH}</div>
+      <div><div class="csub">Masraf Yeri / PYI Dağılımı ${can && own && pal.rows.length ? `<button type="button" class="btn sm o" id="ccpar" title="Bu kaydın özel dağılımını kaldırır; ${rc(pal.from)} dağılımı kullanılır">${ico('folder')}Projeden al</button>` : ''}${can ? `<button type="button" class="btn sm o" id="cced">${ico('edit')}${own ? 'Düzenle' : par && al.rows.length ? 'Farklı dağılım tanımla' : 'Dağılım Tanımla'}</button>` : ''}</div>${alH}</div>
       <div><div class="csub">Maliyet Özeti</div>${rows.length ? `<table class="ctab"><thead><tr><th>Kategori</th>${phHead}</tr></thead><tbody>${cats.map(([k, s]) => `<tr><td>${CCAT[k]}</td>${phCells(s)}</tr>`).join('')}</tbody><tfoot><tr><td><b>Toplam</b></td><td class="r"><b>${mny(tot.planlanan)}</b></td><td class="r"><b>${mny(tot.gerceklesen)}</b></td><td class="r"><b>${mny(tot.yillik)}</b></td></tr></tfoot></table>` : '<div class="muted">Henüz bedel girilmemiş.</div>'}</div>
     </div>
     ${rows.length ? `<div class="csub" style="margin-top:16px">Masraf Yerine Göre</div>
@@ -2246,6 +2283,11 @@ async function costCard(box, w, edit) {
   $('#cced', box) && ($('#cced', box).onclick = () => allocForm({ target: 'kayit', id: w.id, title: `${rc(w)} · ${w.title}`, amount: null, rows: own ? al.rows : [], inherited: own ? [] : al.rows,
     note: own ? '' : al.from ? `Şu an üst kayıttan (${rc(al.from)}) devralınıyor. Kaydederseniz bu kayda özel dağılım oluşur.` : 'Bu kayıt ve kendi dağılımı olmayan alt kayıtları bu dağılımı kullanır.',
     clearLabel: own ? (w.parent_id ? 'Kaldır (üst kayıttan devral)' : 'Dağılımı kaldır') : '', clearConfirm: 'Bu kaydın masraf merkezi dağılımı kaldırılsın mı?', after: reload }));
+  $('#ccpar', box) && ($('#ccpar', box).onclick = async () => {
+    const { error } = await sb.rpc('set_cost_allocation', { p_target: 'kayit', p_target_id: w.id, p_rows: [] });
+    if (error) return toast(trErr(error), true);
+    toast(`Masraf yeri artık ${rc(pal.from)} kaydından alınıyor.`); reload();
+  });
   $$('[data-ov]', box).forEach((b) => (b.onclick = () => { const [k, id] = b.dataset.ov.split('|'); const r = list.find((x) => x.kind === k && x.source_id === id); overrideAlloc(k, id, r.label, Number(r.amount_try), r.allocation_source === 'ozel' ? [] : r.parts, reload); }));
 }
 

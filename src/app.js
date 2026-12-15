@@ -132,6 +132,11 @@ function trErr(e) {
   if (/cost_center_projects_pkey/.test(m)) return 'Bu PYI zaten bu masraf yerine bağlı.';
   if (/cost_alloc_uq/.test(m)) return 'Aynı masraf yeri ve PYI iki kez seçilmiş.';
   if (/Masraf merkezi dağılımının|danışmanlık birim fiyatı|Seçilen PYI/.test(m)) return m.replace('Masraf merkezi dağılımının', 'Masraf yeri dağılımının');
+  if (/contracts_title_chk/.test(m)) return 'Sözleşme adı boş olamaz.';
+  if (/contracts_dates_chk/.test(m)) return 'Bitiş tarihi başlangıçtan önce olamaz.';
+  if (/contracts_notice_chk/.test(m)) return 'Bildirim süresi 0–730 gün arasında olmalı.';
+  if (/contracts_renew_chk/.test(m)) return 'Yenileme süresi 1–120 ay arasında olmalı.';
+  if (/contracts_amount_chk/.test(m)) return 'Bedel negatif olamaz.';
   if (/row-level security|permission denied/i.test(m)) return 'Bu işlem için yetkiniz yok.';
   if (/Invalid login/i.test(m)) return 'E-posta veya şifre hatalı.';
   if (/Email not confirmed/i.test(m)) return 'E-posta adresi henüz onaylanmamış. Yöneticinize başvurun.';
@@ -154,7 +159,7 @@ async function loadRefs() {
   ]);
   S.profiles = p.data || []; S.companies = c.data || []; S.vendors = v.data || [];
   S.pmap = Object.fromEntries(S.profiles.map((x) => [x.id, x]));
-  await loadActions().catch(() => {});
+  await Promise.all([loadActions().catch(() => {}), loadContracts().catch(() => {})]);
   await loadCatalog().catch(() => {});
   await loadCC().catch(() => {});
   const tk = await sb.from('change_requests').select('ticket_no').limit(1);
@@ -189,7 +194,7 @@ const MENU = [
   ['key', 'Sistemler ve Lisanslar', '#/sistemler'],
   ['device', 'Cihazlar', '#/cihazlar'],
   ['folder', 'Ürün Kataloğu', '#/katalog'],
-  ['doc', 'Sözleşmeler', '#/yakinda/Sözleşmeler'],
+  ['doc', 'Sözleşmeler', '#/sozlesmeler', 'ctr'],
   ['money', 'Masraf Merkezleri', '#/masraf-merkezleri'],
   ['chart', 'Maliyetler', '#/maliyetler'],
   ['grp', 'Diğer'],
@@ -236,11 +241,12 @@ function shell() {
 function renderSide() {
   const h = location.hash || '#/';
   const blocked = (S.items || []).filter((w) => OPEN(w) && w.is_blocked && PLAN_TYPES.includes(w.item_type)).length;
+  const ctrN = (S.contracts || []).filter(ctrNeed).length;
   $('#side').innerHTML = MENU.filter((m) => m[3] !== 'admin' || isAdmin()).map((m) => {
     if (m[0] === 'grp') return `<div class="grp">${m[1]}</div>`;
     const on = m[2] === '#/' ? h === '#/' || h === '' || h.startsWith('#/?') : m[2] === '#/tedarikciler' ? h.startsWith('#/tedarikci') : h === m[2] || (m[2] === '#/kayitlar' && h.startsWith('#/kayitlar') && !/tur=(cr|talep|hepsi)/.test(h)) || (h.startsWith(m[2]) && m[2] !== '#/kayitlar');
     const mineN = myOpenActions().filter((a) => a.action_type === 'onay' || actLate(a) || (a.due_date && dt(a.due_date) <= today())).length;
-    const badge = m[3] === 'mine' && mineN ? `<span class="n" title="Bugün / gecikmiş aksiyon ve bekleyen onay">${mineN}</span>` : m[3] === 'blocked' && blocked ? `<span class="n" title="Tıkalı kayıt">${blocked}</span>` : m[2].startsWith('#/yakinda') ? '<span class="soon">yakında</span>' : '';
+    const badge = m[3] === 'mine' && mineN ? `<span class="n" title="Bugün / gecikmiş aksiyon ve bekleyen onay">${mineN}</span>` : m[3] === 'blocked' && blocked ? `<span class="n" title="Tıkalı kayıt">${blocked}</span>` : m[3] === 'ctr' && ctrN ? `<span class="n" title="30 gün içinde fesih / yenileme kararı gereken sözleşme">${ctrN}</span>` : m[2].startsWith('#/yakinda') ? '<span class="soon">yakında</span>' : '';
     return `<a href="${m[2]}" class="${on ? 'on' : ''}">${ico(m[0])}${m[1]}${badge}</a>`;
   }).join('');
   $$('.tabbar a[data-t]').forEach((a) => a.classList.toggle('on', a.getAttribute('href') === h || (a.dataset.t === 'home' && (h === '#/' || h === ''))));
@@ -272,6 +278,7 @@ async function route() {
     else if (path.startsWith('/kayit/')) await viewDetail(main, Number(path.split('/')[2]));
     else if (path === '/yeni') await viewNew(main, q);
     else if (path === '/kullanicilar' && isAdmin()) await viewUsers(main);
+    else if (path === '/sozlesmeler') await viewContracts(main);
     else if (path.startsWith('/yakinda/')) viewSoon(main, decodeURIComponent(path.split('/')[2]));
     else main.innerHTML = '<div class="empty">Sayfa bulunamadı.</div>';
   } catch (e) {
@@ -894,7 +901,20 @@ async function viewDetail(main, no) {
         <div class="ch" style="margin-top:16px">${ico('device')}Cihazlar (kalem kalem)<span class="sp"></span>${edit || isManager() ? `<button class="btn sm" id="wan">${ico('plus')}Cihaz Ekle</button>` : ''}</div>
         ${assetTable(wAssets, { item: false, empty: 'Bu projeye bağlı cihaz yok. Ör. CCTV projesinde kameraları marka, model, seri no ile tek tek ekleyin.' })}
       </div>` : ''}
+      <div class="card" style="margin-top:14px" id="ctrc"></div>
       <div class="card" style="margin-top:14px" id="costc"><div class="ch">${ico('money')}Maliyet ve Masraf Merkezi</div><div class="muted">Yükleniyor…</div></div>`;
+  (async () => {
+    await Promise.all([loadContracts(), loadCtrProds()]);
+    const box = $('#ctrc'); if (!box) return;
+    const prodIds = new Set((S.ctrProds || []).filter((x) => x.work_item_id === w.id).map((x) => x.contract_id).filter(Boolean));
+    const list = S.contracts.filter((c) => c.work_item_id === w.id || prodIds.has(c.id)).sort(ctrSort);
+    const can = isManager() || edit;
+    if (!list.length && !can) { box.remove(); return; }
+    box.innerHTML = `<div class="ch">${ico('doc')}Sözleşmeler<span class="sp"></span>${can ? `<button class="btn sm" id="wcn">${ico('plus')}Sözleşme Ekle</button>` : ''}</div>${contractTable(list, { item: false, empty: 'Bu kayda bağlı sözleşme yok.' })}`;
+    const rl = () => viewDetail(main, no);
+    bindContracts(box, rl);
+    $('#wcn', box) && ($('#wcn', box).onclick = () => contractForm({ work_item_id: w.id }, rl));
+  })();
   costCard($('#costc'), w, edit).catch((e) => { console.error(e); if ($('#costc')) $('#costc').innerHTML = '<div class="muted">Maliyet bilgisi yüklenemedi.</div>'; });
 
   // aksiyonlar
@@ -1616,8 +1636,8 @@ async function viewVendor(main, id) {
   await Promise.all([loadRefs(), loadItems()]);
   const v = S.vendors.find((x) => x.id === id);
   if (!v) { main.innerHTML = '<div class="card empty">Tedarikçi bulunamadı.</div>'; return; }
-  const [prods, assets, crs] = await Promise.all([
-    loadProducts((q) => q.eq('vendor_id', id)),
+  const [prods, , , assets, crs] = await Promise.all([
+    loadProducts((q) => q.eq('vendor_id', id)), loadContracts(), loadCtrProds(),
     loadAssets((q) => q.eq('vendor_id', id)),
     sb.from('change_requests').select('*').eq('vendor_id', id).then((r) => r.data || []),
   ]);
@@ -1634,6 +1654,7 @@ async function viewVendor(main, id) {
     ${v.notes ? `<div class="wide"><label>Notlar</label><b>${esc(v.notes)}</b></div>` : ''}
   </div></div>
   <div class="card" style="margin-top:14px" id="vprod"><div class="ch">${ico('key')}Bu Tedarikçiden Alınan Sistem / Ürünler <span class="sp"></span>${isManager() ? `<button class="btn sm" id="pnew">${ico('plus')}Sistem / Ürün Ekle</button>` : ''}</div>${productTable(prods, { vendor: false })}</div>
+  <div class="card" style="margin-top:14px" id="vctr"><div class="ch">${ico('doc')}Sözleşmeler <span class="sp"></span>${isManager() ? `<button class="btn sm" id="cnew2">${ico('plus')}Sözleşme Ekle</button>` : ''}</div>${contractTable((S.contracts || []).filter((c) => c.vendor_id === id).sort(ctrSort), { vendor: false, empty: 'Bu tedarikçiyle kayıtlı sözleşme yok.' })}</div>
   <div class="card" style="margin-top:14px" id="vast"><div class="ch">${ico('device')}Bu Tedarikçiden Alınan Cihazlar <span class="sp"></span><button class="btn sm" id="anew2">${ico('plus')}Cihaz Ekle</button></div>${assetTable(assets, { vendor: false })}</div>
   <div class="card" style="margin-top:14px"><div class="ch">${ico('cr')}Bu Tedarikçiye Bağlı Talep ve İstekler</div>
     ${crRows.length ? `<div class="tw"><table class="mtable"><thead><tr><th>No</th><th>Başlık</th><th>Durum</th><th>Efor</th><th>Birim Fiyat</th><th>Tahmini Maliyet</th><th>Gerçekleşen</th></tr></thead><tbody>${crRows.map(([c, w]) => `<tr data-no="${w.item_no}"><td class="code">${rc(w)}</td><td>${esc(w.title)}</td><td>${tagS(w.status)}</td><td>${c.estimated_effort_days != null ? c.estimated_effort_days.toLocaleString('tr-TR') + ' ' + EFF_S[c.effort_unit] : '—'}</td><td>${c.effort_unit_price != null ? money(c.effort_unit_price, c.currency) : '—'}</td><td>${amtH(c.estimated_cost, c.currency, c.fx_rate)}</td><td>${amtH(c.actual_cost, c.currency, c.fx_rate)}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty" style="padding:14px">Bu tedarikçi seçilmiş talep yok.</div>'}</div>`;
@@ -1641,6 +1662,8 @@ async function viewVendor(main, id) {
   $('#pnew') && ($('#pnew').onclick = () => productForm({ vendor_id: id }, reload));
   $('#anew2').onclick = () => assetForm({ vendor_id: id }, reload);
   bindProducts($('#vprod'), prods, reload);
+  bindContracts($('#vctr'), reload);
+  $('#cnew2') && ($('#cnew2').onclick = () => contractForm({ vendor_id: id }, reload));
   bindAssets($('#vast'), assets, reload);
   bindRows(main);
 }
@@ -2419,6 +2442,203 @@ async function viewCosts(main) {
     ['Proje Numarası (PYI)', (r) => cpById(r.cost_project_id)?.code || ''], ['Proje Tanımı', (r) => cpById(r.cost_project_id)?.name || ''],
     ['Oran (%)', (r) => numTR(r.percent)],
     ['Kalem Tutarı (TL)', (r) => numTR(r.amount_try)], ["Dağıtılan Tutar (TL)", (r) => numTR(r.allocated_try)], ['Dağılım Kaynağı', (r) => ASRC[r.allocation_source] || 'Tanımsız'],
+  ], rowsF());
+  draw();
+}
+
+// ---------------------------------------------------------------- SÖZLEŞMELER
+const CTYPE = { lisans: 'Lisans', bakim: 'Bakım / Destek', hizmet: 'Hizmet', danismanlik: 'Danışmanlık', kiralama: 'Kiralama', gelistirme: 'Yazılım Geliştirme', diger: 'Diğer' };
+const CSTAT = { aktif: 'Aktif', taslak: 'Taslak / İmza aşamasında', feshedildi: 'Feshedildi' };
+const CPAY = { aylik: 'Aylık', '3aylik': '3 Aylık', '6aylik': '6 Aylık', yillik: 'Yıllık', tek: 'Tek seferlik' };
+async function loadContracts() {
+  const { data, error } = await sb.from('contracts').select('*');
+  S.contracts = error ? [] : data || []; S.contractsReady = !error;
+  return S.contracts;
+}
+const ctrById = (id) => (S.contracts || []).find((c) => c.id === id);
+const daysTo = (iso) => (iso ? Math.round((dt(iso) - today()) / 864e5) : null);
+// otomatik yenilenen sözleşmede geçerli dönem sonu
+function ctrEnd(c) {
+  if (!c.end_date) return { end: null, n: 0 };
+  let e = c.end_date, n = 0; const t = isoToday();
+  if (c.auto_renew && c.status === 'aktif') while (e < t && n < 200) { e = addMonths(e, c.renewal_months || 12); n++; }
+  return { end: e, n };
+}
+// sözleşmenin durumu ve sıradaki kritik tarih
+function ctrState(c) {
+  if (c.status === 'feshedildi') return { k: 'fes', lvl: 0, label: 'Feshedildi', sub: c.terminated_at ? fD(c.terminated_at) : '' };
+  if (c.status === 'taslak') return { k: 'tas', lvl: 0, label: 'Taslak', sub: 'imza aşamasında' };
+  const { end, n } = ctrEnd(c);
+  if (!end) return { k: 'sur', lvl: 0, label: 'Süresiz', sub: 'bitiş tarihi yok' };
+  const de = daysTo(end);
+  if (de < 0) return { k: 'bit', lvl: 0, end, label: 'Süresi doldu', sub: fD(end) };
+  const notice = c.notice_days != null ? addDays(end, -c.notice_days) : null, dn = daysTo(notice);
+  const ren = c.auto_renew ? `${n ? `${n} kez yenilendi · ` : ''}her ${c.renewal_months || 12} ayda yenilenir` : 'yenilenmez';
+  let dl, what;
+  if (notice && dn >= 0) { dl = dn; what = c.auto_renew ? `Fesih bildirimi son gün ${fD(notice)}` : `Yenileme kararı son gün ${fD(notice)}`; }
+  else { dl = de; what = c.auto_renew ? `Dönem sonu ${fD(end)} · bildirim süresi geçti, yenilenecek` : `Bitiş ${fD(end)}`; }
+  const lvl = dl <= 7 ? 3 : dl <= 30 ? 2 : dl <= 60 ? 1 : 0;
+  return { k: 'akt', lvl, dl, end, notice, label: lvl ? `${dl} gün` : 'Aktif', sub: `${what} · ${ren}` };
+}
+const addDays = (iso, d) => { const x = dt(iso); x.setDate(x.getDate() + d); return isoD(x); };
+const ctrNeed = (c) => ctrState(c).lvl >= 2;
+const ctrBadge = (s) => s.k === 'fes' ? '<span class="tag t-iptal">Feshedildi</span>' : s.k === 'tas' ? '<span class="tag t-yapilacak">Taslak</span>' : s.k === 'bit' ? '<span class="tag t-yapilacak">Süresi doldu</span>' : s.k === 'sur' ? '<span class="tag t-tamamlandi">Süresiz</span>'
+  : s.lvl === 3 ? `<span class="tag t-devam">${s.dl} gün kaldı</span>` : s.lvl === 2 ? `<span class="tag t-bekliyor">${s.dl} gün kaldı</span>` : s.lvl === 1 ? `<span class="tag t-test">${s.dl} gün kaldı</span>` : '<span class="tag t-tamamlandi">Aktif</span>';
+const ctrYearTry = (c) => { if (c.annual_amount == null) return 0; return toTry(Number(c.annual_amount), c.currency, c.fx_rate) || 0; };
+
+function contractForm(c = {}, after) {
+  const ed = !!c.id, w = c.work_item_id ? itemById(c.work_item_id) : null;
+  const canW = isManager() || (w && canEdit(w)) || (ed && (c.owner_id === S.me.id || c.created_by === S.me.id));
+  if (!canW && ed) return toast('Bu sözleşmeyi yönetici, birim müdürü, sorumlusu ya da bağlı projenin sorumlusu düzenleyebilir.', true);
+  if (!canW) return toast('Sözleşme eklemek için yönetici veya birim müdürü olmalısınız (ya da bir projenin detayından ekleyin).', true);
+  const vends = S.vendors.filter((v) => v.is_active !== false || v.id === c.vendor_id);
+  const items = (S.items || []).filter((x) => PLAN_TYPES.includes(x.item_type) || x.item_type === 'cr' || x.id === c.work_item_id);
+  const people = S.profiles.filter((p) => p.is_active || p.id === c.owner_id);
+  let links = ed ? (S.ctrProds || []).filter((p) => p.contract_id === c.id).map((p) => p.id) : [];
+  const { f, close } = modal(`${mHead(ed ? 'edit' : 'plus', ed ? 'Sözleşmeyi Düzenle' : 'Yeni Sözleşme')}
+    <div class="grid2">
+      ${fIn('title', 'Sözleşme Adı', c.title, { req: true, full: true, ph: 'Ör. Axata WMS Bakım ve Destek Sözleşmesi' })}
+      ${fIn('contract_no', 'Sözleşme No', c.contract_no, { ph: 'İsteğe bağlı' })}
+      ${fSel('contract_type', 'Sözleşme Türü', CTYPE, c.contract_type || 'bakim')}
+      <div class="fld"><label>Tedarikçi</label><select name="vendor_id"><option value="">— Seçiniz</option>${vends.map((v) => `<option value="${v.id}" ${v.id === c.vendor_id ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select></div>
+      ${fSel('status', 'Durum', CSTAT, c.status || 'aktif')}
+      <div class="sub full">Süre ve Yenileme</div>
+      ${fIn('start_date', 'Başlangıç', c.start_date, { type: 'date' })}
+      ${fIn('end_date', 'Bitiş (ilk dönem sonu)', c.end_date, { type: 'date' })}
+      ${fSel('auto_renew', 'Otomatik Yenileme', { false: 'Hayır, süre sonunda biter', true: 'Evet, fesih edilmezse yenilenir' }, String(!!c.auto_renew))}
+      <div class="fld" id="rmf"><label>Yenileme Süresi (ay)</label><input name="renewal_months" type="number" min="1" max="120" step="1" value="${esc(c.renewal_months ?? 12)}"></div>
+      ${fIn('notice_days', 'Fesih / Bildirim Süresi (gün önce)', c.notice_days, { type: 'number', step: '1', ph: 'Ör. 90' })}
+      ${ed && c.status === 'feshedildi' ? fIn('terminated_at', 'Fesih Tarihi', c.terminated_at, { type: 'date' }) : '<div class="fld"></div>'}
+      <div class="full costbox" id="cinfo"></div>
+      <div class="sub full">Bedel</div>
+      ${fIn('annual_amount', 'Yıllık Bedel', c.annual_amount, { type: 'number', step: '0.01', ph: 'Tek seferlikse toplam bedel' })}
+      ${fSel('payment_period', 'Ödeme / Fatura Dönemi', CPAY, c.payment_period || 'yillik')}
+      ${fxFields('', c.currency || 'TRY', c.currency && c.currency !== 'TRY' ? c.fx_rate : '')}
+      <div class="sub full">Sorumluluk ve Bağlantılar</div>
+      <div class="fld"><label>Sorumlu</label><select name="owner_id"><option value="">— Seçiniz</option>${people.map((p) => `<option value="${p.id}" ${p.id === (c.owner_id || (!ed ? S.me.id : '')) ? 'selected' : ''}>${esc(p.full_name || p.email)}</option>`).join('')}</select></div>
+      <div class="fld"><label>Bağlı Proje / Talep</label><select name="work_item_id" ${!isManager() && w && !ed ? 'disabled' : ''}><option value="">— Yok</option>${items.map((x) => `<option value="${x.id}" ${x.id === c.work_item_id ? 'selected' : ''}>${esc(rc(x))} · ${esc(x.title)}</option>`).join('')}</select></div>
+      <div class="fld full"><label>Kapsadığı Sistem / Ürünler</label><div id="ctlk" class="cclk"></div><select id="ctadd" style="margin-top:6px"></select></div>
+      ${fIn('document_url', 'Belge Linki (SharePoint, Drive vb.)', c.document_url, { full: true, ph: 'https://…' })}
+      ${fTa('scope', 'Kapsam', c.scope, { ph: 'Sözleşmenin kapsadığı hizmetler, SLA, kullanıcı sayısı vb.' })}
+      ${fTa('notes', 'Notlar', c.notes)}
+    </div>
+    <div class="form-actions">${ed && (isManager() || c.created_by === S.me.id) ? `<button type="button" class="btn ghost" id="ctdel">${ico('x')}Sil</button><span class="sp"></span>` : ''}<button type="button" class="btn o" data-close>Vazgeç</button><button class="btn" type="submit">${ico('check')}Kaydet</button></div>`, 760);
+  if (!ed && w) f.work_item_id.value = w.id;
+  bindFx(f, '', 'start_date');
+  const prodsOf = () => (S.ctrProds || []).filter((p) => !f.vendor_id.value || p.vendor_id === f.vendor_id.value || links.includes(p.id));
+  const drawLinks = () => {
+    $('#ctlk', f).innerHTML = links.length ? links.map((id) => { const p = (S.ctrProds || []).find((x) => x.id === id); return `<span class="chip">${esc(p?.name || '?')}<a data-rm="${id}" title="Kaldır">${ico('x')}</a></span>`; }).join('') : '<span class="muted" style="font-size:12.5px">Bağlı sistem yok.</span>';
+    const av = prodsOf().filter((p) => !links.includes(p.id));
+    $('#ctadd', f).innerHTML = `<option value="">${av.length ? '＋ Sistem / ürün bağla…' : f.vendor_id.value ? 'Bu tedarikçinin bağlanabilecek sistemi yok' : 'Önce tedarikçi seçin'}</option>` + av.map((p) => `<option value="${p.id}">${esc(p.name)}${p.contract_id && p.contract_id !== c.id ? ' (başka sözleşmede)' : ''}</option>`).join('');
+    $$('[data-rm]', f).forEach((a) => (a.onclick = () => { links = links.filter((x) => x !== a.dataset.rm); drawLinks(); }));
+  };
+  $('#ctadd', f).onchange = (e) => { if (e.target.value) { links.push(e.target.value); drawLinks(); } };
+  f.vendor_id.onchange = drawLinks;
+  const info = () => {
+    $('#rmf', f).style.display = f.auto_renew.value === 'true' ? '' : 'none';
+    const tmp = { status: f.status.value, end_date: f.end_date.value || null, auto_renew: f.auto_renew.value === 'true', renewal_months: Number(f.renewal_months.value) || 12, notice_days: f.notice_days.value === '' ? null : Number(f.notice_days.value), terminated_at: c.terminated_at };
+    const s = ctrState(tmp);
+    $('#cinfo', f).innerHTML = tmp.end_date ? `${ctrBadge(s)} <span>${esc(s.sub || '')}</span>` : '<span class="muted">Bitiş tarihi girilirse yenileme ve fesih bildirim tarihi otomatik hesaplanır.</span>';
+  };
+  ['status', 'end_date', 'auto_renew', 'renewal_months', 'notice_days'].forEach((n) => f[n].addEventListener('input', info));
+  ['status', 'auto_renew'].forEach((n) => f[n].addEventListener('change', info));
+  info(); drawLinks();
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const n = (k) => (f[k].value === '' ? null : Number(f[k].value)), t = (k) => f[k].value.trim() || null;
+    const v = { title: f.title.value.trim(), contract_no: t('contract_no'), contract_type: f.contract_type.value, vendor_id: f.vendor_id.value || null, status: f.status.value,
+      start_date: f.start_date.value || null, end_date: f.end_date.value || null, auto_renew: f.auto_renew.value === 'true', renewal_months: n('renewal_months'), notice_days: n('notice_days'),
+      annual_amount: n('annual_amount'), payment_period: f.payment_period.value, currency: f.currency.value, fx_rate: f.currency.value === 'TRY' ? 1 : n('fx_rate'),
+      owner_id: f.owner_id.value || null, work_item_id: f.work_item_id.value || null, document_url: t('document_url'), scope: t('scope'), notes: t('notes') };
+    if (f.terminated_at) v.terminated_at = f.terminated_at.value || null;
+    if (v.start_date && v.end_date && v.end_date < v.start_date) return toast('Bitiş tarihi başlangıçtan önce olamaz.', true);
+    if (v.document_url && !safeUrl(v.document_url)) return toast('Belge linki http:// veya https:// ile başlamalı.', true);
+    if (v.currency !== 'TRY' && v.annual_amount != null && !(v.fx_rate > 0)) return toast('Dövizli bedel için kur girin (TCMB düğmesiyle alabilirsiniz).', true);
+    const r = ed ? await sb.from('contracts').update(v).eq('id', c.id).select('id').single() : await sb.from('contracts').insert(v).select('id').single();
+    if (r.error) return toast(trErr(r.error), true);
+    const id = r.data.id, old = (S.ctrProds || []).filter((p) => p.contract_id === id).map((p) => p.id);
+    const add = links.filter((x) => !old.includes(x)), rem = old.filter((x) => !links.includes(x));
+    let warn = '';
+    if (add.length) { const { error } = await sb.from('vendor_products').update({ contract_id: id }).in('id', add); if (error) warn = ' Sistem bağlantısı kaydedilemedi: ' + trErr(error); }
+    if (rem.length) { const { error } = await sb.from('vendor_products').update({ contract_id: null }).in('id', rem); if (error) warn = ' Sistem bağlantısı kaldırılamadı: ' + trErr(error); }
+    toast((ed ? 'Sözleşme güncellendi.' : 'Sözleşme eklendi.') + warn, !!warn);
+    await loadContracts(); renderSide(); close(); after && after();
+  };
+  $('#ctdel', f) && ($('#ctdel', f).onclick = async () => {
+    if (!confirm(`“${c.title}” sözleşmesi silinsin mi? Bağlı sistemlerin sözleşme bağlantısı kaldırılır.`)) return;
+    const { error } = await sb.from('contracts').delete().eq('id', c.id);
+    if (error) return toast(trErr(error), true);
+    toast('Sözleşme silindi.'); await loadContracts(); renderSide(); close(); after && after();
+  });
+  f.title.focus();
+}
+
+// sözleşme tablosu (sözleşmeler sayfası, tedarikçi ve kayıt detayı)
+function contractTable(list, o = {}) {
+  if (!list.length) return `<div class="empty">${o.empty || 'Sözleşme yok.'}</div>`;
+  return `<div class="tw"><table class="ctrtab"><thead><tr><th>Sözleşme</th>${o.vendor !== false ? '<th>Tedarikçi</th>' : ''}<th>Tür</th><th>Dönem</th><th>Yenileme / Fesih</th><th class="r">Yıllık Bedel</th><th>Sorumlu</th></tr></thead><tbody>${list.map((c) => {
+    const s = ctrState(c), w = c.work_item_id && itemById(c.work_item_id), sys = (S.ctrProds || []).filter((p) => p.contract_id === c.id);
+    return `<tr data-ctr="${c.id}" class="${s.lvl === 3 ? 'ctr-r' : s.lvl === 2 ? 'ctr-o' : ''}"><td><b>${esc(c.title)}</b>${c.contract_no ? ` <small class="muted">· ${esc(c.contract_no)}</small>` : ''}${safeUrl(c.document_url) ? ` <a class="tlink" href="${esc(c.document_url)}" target="_blank" rel="noopener noreferrer" title="Belgeyi aç">${ico('ext')}</a>` : ''}${sys.length ? `<br><small class="muted">${sys.map((p) => esc(p.name)).join(', ')}</small>` : ''}${w && o.item !== false ? `<br><a class="code" href="#/kayit/${w.item_no}">${rc(w)}</a> <small class="muted">${esc(w.title)}</small>` : ''}</td>${o.vendor !== false ? `<td>${c.vendor_id ? `<a href="#/tedarikci/${c.vendor_id}">${esc(vendName(c.vendor_id))}</a>` : '—'}</td>` : ''}<td>${CTYPE[c.contract_type] || '—'}</td><td class="nw">${fD(c.start_date)}<br><small class="muted">→ ${fD(s.end || c.end_date)}</small></td><td>${ctrBadge(s)}<br><small class="muted">${esc(s.sub || '')}</small></td><td class="r nw">${c.annual_amount != null ? `${money(c.annual_amount, c.currency)}${c.currency !== 'TRY' && c.fx_rate ? `<br><small class="muted">≈ ${money(Math.round(ctrYearTry(c)))}</small>` : ''}<br><small class="muted">${CPAY[c.payment_period]} ödeme</small>` : '—'}</td><td>${c.owner_id ? whoH(c.owner_id, true) : '—'}</td></tr>`;
+  }).join('')}</tbody></table></div>`;
+}
+function bindContracts(box, reload) { $$('tr[data-ctr]', box).forEach((tr) => (tr.onclick = (e) => { if (e.target.closest('a')) return; contractForm(ctrById(tr.dataset.ctr), reload); })); }
+const ctrSort = (a, b) => { const sa = ctrState(a), sb2 = ctrState(b); const rank = (s) => (s.k === 'akt' ? 0 : s.k === 'sur' ? 1 : s.k === 'tas' ? 2 : s.k === 'bit' ? 3 : 4); return rank(sa) - rank(sb2) || (sa.dl ?? 99999) - (sb2.dl ?? 99999) || String(a.title).localeCompare(String(b.title), 'tr'); };
+async function loadCtrProds() { const { data } = await sb.from('vendor_products').select('id,name,vendor_id,contract_id,work_item_id').order('name'); S.ctrProds = data || []; }
+
+async function viewContracts(main) {
+  await Promise.all([loadRefs(), loadItems(), loadContracts(), loadCtrProds()]);
+  if (!S.contractsReady) { main.innerHTML = '<div class="card empty">Sözleşmeler yüklenemedi.</div>'; return; }
+  const st = JSON.parse(sessionStorage.getItem('ssy_ctr') || '{}');
+  const F = { q: '', d: st.d || 'aktif', t: st.t || '', v: st.v || '' };
+  const all = S.contracts;
+  const act = all.filter((c) => ['akt', 'sur'].includes(ctrState(c).k));
+  const need = all.filter(ctrNeed), soon = all.filter((c) => ctrState(c).lvl >= 1);
+  const yearly = act.reduce((a, c) => a + ctrYearTry(c), 0);
+  main.innerHTML = `<div class="ph"><div><h1>Sözleşmeler</h1><p>Tedarikçi sözleşmeleri; bitiş, otomatik yenileme ve fesih bildirim tarihleri. Kritik tarihe 60, 30 ve 7 gün kala işaretlenir.</p></div><span class="sp"></span><button class="btn o" id="ctexp">${ico('doc')}Excel’e Aktar</button>${isManager() ? `<button class="btn" id="ctnew">${ico('plus')}Yeni Sözleşme</button>` : ''}</div>
+    <div class="kpis">
+      ${kpiH('', 'b', 'doc', 'Aktif Sözleşme', act.length, `<small>${all.length} kayıtlı</small>`).replace('class="card kpi"', 'class="card kpi" data-d="aktif"')}
+      ${kpiH('', 'r', 'warn', '30 Gün İçinde Karar', need.length, need.length ? '<span class="dn">fesih / yenileme tarihi yaklaşıyor</span>' : '<span class="up">Acil sözleşme yok</span>').replace('class="card kpi"', 'class="card kpi" data-d="acil"')}
+      ${kpiH('', 'y', 'clock', '60 Gün İçinde', soon.length, '<small>kritik tarihi yaklaşanlar</small>').replace('class="card kpi"', 'class="card kpi" data-d="yakin"')}
+      ${kpiH('', 'g', 'money', 'Yıllık Sözleşme Bedeli', moneyK(yearly), '<small>aktif sözleşmeler, TL karşılığı</small>')}
+    </div>
+    <div class="filters"><div class="seg" id="ctd"><a data-d="aktif">Aktif</a><a data-d="yakin">Yaklaşan</a><a data-d="bitmis">Biten / Feshedilen</a><a data-d="hepsi">Tümü</a></div>
+      <select id="ctt"><option value="">Tür: Tümü</option>${opts(CTYPE, '')}</select>
+      <select id="ctv"><option value="">Tedarikçi: Tümü</option>${[...new Set(all.map((c) => c.vendor_id).filter(Boolean))].map((id) => `<option value="${id}">${esc(vendName(id))}</option>`).join('')}</select>
+      <input id="ctq" placeholder="Sözleşme adı, no veya sistem ara…"></div>
+    <div class="card" id="ctl"></div>`;
+  $('#ctt').value = F.t; $('#ctv').value = F.v;
+  const rowsF = () => all.filter((c) => {
+    const s = ctrState(c);
+    if (F.d === 'aktif' && !['akt', 'sur', 'tas'].includes(s.k)) return false;
+    if (F.d === 'yakin' && !(s.lvl >= 1)) return false;
+    if (F.d === 'acil' && !(s.lvl >= 2)) return false;
+    if (F.d === 'bitmis' && !['bit', 'fes'].includes(s.k)) return false;
+    if (F.t && c.contract_type !== F.t) return false;
+    if (F.v && c.vendor_id !== F.v) return false;
+    const sys = (S.ctrProds || []).filter((p) => p.contract_id === c.id).map((p) => p.name).join(' ');
+    return !F.q || [c.title, c.contract_no, c.scope, vendName(c.vendor_id), sys].join(' ').toLocaleLowerCase('tr-TR').includes(F.q.toLocaleLowerCase('tr-TR'));
+  }).sort(ctrSort);
+  const draw = () => {
+    if (!$('#ctl')) return;
+    sessionStorage.setItem('ssy_ctr', JSON.stringify({ d: F.d, t: F.t, v: F.v }));
+    $$('#ctd a').forEach((a) => a.classList.toggle('on', a.dataset.d === F.d || (F.d === 'acil' && a.dataset.d === 'yakin')));
+    $$('.kpis [data-d]').forEach((k) => k.classList.toggle('on', k.dataset.d === F.d));
+    const list = rowsF();
+    $('#ctl').innerHTML = contractTable(list, { empty: all.length ? 'Bu filtreye uyan sözleşme yok.' : `Henüz sözleşme yok.${isManager() ? ' “Yeni Sözleşme” ile ekleyin.' : ''}` });
+    bindContracts($('#ctl'), () => viewContracts(main));
+  };
+  $$('#ctd a').forEach((a) => (a.onclick = () => { F.d = a.dataset.d; draw(); }));
+  $$('.kpis [data-d]').forEach((k) => (k.onclick = () => { F.d = k.dataset.d; draw(); }));
+  $('#ctt').onchange = (e) => { F.t = e.target.value; draw(); };
+  $('#ctv').onchange = (e) => { F.v = e.target.value; draw(); };
+  $('#ctq').oninput = (e) => { F.q = e.target.value.trim(); draw(); };
+  $('#ctnew') && ($('#ctnew').onclick = () => contractForm({}, () => viewContracts(main)));
+  $('#ctexp').onclick = () => csvDl('Sözleşmeler', [
+    ['Sözleşme', (c) => c.title], ['Sözleşme No', (c) => c.contract_no || ''], ['Tür', (c) => CTYPE[c.contract_type]], ['Tedarikçi', (c) => (c.vendor_id ? vendName(c.vendor_id) : '')],
+    ['Durum', (c) => ctrState(c).k === 'akt' ? 'Aktif' : ctrState(c).label], ['Başlangıç', (c) => fD(c.start_date)], ['İlk Bitiş', (c) => fD(c.end_date)], ['Geçerli Dönem Sonu', (c) => fD(ctrState(c).end)],
+    ['Otomatik Yenileme', (c) => (c.auto_renew ? `Evet (${c.renewal_months || 12} ay)` : 'Hayır')], ['Bildirim Süresi (gün)', (c) => c.notice_days ?? ''], ['Fesih Bildirimi Son Gün', (c) => fD(ctrState(c).notice)],
+    ['Kalan Gün', (c) => ctrState(c).dl ?? ''], ['Yıllık Bedel', (c) => numTR(c.annual_amount)], ['Para Birimi', (c) => c.currency], ['Kur', (c) => numTR(c.fx_rate)], ['Yıllık Bedel (TL)', (c) => numTR(ctrYearTry(c))], ['Ödeme', (c) => CPAY[c.payment_period]],
+    ['Sorumlu', (c) => (c.owner_id ? pname(c.owner_id) : '')], ['Bağlı Kayıt', (c) => (c.work_item_id && itemById(c.work_item_id) ? rc(itemById(c.work_item_id)) : '')], ['Sistemler', (c) => (S.ctrProds || []).filter((p) => p.contract_id === c.id).map((p) => p.name).join(', ')], ['Belge', (c) => c.document_url || ''],
   ], rowsF());
   draw();
 }

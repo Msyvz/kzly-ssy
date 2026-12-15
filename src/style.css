@@ -550,3 +550,12 @@ tr.fg-bot>td:only-child{box-shadow:inset 2px 0 0 #E8A0AB,inset -2px 0 0 #E8A0AB,
 .mlist .mi.tsub.fg{margin-left:0;padding-left:calc(14px + var(--dep,0) * 18px)}
 .mlist .mi.fg{padding-left:12px;padding-right:12px}
 .mlist .mi.tsub.fg{padding-left:calc(12px + var(--dep,0) * 18px)}
+
+/* sözleşmeler */
+.ctrtab tr[data-ctr]{cursor:pointer}
+.ctrtab td{vertical-align:top}
+.ctrtab tr.ctr-r>td:first-child{box-shadow:inset 3px 0 0 var(--red)}
+.ctrtab tr.ctr-o>td:first-child{box-shadow:inset 3px 0 0 #E8A317}
+.kpis .kpi.on{border-color:var(--red);box-shadow:0 0 0 2px #F5C2C9}
+#cinfo{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:12.5px}
+@media(max-width:760px){.ctrtab thead{display:none}.ctrtab,.ctrtab tbody,.ctrtab tr,.ctrtab td{display:block;width:100%}.ctrtab tr{padding:10px 4px;border-bottom:1px solid var(--line,#E6E8EC)}.ctrtab td{border:0!important;padding:2px 0!important;text-align:left!important;white-space:normal}.ctrtab td:empty{display:none}.ctrtab tr td:first-child{font-size:14px}}

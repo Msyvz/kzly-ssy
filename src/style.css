@@ -814,3 +814,48 @@ html[data-theme=dark] #rtip{background:#2A3050}
 .pi.warn{background:var(--amber-l);color:var(--amber-d)}.pi a{text-decoration:underline;font-weight:600}
 .pi small{color:var(--mute)}
 .csub .btn+.btn{margin-left:6px}
+/* hızlı durum */
+.qs{background:none;border:0;padding:0;cursor:pointer;display:inline-flex;align-items:center;gap:2px;border-radius:999px;font:inherit}
+.qs svg.i{width:12px;height:12px;color:var(--mute);opacity:.55;transition:opacity .15s}
+.qs:hover svg.i,.qs:focus-visible svg.i{opacity:1}.qs:hover .tag{filter:brightness(.96);box-shadow:0 0 0 2px var(--line)}
+.qs:disabled{opacity:.5;cursor:wait}
+.qspop{position:fixed;z-index:95;background:var(--card);border:1px solid var(--line);border-radius:10px;box-shadow:0 12px 34px rgba(0,0,0,.18);padding:5px;min-width:180px}
+.qspop .qh{font-size:11px;color:var(--mute);padding:5px 9px 4px;font-weight:600}
+.qspop button{display:flex;align-items:center;gap:8px;width:100%;background:none;border:0;padding:7px 9px;border-radius:7px;cursor:pointer;font:inherit;font-size:13px;color:var(--ink);text-align:left}
+.qspop button:hover,.qspop button:focus-visible{background:var(--soft);outline:0}.qspop button.on{font-weight:700}
+.qspop button i{width:9px;height:9px;border-radius:50%;flex:none}.qspop button svg.i{width:14px;height:14px;margin-left:auto;color:var(--green,#2E9E5B)}
+/* hızlı arama */
+.nbtn.srch{width:auto;padding:0 10px;gap:8px;display:flex;align-items:center;font:inherit;font-size:13px;color:rgba(255,255,255,.85);margin-right:8px;min-width:190px}
+.nbtn.srch .sl{flex:1;text-align:left}
+.nbtn.srch kbd,.cmdk kbd{font:600 10.5px/1 inherit;border:1px solid currentColor;border-radius:5px;padding:3px 5px;opacity:.7}
+.cmdk-bg{position:fixed;inset:0;background:rgba(15,20,30,.45);z-index:96;display:flex;justify-content:center;align-items:flex-start;padding:10vh 14px 14px}
+.cmdk{width:min(640px,100%);background:var(--card);border-radius:14px;box-shadow:0 24px 70px rgba(0,0,0,.35);overflow:hidden;display:flex;flex-direction:column;max-height:76vh}
+.cki{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--line)}
+.cki svg.i{width:20px;height:20px;color:var(--mute)}
+.cki input{flex:1;border:0;outline:0;background:none;font:inherit;font-size:16px;color:var(--ink);padding:4px 0}
+.cki kbd{color:var(--mute)}
+.ckl{overflow:auto;padding:6px}
+.ckg{font-size:11px;font-weight:700;color:var(--mute);text-transform:uppercase;letter-spacing:.04em;padding:10px 10px 4px}
+.cko{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:8px;color:var(--ink);text-decoration:none}
+.cko svg.i{width:17px;height:17px;color:var(--mute);flex:none}
+.cko span{min-width:0;display:flex;flex-direction:column}.cko b{font-weight:600;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cko small{color:var(--mute);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cko.on{background:var(--soft)}.cko.on svg.i{color:var(--red)}
+.cko mark{background:rgba(224,26,34,.14);color:inherit;border-radius:3px;padding:0 1px}
+.ckn{padding:26px;text-align:center;color:var(--mute)}
+.ckf{display:flex;gap:16px;padding:8px 14px;border-top:1px solid var(--line);font-size:11.5px;color:var(--mute)}.ckf kbd{margin-right:2px}
+@media (max-width:760px){.nbtn.srch{min-width:0;width:38px;padding:0;justify-content:center;margin-right:4px}.nbtn.srch .sl,.nbtn.srch kbd,.ckf{display:none}.cmdk-bg{padding-top:8px}}
+/* toplu masraf yeri */
+.bfil{margin:12px 0 8px;flex-wrap:wrap}.bfil input{flex:1;min-width:160px}
+.blist{border:1px solid var(--line);border-radius:10px;max-height:46vh;overflow:auto}
+.bro{display:flex;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid var(--line2,var(--line));cursor:pointer;font-weight:400}
+.bro:last-child{border-bottom:0}.bro:hover{background:var(--soft)}
+.bro input{width:16px;height:16px;accent-color:var(--red);flex:none}
+.bro .code{flex:none;min-width:84px}.bro .bt{flex:1;min-width:0;display:flex;flex-direction:column;overflow:hidden}
+.bro .bt small{color:var(--mute);font-size:11.5px}.bro .tag{flex:none}
+.bhd{background:var(--soft);font-weight:600;position:sticky;top:0;z-index:1}
+.ccwarn .btn{margin-left:auto;flex:none}
+@media print{.qs svg.i,.nbtn.srch{display:none}}
+.bfil .chk{font-weight:500;font-size:12.5px;white-space:nowrap;flex:none}.bfil .chk input{width:16px;height:16px;flex:none;min-width:0}
+.bfil select{flex:none;width:auto}
+.bro .code{min-width:112px}

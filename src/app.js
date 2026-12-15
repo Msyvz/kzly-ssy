@@ -219,6 +219,7 @@ function shell() {
       <a class="brand" href="#/" title="Ana Sayfa">${logo('lg-w')}</a>
       <div class="tb-title">Sistem ve Süreç Yönetimi</div>
       <span class="sp"></span>
+      <button class="nbtn srch" id="srch" aria-label="Hızlı arama" title="Hızlı arama (Ctrl+K)">${ico('search')}<span class="sl">Ara…</span><kbd>Ctrl K</kbd></button>
       <div class="nbell"><button class="nbtn" id="nbtn" aria-label="Bildirimler" title="Bildirimler">${ico('bell')}<span class="nb" id="nbn" style="display:none"></span></button><div class="npanel" id="npanel"></div></div>
       <div class="user" id="user"><span class="av">${esc(initials(me.full_name || me.email))}</span>
         <div><b>${esc(me.full_name || me.email)}</b><small>${ROLES[me.role] || 'Ekip Üyesi'}</small></div>
@@ -250,6 +251,7 @@ function shell() {
   };
   $('#user').onclick = (e) => { e.stopPropagation(); $('#umenu').classList.toggle('open'); };
   initNotifs();
+  $('#srch').onclick = (e) => { e.stopPropagation(); openCmdK(); };
   document.addEventListener('click', () => $('#umenu')?.classList.remove('open'));
   $('#theme').onclick = (e) => { e.stopPropagation(); setTheme(isDark() ? 'light' : 'dark'); $('#themeL').textContent = isDark() ? 'Açık Tema' : 'Karanlık Tema'; const m = $('#main'); if (m) renderCharts(m); };
   $('#logout').onclick = async () => { await sb.auth.signOut(); location.hash = '#/'; boot(); };
@@ -284,6 +286,7 @@ async function route() {
   if (!S.me) return;
   const h = location.hash || '#/';
   if (S.curHash !== h) { S.prevHash = S.curHash; S.curHash = h; }
+  S.dirty = false;
   const [path, qs] = h.slice(1).split('?');
   const q = new URLSearchParams(qs || '');
   const main = $('#main');
@@ -320,7 +323,16 @@ async function route() {
   }
   renderSide();
 }
-window.addEventListener('hashchange', () => { document.querySelectorAll('.modal-bg').forEach((m) => m.remove()); route(); });
+// kaydedilmemiş değişiklik uyarısı
+const DIRTY_MSG = 'Kaydedilmemiş değişiklikler var. Sayfadan çıkılsın mı?';
+function trackDirty(form) { if (!form) return; const on = (e) => { if (e.target.closest('[data-nodirty]')) return; S.dirty = true; }; form.addEventListener('input', on); form.addEventListener('change', on); }
+window.addEventListener('beforeunload', (e) => { if (S.dirty) { e.preventDefault(); e.returnValue = DIRTY_MSG; return DIRTY_MSG; } });
+window.addEventListener('hashchange', (e) => {
+  if (S.skipHash) { S.skipHash = false; return; }
+  if (S.dirty && !confirm(DIRTY_MSG)) { S.skipHash = true; location.replace(e.oldURL); return; }
+  S.dirty = false;
+  document.querySelectorAll('.modal-bg,.qspop').forEach((m) => m.remove()); closeCmdK(); route();
+});
 
 // ---------------------------------------------------------------- ortak parçalar
 // boş ekran: görsel + açıklama + yönlendirme
@@ -328,6 +340,8 @@ const emptyH = (msg, o = {}) => `<div class="empty big">${o.img === false ? '' :
 // yükleme iskeleti: içerik gelene kadar sayfanın şeklini gösterir
 const skel = (k = 4, noHead) => `<div class="skel" aria-busy="true" aria-label="Yükleniyor">${noHead ? '' : '<div class="sk sk-h"></div><div class="sk sk-p"></div>'}<div class="sk-k">${'<div class="sk sk-c"></div>'.repeat(k)}</div><div class="sk-r"><div class="sk sk-b"></div><div class="sk sk-b"></div></div></div>`;
 const tagS = (s) => `<span class="tag t-${s}">${STATUS[s] || s}</span>`;
+// listede durum etiketine tıklayıp hızlıca değiştir (düzenleme yetkisi olanlar)
+const tagQ = (w) => (canEdit(w) ? `<button type="button" class="qs" data-qs="${w.id}" title="Durumu değiştir">${tagS(w.status)}${ico('down')}</button>` : tagS(w.status));
 const tagP = (p) => `<span class="pr p-${p}">${PRIO[p] || p}</span>`;
 const whoH = (id, short) => { const n = pname(id); return `<div class="who"><span class="av s">${esc(initials(n))}</span>${esc(short ? n.split(' ')[0] + (n.split(' ')[1] ? ' ' + n.split(' ')[1][0] + '.' : '') : n)}</div>`; };
 const lockH = (w) => (w.is_blocked && OPEN(w) ? `<span class="lock">${ico('lock')}${esc(WAIT[w.waiting_on] || '')} · ${daysSince(w.blocked_since)} gün</span>` : '');
@@ -513,16 +527,17 @@ function homeActions(box) {
 
 function tableH(rows, mode) {
   const desk = mode === 'recent'
-    ? `<div class="tw desk-only"><table><thead><tr><th>No</th><th>Başlık</th><th>Tür</th><th>Durum</th><th>Öncelik</th><th>Sorumlu</th><th>Bitiş</th><th>Son Güncelleme</th></tr></thead><tbody>${rows.map((w) => `<tr data-no="${w.item_no}"><td class="code">${rc(w)}</td><td>${esc(w.title)} ${lockH(w)}</td><td><span class="typ">${typL(w)}</span></td><td>${tagS(w.status)}</td><td>${tagP(w.priority)}</td><td>${whoH(w.owner_id)}</td><td class="${isLate(w) ? 'late' : ''}">${fD(w.due_date)}</td><td>${fDT(w.last_update_at)}</td></tr>`).join('')}</tbody></table></div>`
-    : (() => { const t = treeOrder(rows); return `<div class="tw desk-only"><table><thead><tr><th>No</th><th>Başlık</th><th>Tür</th><th>Durum</th><th>Öncelik</th>${mode === 'cr' ? '<th>Ticket</th><th>Aşama</th>' : ''}<th>Kimi Bekliyoruz</th><th>Sorumlu</th><th>Bitiş</th>${S.actionsReady ? '<th>Aksiyonlar</th>' : ''}</tr></thead><tbody>${t.map(([w, dep, anc, nk]) => `<tr data-no="${w.item_no}" data-wid="${w.id}" ${dep ? `data-anc="${anc.join(' ')}" class="tsub ${treeVis(anc) ? '' : 'thid'}"` : ''}><td class="code" style="${dep ? `padding-left:${12 + dep * 20}px` : ''}">${rc(w)}</td><td><div class="ttl" style="padding-left:${dep * 26}px">${dep ? '<span class="sub-ar">↳</span>' : ''}<span>${esc(w.title)} ${kidBtn(w, nk)}${w.next_action ? `<br><small class="muted">Sıradaki: ${esc(w.next_action)}${w.next_action_date ? ' · ' + fD(w.next_action_date) : ''}</small>` : ''}</span></div></td><td><span class="typ">${typL(w)}</span></td><td>${tagS(w.status)}</td><td>${tagP(w.priority)}</td>${mode === 'cr' ? `<td>${ticketH(S.crByItem?.[w.id])}</td><td>${S.crByItem?.[w.id] ? esc(CR_STAGES[S.crByItem[w.id].stage]) : '—'}</td>` : ''}<td>${w.is_blocked && OPEN(w) ? lockH(w) : w.waiting_on !== 'yok' && OPEN(w) ? esc(WAIT[w.waiting_on]) : '—'}</td><td>${whoH(w.owner_id, true)}</td><td class="${isLate(w) ? 'late' : ''}">${fD(w.due_date)}</td>${S.actionsReady ? `<td>${actBtn(w)}</td>` : ''}</tr>`).join('')}</tbody></table></div>`; })();
-  const mob = `<div class="mlist">${(mode === 'recent' ? rows.map((w) => [w, 0]) : treeOrder(rows)).map(([w, dep, anc = [], nk = 0]) => `<div class="mi ${dep ? 'tsub' : ''} ${treeVis(anc) ? '' : 'thid'}" data-no="${w.item_no}" data-wid="${w.id}" ${dep ? `data-anc="${anc.join(' ')}"` : ''} style="--dep:${dep}"><div class="top"><span class="code">${dep ? '↳ ' : ''}${rc(w)}</span>${tagS(w.status)}</div><b>${esc(w.title)}</b>${mode !== 'recent' && nk ? `<div>${kidBtn(w, nk)}</div>` : ''}<small>${w.is_blocked && OPEN(w) ? lockH(w) + ' · ' : ''}<span class="${isLate(w) ? 'late' : ''}">Bitiş ${fD(w.due_date)}</span> · ${esc(pname(w.owner_id))}</small>${mode === 'cr' && S.crByItem?.[w.id]?.ticket_no ? `<small>Ticket: ${ticketH(S.crByItem[w.id])}</small>` : ''}${mode !== 'recent' && S.actionsReady ? `<div>${actBtn(w)}</div>` : ''}</div>`).join('')}</div>`;
+    ? `<div class="tw desk-only"><table><thead><tr><th>No</th><th>Başlık</th><th>Tür</th><th>Durum</th><th>Öncelik</th><th>Sorumlu</th><th>Bitiş</th><th>Son Güncelleme</th></tr></thead><tbody>${rows.map((w) => `<tr data-no="${w.item_no}"><td class="code">${rc(w)}</td><td>${esc(w.title)} ${lockH(w)}</td><td><span class="typ">${typL(w)}</span></td><td>${tagQ(w)}</td><td>${tagP(w.priority)}</td><td>${whoH(w.owner_id)}</td><td class="${isLate(w) ? 'late' : ''}">${fD(w.due_date)}</td><td>${fDT(w.last_update_at)}</td></tr>`).join('')}</tbody></table></div>`
+    : (() => { const t = treeOrder(rows); return `<div class="tw desk-only"><table><thead><tr><th>No</th><th>Başlık</th><th>Tür</th><th>Durum</th><th>Öncelik</th>${mode === 'cr' ? '<th>Ticket</th><th>Aşama</th>' : ''}<th>Kimi Bekliyoruz</th><th>Sorumlu</th><th>Bitiş</th>${S.actionsReady ? '<th>Aksiyonlar</th>' : ''}</tr></thead><tbody>${t.map(([w, dep, anc, nk]) => `<tr data-no="${w.item_no}" data-wid="${w.id}" ${dep ? `data-anc="${anc.join(' ')}" class="tsub ${treeVis(anc) ? '' : 'thid'}"` : ''}><td class="code" style="${dep ? `padding-left:${12 + dep * 20}px` : ''}">${rc(w)}</td><td><div class="ttl" style="padding-left:${dep * 26}px">${dep ? '<span class="sub-ar">↳</span>' : ''}<span>${esc(w.title)} ${kidBtn(w, nk)}${w.next_action ? `<br><small class="muted">Sıradaki: ${esc(w.next_action)}${w.next_action_date ? ' · ' + fD(w.next_action_date) : ''}</small>` : ''}</span></div></td><td><span class="typ">${typL(w)}</span></td><td>${tagQ(w)}</td><td>${tagP(w.priority)}</td>${mode === 'cr' ? `<td>${ticketH(S.crByItem?.[w.id])}</td><td>${S.crByItem?.[w.id] ? esc(CR_STAGES[S.crByItem[w.id].stage]) : '—'}</td>` : ''}<td>${w.is_blocked && OPEN(w) ? lockH(w) : w.waiting_on !== 'yok' && OPEN(w) ? esc(WAIT[w.waiting_on]) : '—'}</td><td>${whoH(w.owner_id, true)}</td><td class="${isLate(w) ? 'late' : ''}">${fD(w.due_date)}</td>${S.actionsReady ? `<td>${actBtn(w)}</td>` : ''}</tr>`).join('')}</tbody></table></div>`; })();
+  const mob = `<div class="mlist">${(mode === 'recent' ? rows.map((w) => [w, 0]) : treeOrder(rows)).map(([w, dep, anc = [], nk = 0]) => `<div class="mi ${dep ? 'tsub' : ''} ${treeVis(anc) ? '' : 'thid'}" data-no="${w.item_no}" data-wid="${w.id}" ${dep ? `data-anc="${anc.join(' ')}"` : ''} style="--dep:${dep}"><div class="top"><span class="code">${dep ? '↳ ' : ''}${rc(w)}</span>${tagQ(w)}</div><b>${esc(w.title)}</b>${mode !== 'recent' && nk ? `<div>${kidBtn(w, nk)}</div>` : ''}<small>${w.is_blocked && OPEN(w) ? lockH(w) + ' · ' : ''}<span class="${isLate(w) ? 'late' : ''}">Bitiş ${fD(w.due_date)}</span> · ${esc(pname(w.owner_id))}</small>${mode === 'cr' && S.crByItem?.[w.id]?.ticket_no ? `<small>Ticket: ${ticketH(S.crByItem[w.id])}</small>` : ''}${mode !== 'recent' && S.actionsReady ? `<div>${actBtn(w)}</div>` : ''}</div>`).join('')}</div>`;
   return desk + mob;
 }
 const safeUrl = (u) => (u && /^https?:\/\//i.test(u) ? u : null);
 const ticketH = (c) => (!c?.ticket_no ? '—' : safeUrl(c.ticket_url) ? `<a class="tlink" href="${esc(c.ticket_url)}" target="_blank" rel="noopener noreferrer" title="Ticket'ı yeni sekmede aç">${esc(c.ticket_no)} ${ico('ext')}</a>` : esc(c.ticket_no));
 function bindRows(root) {
   bindTree(root);
-  $$('[data-no]', root).forEach((r) => (r.onclick = (e) => { if (e.target.closest('.abtn,.kbtn,.exp,a,button,input')) return; location.hash = '#/kayit/' + r.dataset.no; }));
+  $$('[data-no]', root).forEach((r) => (r.onclick = (e) => { if (e.target.closest('.abtn,.kbtn,.exp,.qs,a,button,input')) return; location.hash = '#/kayit/' + r.dataset.no; }));
+  $$('[data-qs]', root).forEach((b) => (b.onclick = (e) => { e.stopPropagation(); quickStatus(b); }));
   $$('.abtn', root).forEach((b) => bindActBtn(b));
 }
 // bekleyen aksiyon yoksa panel açılmaz; doğrudan yeni aksiyon formu
@@ -633,6 +648,7 @@ async function viewList(main, q) {
 
   main.innerHTML = `
   <div class="ph"><div><h1>${title}</h1><p id="cnt"></p></div><span class="sp"></span>
+    <button class="btn o" id="bulk" title="Seçilen kayıtlara tek seferde masraf yeri ata">${ico('money')}Toplu Masraf Yeri</button>
     <button class="btn o" id="csv">${ico('doc')}Excel'e Aktar</button>
     <a class="btn" href="#/yeni${fixed ? '?tur=' + tur : ''}">${ico('plus')}${tur === 'cr' ? 'Yeni Talep / İstek' : tur === 'talep' ? 'Yeni Satın Alma Talebi' : 'Yeni Kayıt'}</a></div>
   <div class="filters">
@@ -669,6 +685,7 @@ async function viewList(main, q) {
   $('#fsor').onchange = (e) => { f.sorumlu = e.target.value; draw(); };
   $('#fsir') && ($('#fsir').onchange = (e) => { f.sirket = e.target.value; draw(); });
   $('#csv').onclick = () => exportCsv(shown, title);
+  $('#bulk').onclick = () => bulkAlloc();
   draw();
 }
 
@@ -827,6 +844,7 @@ async function viewNew(main, q) {
     $('select[name=item_type]').onchange = (e) => { tur = e.target.value; draw(); };
     const lines = bindCr($('#nf'), [], false);
     bindParentInfo($('#nf'));
+    trackDirty($('#nf'));
     $('#nf').onsubmit = async (e) => {
       e.preventDefault();
       const btn = $('button[type=submit]', e.target); btn.disabled = true;
@@ -841,6 +859,7 @@ async function viewNew(main, q) {
       if (w.item_type === 'cr') { e2 = (await sb.from('change_requests').insert({ ...cr, work_item_id: data.id })).error; if (!e2) await saveLines(data.id, cr.request_kind, lines).catch((x) => (e2 = x)); }
       if (w.item_type === 'talep') e2 = (await sb.from('procurement_requests').insert({ ...pr, work_item_id: data.id })).error;
       if (e2) toast('Kayıt açıldı ama ek bilgiler kaydedilemedi: ' + trErr(e2), true); else toast(`${rc(data)} oluşturuldu.`);
+      S.dirty = false;
       location.hash = '#/kayit/' + data.item_no;
     };
   };
@@ -983,6 +1002,7 @@ async function viewDetail(main, no) {
 
   const lines = cr ? bindCr($('#df'), crLines, dis) : null;
   bindParentInfo($('#df'), w);
+  if (edit) trackDirty($('#df'));
   if ($('#buys')) {
     const rl = () => viewDetail(main, no);
     $('#wpn') && ($('#wpn').onclick = () => productForm({ work_item_id: w.id }, rl));
@@ -1024,6 +1044,7 @@ async function viewDetail(main, no) {
       if (cr) await saveLines(w.id, f.cr.request_kind || cr.request_kind, lines, crLines);
       if (pr) { const d = diff(pr, f.pr); if (Object.keys(d).length) { const { error } = await sb.from('procurement_requests').update(d).eq('id', pr.id); if (error) throw error; } }
       toast(`${rc(w)} kaydedildi.`);
+      S.dirty = false;
       closeDetail();
     } catch (err) { fail(trErr(err)); }
   };
@@ -1056,7 +1077,7 @@ async function viewDetail(main, no) {
     const addAsg = async (uid) => { const { error } = await sb.from('work_assignees').insert({ work_item_id: w.id, user_id: uid }); if (error) return toast(trErr(error), true); toast(pname(uid) + ' kayda atandı.'); viewDetail(main, no); };
     $('#addasg').onchange = (e) => { const v = e.target.value; e.target.value = ''; if (!v) return; if (v === '__new') return personForm(addAsg); addAsg(v); };
     $$('#asg [data-del]').forEach((b) => (b.onclick = async () => { const { error } = await sb.from('work_assignees').delete().eq('id', b.dataset.del); if (error) return toast(trErr(error), true); viewDetail(main, no); }));
-    $('#del').onclick = async () => { if (!confirm(`${rc(w)} silinsin mi? (Kayıt arşive alınır, tarihçesi korunur.)`)) return; const { error } = await sb.from('work_items').update({ is_deleted: true }).eq('id', w.id); if (error) return toast(trErr(error), true); toast('Kayıt silindi.'); location.hash = '#/kayitlar'; };
+    $('#del').onclick = async () => { if (!confirm(`${rc(w)} silinsin mi? (Kayıt arşive alınır, tarihçesi korunur.)`)) return; S.dirty = false; const { error } = await sb.from('work_items').update({ is_deleted: true }).eq('id', w.id); if (error) return toast(trErr(error), true); toast('Kayıt silindi.'); location.hash = '#/kayitlar'; };
   }
 }
 
@@ -2424,12 +2445,13 @@ async function viewCC(main) {
   const umbs = [...new Map([...S.ccs.map((c) => [c.umbrella_code, c.umbrella_name]), ...(S.cps || []).map((p) => [p.umbrella_code, p.umbrella_name])].filter(([k]) => k)).entries()].sort((a, b) => a[0].localeCompare(b[0]));
   const und = sumPh(rows.filter((r) => !r.cost_center_id));
   main.innerHTML = `<div class="ph"><div><h1>Masraf Merkezleri</h1><p>${S.ccs.length} masraf yeri · ${(S.cps || []).length} PYI proje · Bedeller masraf yeri ve PYI’ya yüzde olarak dağıtılır; mali merkez, kâr merkezi, ana çatı ve kebir otomatik gelir.</p></div><span class="sp"></span>${isManager() ? `<button class="btn o" id="ccbulk">${ico('doc')}Excel’den Yapıştır</button><button class="btn" id="ccnew">${ico('plus')}<span id="ccnewt">Yeni</span></button>` : ''}</div>
-    ${und.planlanan || und.gerceklesen || und.yillik ? `<div class="ccwarn" style="margin-bottom:14px">${ico('warn')}<span>Masraf yeri atanmamış bedeller var: planlanan ${mny(und.planlanan)}, gerçekleşen ${mny(und.gerceklesen)}, yıllık bakım ${mny(und.yillik)}. Projenin ya da talebin detayındaki “Masraf Yeri / PYI Dağılımı” bölümünden atayabilirsiniz.</span></div>` : ''}
+    ${und.planlanan || und.gerceklesen || und.yillik ? `<div class="ccwarn" style="margin-bottom:14px">${ico('warn')}<span>Masraf yeri atanmamış bedeller var: planlanan ${mny(und.planlanan)}, gerçekleşen ${mny(und.gerceklesen)}, yıllık bakım ${mny(und.yillik)}. Projenin ya da talebin detayındaki “Masraf Yeri / PYI Dağılımı” bölümünden veya toplu olarak atayabilirsiniz.</span><button type="button" class="btn sm" id="ccbal">${ico('money')}Toplu Ata</button></div>` : ''}
     <div class="filters"><div class="seg" id="cctab"><a data-t="my">Masraf Yerleri</a><a data-t="py">PYI Projeleri</a></div>
       <select id="ccac"><option value="">Ana Çatı: Tümü</option>${umbs.map(([k, n]) => `<option value="${esc(k)}">${esc(k)} · ${esc(n || '')}</option>`).join('')}<option value="-">Ana çatısı olmayanlar</option></select>
       <input id="ccq" placeholder="Kod veya ad ara…"></div>
     <div class="card tw" id="ccl"></div>`;
   $('#ccac').value = F.ac;
+  $('#ccbal') && ($('#ccbal').onclick = () => bulkAlloc(() => route()));
   const has = (txt) => !F.q || txt.toLocaleLowerCase('tr-TR').includes(F.q.toLocaleLowerCase('tr-TR'));
   const acOk = (code) => !F.ac || (F.ac === '-' ? !code : code === F.ac);
   const draw = () => {
@@ -4122,6 +4144,146 @@ async function viewDash(main) {
   $('#dy').onchange = (e) => { sessionStorage.setItem('ssy_dash_y', e.target.value); route(); };
   $('#dprint').onclick = () => window.print();
   renderCharts($('#rep'));
+}
+
+// ---------------------------------------------------------------- HIZLI DURUM
+function quickStatus(btn) {
+  const open = document.querySelector('.qspop'); if (open) { const same = open.dataset.for === btn.dataset.qs; open.remove(); if (same) return; }
+  const w = itemById(btn.dataset.qs); if (!w) return;
+  const pop = document.createElement('div');
+  pop.className = 'qspop'; pop.dataset.for = w.id; pop.setAttribute('role', 'menu');
+  pop.innerHTML = `<div class="qh">${esc(rc(w))} · Durum</div>` + Object.entries(STATUS).map(([k, l]) => `<button type="button" role="menuitem" data-s="${k}" class="${k === w.status ? 'on' : ''}"><i style="background:${STATUS_COLOR[k]}"></i>${l}${k === w.status ? ico('check') : ''}</button>`).join('');
+  document.body.appendChild(pop);
+  const r = btn.getBoundingClientRect(), ph = pop.offsetHeight, pw = pop.offsetWidth;
+  pop.style.left = Math.max(8, Math.min(r.left, innerWidth - pw - 8)) + 'px';
+  pop.style.top = (r.bottom + ph + 8 > innerHeight && r.top - ph - 6 > 0 ? r.top - ph - 6 : r.bottom + 6) + 'px';
+  const close = () => { pop.remove(); document.removeEventListener('click', out, true); removeEventListener('scroll', close, true); document.removeEventListener('keydown', esc1); };
+  const out = (e) => { if (!pop.contains(e.target) && !btn.contains(e.target)) close(); };
+  const esc1 = (e) => { if (e.key === 'Escape') close(); };
+  setTimeout(() => { document.addEventListener('click', out, true); addEventListener('scroll', close, true); document.addEventListener('keydown', esc1); });
+  $('button', pop)?.focus();
+  pop.onclick = async (e) => {
+    const b = e.target.closest('[data-s]'); if (!b) return;
+    const st = b.dataset.s; close();
+    if (st === w.status) return;
+    if (['tamamlandi', 'iptal'].includes(st) && S.actions.some((a) => a.work_item_id === w.id && a.status === 'acik') && !confirm(`${rc(w)} için bekleyen aksiyonlar var. Yine de "${STATUS[st]}" yapılsın mı?`)) return;
+    btn.disabled = true;
+    const { error } = await sb.from('work_items').update({ status: st }).eq('id', w.id);
+    btn.disabled = false;
+    if (error) return toast(trErr(error), true);
+    const old = w.status; w.status = st;
+    $$(`[data-qs="${w.id}"]`).forEach((x) => (x.outerHTML = tagQ(w)));
+    $$(`[data-qs="${w.id}"]`).forEach((x) => (x.onclick = (ev) => { ev.stopPropagation(); quickStatus(x); }));
+    toast(`${rc(w)}: ${STATUS[old]} → ${STATUS[st]}`);
+    renderSide();
+  };
+}
+
+// ---------------------------------------------------------------- HIZLI ARAMA (Ctrl+K)
+const trLow = (x) => String(x || '').toLocaleLowerCase('tr-TR');
+function closeCmdK() { document.querySelector('.cmdk-bg')?.remove(); }
+function openCmdK() {
+  if (!S.me || document.querySelector('.cmdk-bg')) return;
+  const bg = document.createElement('div');
+  bg.className = 'cmdk-bg';
+  bg.innerHTML = `<div class="cmdk" role="dialog" aria-label="Hızlı arama"><div class="cki">${ico('search')}<input id="ckq" placeholder="Kayıt, aksiyon, sözleşme, tedarikçi, masraf yeri veya sayfa ara…" autocomplete="off" spellcheck="false"><kbd>Esc</kbd></div><div class="ckl" id="ckl"></div><div class="ckf"><span><kbd>↑</kbd><kbd>↓</kbd> seç</span><span><kbd>Enter</kbd> aç</span><span><kbd>Ctrl</kbd><kbd>K</kbd> her yerden</span></div></div>`;
+  document.body.appendChild(bg);
+  bg.onclick = (e) => { if (e.target === bg) closeCmdK(); };
+  const inp = $('#ckq', bg), list = $('#ckl', bg);
+  const pages = MENU.filter((m) => m[0] !== 'grp' && (m[3] !== 'admin' || isAdmin()) && (m[3] !== 'mgr' || isManager())).map((m) => ({ g: 'Sayfalar', i: m[0], t: m[1], s: '', h: m[2], k: trLow(m[1]) }));
+  const items = (S.items || []).map((w) => ({ g: 'Kayıtlar', i: w.item_type === 'cr' ? 'cr' : w.item_type === 'talep' ? 'cart' : 'list', t: `${rc(w)} · ${w.title}`, s: `${TYPES[w.item_type] || ''} · ${STATUS[w.status] || ''}`, h: '#/kayit/' + w.item_no, k: trLow(rc(w) + ' ' + w.title + ' ' + (w.description || '')), open: OPEN(w), d: w.last_update_at }));
+  const acts = (S.actions || []).map((a) => { const w = a.work_item_id ? itemById(a.work_item_id) : null; return { g: 'Aksiyonlar', i: 'check', t: a.title, s: `${a.status === 'acik' ? 'Açık' : 'Kapalı'}${a.due_date ? ' · ' + fD(a.due_date) : ''}${w ? ' · ' + rc(w) : ''}`, h: w ? '#/kayit/' + w.item_no : '#/aksiyonlar', k: trLow(a.title + ' ' + (a.description || '')), open: a.status === 'acik' }; });
+  const ctrs = (S.contracts || []).map((c) => ({ g: 'Sözleşmeler', i: 'doc', t: c.title, s: [c.contract_no, c.vendor_id ? vendName(c.vendor_id) : ''].filter(Boolean).join(' · '), h: '#/sozlesmeler', k: trLow(c.title + ' ' + (c.contract_no || '') + ' ' + (c.vendor_id ? vendName(c.vendor_id) : '')) }));
+  const vends = (S.vendors || []).map((v) => ({ g: 'Tedarikçiler', i: 'truck', t: v.name, s: v.tax_no ? 'VKN ' + v.tax_no : '', h: '#/tedarikci/' + v.id, k: trLow(v.name + ' ' + (v.tax_no || '')) }));
+  const ccs = (S.ccs || []).map((c) => ({ g: 'Masraf Yerleri', i: 'money', t: ccName(c), s: [c.fin_center_name, c.umbrella_name].filter(Boolean).join(' · '), h: '#/masraf-merkezleri', k: trLow([c.code, c.name, c.fin_center_code, c.fin_center_name, c.umbrella_name].join(' ')) }));
+  const all = [...pages, ...items, ...acts, ...ctrs, ...vends, ...ccs];
+  let res = [], sel = 0;
+  const hl = (t, q) => { if (!q) return esc(t); const i = trLow(t).indexOf(q); return i < 0 ? esc(t) : esc(t.slice(0, i)) + '<mark>' + esc(t.slice(i, i + q.length)) + '</mark>' + esc(t.slice(i + q.length)); };
+  const draw = () => {
+    const q = trLow(inp.value.trim()), words = q.split(/\s+/).filter(Boolean);
+    if (!q) {
+      const recent = items.filter((x) => x.open).sort((a, b) => String(b.d || '').localeCompare(String(a.d || ''))).slice(0, 6).map((x) => ({ ...x, g: 'Son güncellenen kayıtlar' }));
+      res = [...recent, ...pages.slice(0, 8)];
+    } else {
+      const lim = {}; res = [];
+      all.forEach((x) => { if (!words.every((wd) => x.k.includes(wd))) return; lim[x.g] = (lim[x.g] || 0) + 1; if (lim[x.g] <= (x.g === 'Kayıtlar' ? 12 : 6)) res.push({ ...x, sc: (x.k.startsWith(q) ? 0 : 1) + (x.open === false ? 0.5 : 0) }); });
+      const order = ['Sayfalar', 'Kayıtlar', 'Aksiyonlar', 'Sözleşmeler', 'Tedarikçiler', 'Masraf Yerleri'];
+      res.sort((a, b) => order.indexOf(a.g) - order.indexOf(b.g) || a.sc - b.sc);
+    }
+    sel = Math.min(sel, Math.max(0, res.length - 1));
+    let g = '';
+    list.innerHTML = res.length ? res.map((x, i) => `${x.g !== g ? `<div class="ckg">${esc((g = x.g))}</div>` : ''}<a class="cko ${i === sel ? 'on' : ''}" data-i="${i}" href="${x.h}">${ico(x.i)}<span><b>${hl(x.t, words[0])}</b>${x.s ? `<small>${esc(x.s)}</small>` : ''}</span></a>`).join('') : `<div class="ckn">“${esc(inp.value)}” için sonuç bulunamadı.</div>`;
+  };
+  const go = (i) => { const x = res[i]; if (!x) return; closeCmdK(); if (location.hash === x.h) route(); else location.hash = x.h; };
+  inp.oninput = () => { sel = 0; draw(); };
+  inp.onkeydown = (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); sel = (sel + (e.key === 'ArrowDown' ? 1 : -1) + res.length) % Math.max(1, res.length); draw(); $('.cko.on', list)?.scrollIntoView({ block: 'nearest' }); }
+    else if (e.key === 'Enter') { e.preventDefault(); go(sel); }
+    else if (e.key === 'Escape') { e.preventDefault(); closeCmdK(); }
+  };
+  list.onclick = (e) => { const a = e.target.closest('.cko'); if (!a) return; e.preventDefault(); go(+a.dataset.i); };
+  list.onmousemove = (e) => { const a = e.target.closest('.cko'); if (a && +a.dataset.i !== sel) { sel = +a.dataset.i; $$('.cko', list).forEach((x) => x.classList.toggle('on', +x.dataset.i === sel)); } };
+  draw(); inp.focus();
+}
+document.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 'k' || e.key === 'K')) { e.preventDefault(); document.querySelector('.cmdk-bg') ? closeCmdK() : openCmdK(); }
+  else if (e.key === '/' && !e.ctrlKey && !e.metaKey && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '') && !document.activeElement?.isContentEditable && !document.querySelector('.modal-bg,.cmdk-bg')) { e.preventDefault(); openCmdK(); }
+});
+
+// ---------------------------------------------------------------- TOPLU MASRAF YERİ ATAMA
+async function bulkAlloc(after) {
+  await loadCC();
+  if (!(S.ccs || []).length) return toast(isManager() ? 'Önce “Masraf Merkezleri” sayfasından masraf yerlerini tanımlayın.' : 'Henüz masraf yeri tanımlanmamış. Yöneticinize başvurun.', true);
+  await loadItems();
+  const { data, error } = await sb.from('cost_allocations').select('target_id').eq('target', 'kayit');
+  if (error) return toast(trErr(error), true);
+  const own = new Set((data || []).map((x) => x.target_id));
+  const eff = (w) => { let p = w, n = 0; while (p && n++ < 20) { if (own.has(p.id)) return p; p = itemById(p.parent_id); } return null; };
+  const cands = (S.items || []).filter((w) => canEdit(w)).sort((a, b) => (a.ref_seq || a.item_no) - (b.ref_seq || b.item_no));
+  const picked = new Set();
+  const { f, close } = modal(`${mHead('money', 'Toplu Masraf Yeri Atama')}
+    <p class="almeta">Seçtiğiniz kayıtlara tek seferde masraf yeri (%100) atanır. Alt kayıtlar (talepler, satın almalar) masraf yerini bağlı oldukları projeden otomatik alır; çoğu zaman yalnızca projeye atamak yeterlidir.</p>
+    <div class="grid2"><div class="fld"><label>Masraf Yeri *</label><select id="bcc" required><option value="">— Masraf yeri seçin</option>${ccOptions('')}</select></div>
+      <div class="fld"><label>PYI Proje (isteğe bağlı)</label><select id="bpj" disabled><option value="">— Yok</option></select></div></div>
+    <div class="filters bfil"><input id="bq" placeholder="Kayıt ara…"><select id="bty"><option value="">Tür: Tümü</option>${opts(TYPES, '')}</select>
+      <label class="chk"><input type="checkbox" id="bclosed"> Kapalıları da göster</label><label class="chk"><input type="checkbox" id="bhas"> Masraf yeri olanları da göster</label></div>
+    <div class="blist" id="bl"></div>
+    <div class="form-actions"><span id="bsum" class="muted"></span><span class="sp"></span><button type="button" class="btn o" data-close>Vazgeç</button><button class="btn" type="submit" id="bgo">${ico('check')}Ata</button></div>`, 760);
+  const fl = { q: '', t: '', closed: false, has: false };
+  const vis = () => cands.filter((w) => (fl.closed || OPEN(w)) && (fl.has || !eff(w)) && (!fl.t || w.item_type === fl.t) && (!fl.q || trLow(rc(w) + ' ' + w.title).includes(trLow(fl.q))));
+  const sum = () => { $('#bsum', f).textContent = picked.size ? `${picked.size} kayıt seçildi` : 'Kayıt seçin'; $('#bgo', f).disabled = !picked.size; };
+  const draw = () => {
+    const v = vis();
+    $('#bl', f).innerHTML = v.length ? `<label class="bro bhd"><input type="checkbox" id="ball" ${v.every((w) => picked.has(w.id)) ? 'checked' : ''}><span>Görünenlerin tümünü seç (${v.length})</span></label>` + v.map((w) => { const e = eff(w); return `<label class="bro"><input type="checkbox" data-b="${w.id}" ${picked.has(w.id) ? 'checked' : ''}><span class="code">${rc(w)}</span><span class="bt">${esc(w.title)}<small>${TYPES[w.item_type]} · ${STATUS[w.status]}</small></span>${e ? `<span class="tag ${e.id === w.id ? 't-test' : 't-yapilacak'}">${e.id === w.id ? 'Tanımlı' : 'Üstten: ' + esc(rc(e))}</span>` : '<span class="tag t-bekliyor">Tanımsız</span>'}</label>`; }).join('')
+      : `<div class="empty">${cands.length ? 'Masraf yeri eksik kayıt kalmadı. Tümünü görmek için yukarıdaki kutuları işaretleyin.' : 'Düzenleme yetkiniz olan kayıt yok.'}</div>`;
+    $$('[data-b]', f).forEach((c) => (c.onchange = () => { c.checked ? picked.add(c.dataset.b) : picked.delete(c.dataset.b); $('#ball', f) && ($('#ball', f).checked = vis().every((w) => picked.has(w.id))); sum(); }));
+    $('#ball', f) && ($('#ball', f).onchange = (e) => { vis().forEach((w) => (e.target.checked ? picked.add(w.id) : picked.delete(w.id))); draw(); });
+    sum();
+  };
+  $('#bcc', f).onchange = (e) => { const pjs = e.target.value ? ccProjects(e.target.value) : []; const s2 = $('#bpj', f); s2.innerHTML = `<option value="">— Yok</option>${pjs.map((p) => `<option value="${p.id}" ${pjs.length === 1 ? 'selected' : ''}>${esc(p.code)} · ${esc(p.name)}</option>`).join('')}`; s2.disabled = !pjs.length; };
+  $('#bq', f).oninput = (e) => { fl.q = e.target.value.trim(); draw(); };
+  $('#bty', f).onchange = (e) => { fl.t = e.target.value; draw(); };
+  $('#bclosed', f).onchange = (e) => { fl.closed = e.target.checked; draw(); };
+  $('#bhas', f).onchange = (e) => { fl.has = e.target.checked; draw(); };
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const cc = $('#bcc', f).value, pj = $('#bpj', f).value || null;
+    if (!cc) return toast('Masraf yeri seçin.', true);
+    if (!picked.size) return toast('En az bir kayıt seçin.', true);
+    const over = [...picked].filter((id) => own.has(id)).length;
+    if (over && !confirm(`${over} kaydın mevcut masraf yeri dağılımı bu seçimle değiştirilecek. Devam edilsin mi?`)) return;
+    const btn = $('#bgo', f); btn.disabled = true;
+    let ok = 0; const bad = [];
+    for (const id of picked) {
+      btn.textContent = `Atanıyor… ${ok + bad.length + 1}/${picked.size}`;
+      const { error: er } = await sb.rpc('set_cost_allocation', { p_target: 'kayit', p_target_id: id, p_rows: [{ cost_center_id: cc, cost_project_id: pj, percent: 100 }] });
+      if (er) bad.push(`${rc(itemById(id))}: ${trErr(er)}`); else ok++;
+    }
+    close();
+    if (bad.length) toast(`${ok} kayda atandı, ${bad.length} kayıtta hata: ${bad[0]}`, true); else toast(`${ok} kayda masraf yeri atandı: ${ccL(cc)}`);
+    after && after();
+  };
+  draw();
 }
 
 // ---------------------------------------------------------------- KİŞİ EKLE

@@ -224,7 +224,7 @@ function shell() {
       <div class="user" id="user"><span class="av">${esc(initials(me.full_name || me.email))}</span>
         <div><b>${esc(me.full_name || me.email)}</b><small>${ROLES[me.role] || 'Ekip Üyesi'}</small></div>
         <span class="chev">${ico('down')}</span>
-        <div class="umenu" id="umenu"><div style="padding:8px 10px;font-size:12px" class="muted">${esc(me.email)}</div><a id="theme">${ico('moon')}<span id="themeL">${isDark() ? 'Açık Tema' : 'Karanlık Tema'}</span></a><a id="logout">${ico('out')}Çıkış Yap</a></div>
+        <div class="umenu" id="umenu"><div style="padding:8px 10px;font-size:12px" class="muted">${esc(me.email)}</div><a id="mailt">${ico('mail')}<span id="mailL">${mailLbl()}</span></a><a id="theme">${ico('moon')}<span id="themeL">${isDark() ? 'Açık Tema' : 'Karanlık Tema'}</span></a><a id="logout">${ico('out')}Çıkış Yap</a></div>
       </div>
     </header>
     <nav class="side" id="side"></nav>
@@ -253,6 +253,7 @@ function shell() {
   initNotifs();
   $('#srch').onclick = (e) => { e.stopPropagation(); openCmdK(); };
   document.addEventListener('click', () => $('#umenu')?.classList.remove('open'));
+  $('#mailt').onclick = (e) => { e.stopPropagation(); toggleDigest(); };
   $('#theme').onclick = (e) => { e.stopPropagation(); setTheme(isDark() ? 'light' : 'dark'); $('#themeL').textContent = isDark() ? 'Açık Tema' : 'Karanlık Tema'; const m = $('#main'); if (m) renderCharts(m); };
   $('#logout').onclick = async () => { await sb.auth.signOut(); location.hash = '#/'; boot(); };
 }
@@ -4018,6 +4019,51 @@ function initNotifs() {
     if (n.actor_id) { toast(n.title); if (deskOn() && document.hidden) { try { const dn = new Notification(n.title, { body: n.body || '', tag: n.id }); dn.onclick = () => { window.focus(); nOpen(n.id); dn.close(); }; } catch (e) {} } }
   }).subscribe();
 }
+// ---------------------------------------------------------------- E-POSTA ÖZETİ
+const mailLbl = () => `E-posta özeti: ${S.me?.email_digest === false ? 'Kapalı' : 'Açık'}`;
+async function toggleDigest() {
+  const on = S.me.email_digest === false;
+  const { data, error } = await sb.rpc('set_email_digest', { p_on: on });
+  if (error) return toast(trErr(error), true);
+  S.me.email_digest = data !== false && on;
+  $('#mailL') && ($('#mailL').textContent = mailLbl());
+  $('#dgon') && ($('#dgon').checked = S.me.email_digest);
+  toast(S.me.email_digest ? 'Günlük e-posta özeti açıldı.' : 'Günlük e-posta özeti kapatıldı.');
+}
+const digestFn = async (mode) => {
+  const { data, error } = await sb.functions.invoke('daily-digest', { body: { mode } });
+  if (error) { let m = error.message; try { const j = await error.context.json(); m = j.error || m; } catch (e) {} throw new Error(m); }
+  return data;
+};
+const digestH = (d) => !d?.count ? '<div class="muted" style="padding:6px 0">Bugün için geciken ya da yaklaşan bir işiniz yok; bu durumda e-posta gönderilmez.</div>'
+  : d.sections.map((s) => `<div class="dgs"><b>${esc(s.title)} <span class="muted">(${s.rows.length})</span></b>${s.rows.map((r) => `<a class="dgr ${r.late ? 'late' : ''}" href="${esc(r.link || '#/')}"><span>${esc(r.t)}</span>${r.s ? `<small>${esc(r.s)}</small>` : ''}</a>`).join('')}</div>`).join('');
+async function digestCard(box) {
+  const adm = isAdmin();
+  box.innerHTML = `<div class="ch">${ico('mail')}Günlük E-posta Özeti<span class="sp"></span><span id="dgst" class="muted" style="font-size:12px">kontrol ediliyor…</span></div>
+    <p class="muted" style="font-size:12.5px;margin:0 0 10px">Hafta içi her sabah 07:30’da, ilgilenmeniz gereken konu varsa e-posta adresinize (${esc(S.me.email)}) kısa bir özet gönderilir: onayınızı bekleyenler, geciken / bugün / yarın biten aksiyonlarınız, bitişi 3 gün içinde olan ya da geçmiş kayıtlarınız ve süresi yaklaşan sözleşmeler.</p>
+    <div class="row" style="gap:8px;flex-wrap:wrap;align-items:center"><label class="chk"><input type="checkbox" id="dgon" ${S.me.email_digest === false ? '' : 'checked'}> Bana günlük özet gönder</label><span class="sp"></span>
+      <button class="btn o sm" id="dgpv">${ico('eye')}Bugünkü özetimi göster</button><button class="btn sm" id="dgts">${ico('mail')}Bana test e-postası gönder</button>${adm ? `<button class="btn o sm" id="dgrun" title="Bugün özet almamış herkese şimdi gönder">Şimdi herkese gönder</button>` : ''}</div>
+    <div id="dgpvb" style="display:none;margin-top:12px"></div><div id="dgadm"></div>`;
+  $('#dgon', box).onchange = () => toggleDigest();
+  $('#dgpv', box).onclick = async () => {
+    const b = $('#dgpvb', box); if (b.style.display !== 'none') { b.style.display = 'none'; return; }
+    b.style.display = ''; b.innerHTML = '<div class="muted">Hazırlanıyor…</div>';
+    const { data, error } = await sb.rpc('my_digest'); b.innerHTML = error ? `<div class="late">${esc(trErr(error))}</div>` : `<div class="dgbox">${digestH(data)}</div>`;
+  };
+  const busy = async (btn, fn) => { const h = btn.innerHTML; btn.disabled = true; btn.textContent = 'Gönderiliyor…'; try { await fn(); } catch (e) { toast(e.message || String(e), true); } btn.disabled = false; btn.innerHTML = h; };
+  $('#dgts', box).onclick = (e) => busy(e.currentTarget, async () => { const r = await digestFn('test'); toast(`Test e-postası gönderildi: ${r.to}`); draw(); });
+  $('#dgrun', box) && ($('#dgrun', box).onclick = (e) => { if (!confirm('Bugün özet almamış ve bekleyen işi olan herkese şimdi e-posta gönderilsin mi?')) return; busy(e.currentTarget, async () => { const r = await digestFn('run'); toast(`${r.sent || 0} kişiye gönderildi${r.failed ? `, ${r.failed} hata` : ''}${r.empty ? ` · ${r.empty} kişinin bekleyen işi yok` : ''}.`, !!r.failed); draw(); }); });
+  const draw = async () => {
+    let st; try { st = await digestFn('status'); } catch (e) { $('#dgst', box).textContent = 'Durum alınamadı'; return; }
+    $('#dgst', box).innerHTML = st.configured ? `<span class="tag t-tamamlandi">Gönderim açık</span>` : `<span class="tag t-bekliyor">Gönderici ayarlanmadı</span>`;
+    $('#dgts', box).disabled = !st.configured; $('#dgrun', box) && ($('#dgrun', box).disabled = !st.configured);
+    if (!adm) return;
+    $('#dgadm', box).innerHTML = (st.configured ? `<p class="muted" style="font-size:12px;margin:12px 0 6px">Gönderen hesap: ${esc(st.sender || '')}</p>` : `<div class="ccwarn" style="margin-top:12px">${ico('warn')}<span><b>Gmail bağlantısı bekleniyor.</b> Supabase panelinde <b>Edge Functions → Secrets</b> bölümüne <code>GMAIL_USER</code> (gönderen Gmail adresi) ve <code>GMAIL_APP_PASSWORD</code> (Gmail “uygulama şifresi”) eklenince gönderim kendiliğinden başlar.</span></div>`)
+      + ((st.log || []).length ? `<div class="tw" style="margin-top:8px"><table class="mtable"><thead><tr><th>Zaman</th><th>Kişi</th><th>Tür</th><th class="r">Konu</th><th>Sonuç</th></tr></thead><tbody>${st.log.map((l) => `<tr><td>${fDT(l.sent_at)}</td><td>${esc(pname(l.user_id))}</td><td>${l.kind === 'test' ? 'Test' : 'Günlük özet'}</td><td class="r">${l.item_count}</td><td>${l.status === 'ok' ? '<span class="tag t-tamamlandi">Gönderildi</span>' : `<span class="tag t-devam" title="${esc(l.error || '')}">Hata</span> <small class="muted">${esc((l.error || '').slice(0, 80))}</small>`}</td></tr>`).join('')}</tbody></table></div>` : '');
+  };
+  draw();
+}
+
 async function viewNotifs(main, q) {
   await loadNotifs();
   const f = q.get('f') || 'tum';
@@ -4026,7 +4072,8 @@ async function viewNotifs(main, q) {
     <div class="filters"><div class="seg"><a href="#/bildirimler" class="${f === 'tum' ? 'on' : ''}">Tümü</a><a href="#/bildirimler?f=yeni" class="${f === 'yeni' ? 'on' : ''}">Okunmamış (${nUnread()})</a></div>
     ${'Notification' in window ? (deskOn() ? '<span class="muted" style="font-size:12.5px">✓ Masaüstü bildirimleri açık</span>' : Notification.permission === 'denied' ? '<span class="muted" style="font-size:12.5px">Masaüstü bildirimleri tarayıcıda engellenmiş (adres çubuğundaki kilit simgesinden açabilirsiniz).</span>' : `<button class="btn o sm" id="nd2">${ico('bell')}Masaüstü bildirimlerini aç</button>`) : ''}</div>
     <div class="card nlist big">${L.length ? L.map(nItem).join('') : '<div class="empty">Bildirim yok.</div>'}</div>
-    <p class="muted" style="font-size:12px;margin-top:10px">Son 100 bildirim gösterilir. Tarih hatırlatmaları (yarın / bugün son gün, geciken aksiyonlar, bitişi yaklaşan kayıtlar, sözleşme fesih–yenileme tarihleri) uygulamayı açtığınızda ve açık kaldığı sürece 30 dakikada bir kontrol edilir.</p>`;
+    <p class="muted" style="font-size:12px;margin-top:10px">Son 100 bildirim gösterilir. Tarih hatırlatmaları (yarın / bugün son gün, geciken aksiyonlar, bitişi yaklaşan kayıtlar, sözleşme fesih–yenileme tarihleri) uygulamayı açtığınızda ve açık kaldığı sürece 30 dakikada bir kontrol edilir.</p><div class="card dgcard" id="dgc" style="margin-top:16px"></div>`;
+  digestCard($('#dgc'));
   $$('[data-n]', main).forEach((a) => (a.onclick = (e) => { e.preventDefault(); nOpen(a.dataset.n); }));
   if ($('#nra')) $('#nra').onclick = nReadAll;
   if ($('#nd2')) $('#nd2').onclick = async () => { await Notification.requestPermission(); route(); };

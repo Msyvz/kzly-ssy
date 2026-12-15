@@ -250,3 +250,8 @@ end $$;
 
 revoke all on function public.itf_resolve(uuid), public.itf_copy_people(uuid, uuid), public.itf_sync_labor(uuid) from public, anon;
 grant execute on function public.itf_resolve(uuid), public.itf_copy_people(uuid, uuid), public.itf_sync_labor(uuid) to authenticated;
+
+-- 12b · itf_sync_labor 3. parti (DMSP) biletlerini de kapsar:
+--   karşılığı yoksa talep açılır; başlığa göre lisans (lisans/license/subscription/CAL/abonelik/Office 365/Power …) ya da donanım,
+--   aşama "canlı", onay ve canlı tarihi = fatura dönemi, bilet tutarıyla tek talep kalemi + "eksik bilgileri tamamla" görevi.
+--   (Uygulanan tam fonksiyon: Supabase migration "itf_sync_third_party".)

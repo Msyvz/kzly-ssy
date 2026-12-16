@@ -2277,10 +2277,22 @@ async function costCard(box, w, edit) {
   const reload = () => costCard(box, w, edit);
   const par = itemById(w.parent_id);
   const pal = own && par ? await itemAlloc(par).catch(() => ({ rows: [] })) : { rows: [] };
+  // kayıtta dağılım yoksa: kendisine ya da üst kayıtlarına bağlı ürün/lisansta tanımlı dağılım var mı?
+  let sug = null;
+  if (!al.rows.length) {
+    const chain = []; let x = w; while (x && chain.length < 20) { chain.push(x); x = itemById(x.parent_id); }
+    const { data: prods } = await sb.from('vendor_products').select('id,name,work_item_id').in('work_item_id', chain.map((c) => c.id));
+    if ((prods || []).length) {
+      const { data: pa } = await sb.from('cost_allocations').select('target_id,cost_center_id,cost_project_id,percent').eq('target', 'urun').in('target_id', prods.map((p) => p.id));
+      for (const c of chain) { const pr = prods.find((p) => p.work_item_id === c.id && (pa || []).some((a) => a.target_id === p.id)); if (pr) { sug = { to: c, prod: pr, rows: pa.filter((a) => a.target_id === pr.id) }; break; } }
+    }
+  }
   if (!box.isConnected) return;
   const alH = al.rows.length
     ? `<table class="ctab"><tbody>${[...al.rows].sort((a, b) => b.percent - a.percent).map((r) => `<tr><td>${allocTxt(r)}</td><td class="r"><b>%${Number(r.percent).toLocaleString('tr-TR')}</b></td></tr>`).join('')}</tbody></table>
        <small class="muted">${own ? 'Bu kayda tanımlı.' : `Üst kayıttan devralındı: <a class="code" href="#/kayit/${al.from.item_no}">${rc(al.from)}</a> ${esc(al.from.title)}`}${ids.length > 1 ? ' Kendi dağılımı olmayan alt kayıtlar da bunu kullanır.' : ''}</small>`
+    : sug ? `<div class="ccwarn sugw">${ico('warn')}<span>${sug.to.id === w.id ? 'Bu kayıtta' : `Bağlı olduğu <a class="code" href="#/kayit/${sug.to.item_no}">${rc(sug.to)}</a> kaydında`} masraf yeri tanımlı değil; ancak bağlı <b>${esc(sug.prod.name)}</b> ürününde/lisansında dağılım var: ${[...sug.rows].sort((a, b) => b.percent - a.percent).map((r) => `${allocTxt(r, true)} %${Number(r.percent).toLocaleString('tr-TR')}`).join(', ')}.
+        ${isManager() || canEdit(sug.to) ? `<br><button type="button" class="btn sm" id="ccsug" style="margin-top:8px">${ico('check')}Bu dağılımı ${esc(rc(sug.to))} ${sug.to.id === w.id ? 'kaydına' : 'kaydına uygula (alt kayıtlar da kullanır)'}${sug.to.id === w.id ? ' uygula' : ''}</button>` : ''}</span></div>`
     : par ? `<div class="ccwarn">${ico('warn')}<span>Bağlı olduğu <a class="code" href="#/kayit/${par.item_no}">${rc(par)}</a> kaydında masraf yeri tanımlı değil. Projeye tanımladığınızda bu kayıt otomatik onu kullanır.</span></div>`
     : `<div class="ccwarn">${ico('warn')}<span>Masraf yeri tanımlanmamış. Bu kayda bağlı bedeller raporlarda “Tanımsız” görünür.</span></div>`;
   const cats = Object.keys(CCAT).map((k) => [k, sumPh(rows.filter((r) => r.category === k))]).filter(([, s]) => s.planlanan || s.gerceklesen || s.yillik);
@@ -2305,6 +2317,12 @@ async function costCard(box, w, edit) {
   $('#cced', box) && ($('#cced', box).onclick = () => allocForm({ target: 'kayit', id: w.id, title: `${rc(w)} · ${w.title}`, amount: null, rows: own ? al.rows : [], inherited: own ? [] : al.rows,
     note: own ? '' : al.from ? `Şu an üst kayıttan (${rc(al.from)}) devralınıyor. Kaydederseniz bu kayda özel dağılım oluşur.` : 'Bu kayıt ve kendi dağılımı olmayan alt kayıtları bu dağılımı kullanır.',
     clearLabel: own ? (w.parent_id ? 'Kaldır (üst kayıttan devral)' : 'Dağılımı kaldır') : '', clearConfirm: 'Bu kaydın masraf merkezi dağılımı kaldırılsın mı?', after: reload }));
+  $('#ccsug', box) && ($('#ccsug', box).onclick = async (e) => {
+    e.currentTarget.disabled = true;
+    const { error } = await sb.rpc('set_cost_allocation', { p_target: 'kayit', p_target_id: sug.to.id, p_rows: sug.rows.map((r) => ({ cost_center_id: r.cost_center_id, cost_project_id: r.cost_project_id, percent: Number(r.percent) })) });
+    if (error) { e.currentTarget.disabled = false; return toast(trErr(error), true); }
+    toast(`${rc(sug.to)} kaydına ${sug.prod.name} dağılımı uygulandı.`); reload();
+  });
   $('#ccpar', box) && ($('#ccpar', box).onclick = async () => {
     const { error } = await sb.rpc('set_cost_allocation', { p_target: 'kayit', p_target_id: w.id, p_rows: [] });
     if (error) return toast(trErr(error), true);

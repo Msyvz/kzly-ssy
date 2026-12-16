@@ -3754,7 +3754,24 @@ async function viewITF(main, q) {
   if (!per) return;
   $('#iper').onchange = (e) => go(tab, e.target.value);
   $('#ist').onchange = async (e) => { const { error } = await sb.from('itf_periods').update({ status: e.target.value }).eq('id', pid); if (error) return toast(trErr(error), true); toast('Dönem durumu güncellendi.'); await itfPeriods(); };
-  if ($('#idel')) $('#idel').onclick = async () => { if (!confirm(`${perL(per.period)} dönemine ait tüm fatura verisi (satırlar, listeler, biletler) silinecek. Faturadan açılan talepler silinmez. Emin misiniz?`)) return; const { error } = await sb.from('itf_periods').delete().eq('id', pid); if (error) return toast(trErr(error), true); sessionStorage.removeItem('ssy_itf'); itfCache.clear(); toast('Dönem silindi.'); location.hash = '#/it-fatura?t=' + tab; route(); };
+  if ($('#idel')) $('#idel').onclick = async () => {
+    const { data: tk } = await sb.from('itf_tickets').select('work_item_id').eq('period_id', pid).eq('auto_created', true).not('work_item_id', 'is', null);
+    const nA = new Set((tk || []).map((x) => x.work_item_id)).size;
+    const { f, close } = modal(`${mHead('warn', perL(per.period) + ' Dönemini Sil')}
+      <p style="margin:4px 0 10px">Bu döneme ait <b>tüm fatura verisi</b> (fatura satırları, kullanıcı listeleri, iş gücü ve 3. parti biletleri, İK listesi) kalıcı olarak silinir. Bu fatura ile ilk kez eklenip başka yerde kullanılmayan hizmet kalemleri de temizlenir.</p>
+      ${nA ? `<label class="chk" style="font-weight:500;align-items:flex-start"><input type="checkbox" id="dlit" checked style="margin-top:2px"><span>Bu faturadan <b>otomatik açılan ${nA} talebi</b> de sil<br><small class="muted">Talepler; aksiyonları, notları ve masraf yeri dağılımlarıyla birlikte kalıcı silinir. Elle bağladığınız ya da alt kaydı olan talepler korunur. Kullanılmış kayıt numaraları (ör. SSY-T-…) tekrar verilmez.</small></span></label>` : '<p class="muted" style="font-size:12.5px">Bu faturadan otomatik açılmış talep yok.</p>'}
+      <div class="fld" style="margin-top:12px"><label>Onaylamak için dönemi yazın: <b>${esc(perL(per.period))}</b></label><input id="dlok" autocomplete="off"></div>
+      <div class="form-actions"><button type="button" class="btn o" data-close>Vazgeç</button><button class="btn" type="submit" id="dlgo" disabled>${ico('x')}Kalıcı Olarak Sil</button></div>`, 560);
+    $('#dlok', f).oninput = (e) => ($('#dlgo', f).disabled = e.target.value.trim().toLocaleLowerCase('tr-TR') !== perL(per.period).toLocaleLowerCase('tr-TR'));
+    f.onsubmit = async (e) => {
+      e.preventDefault(); const b = $('#dlgo', f); b.disabled = true; b.textContent = 'Siliniyor…';
+      const { data, error } = await sb.rpc('itf_delete_period', { p_id: pid, p_items: !!$('#dlit', f)?.checked });
+      if (error) { b.disabled = false; b.innerHTML = `${ico('x')}Kalıcı Olarak Sil`; return toast(trErr(error), true); }
+      close(); sessionStorage.removeItem('ssy_itf'); itfCache.clear(); S.items = null;
+      toast(`Dönem silindi${data?.items ? ` · ${data.items} talep silindi` : ''}${data?.skipped ? ` · ${data.skipped} talep alt kaydı olduğu için korundu` : ''}${data?.services ? ` · ${data.services} hizmet kalemi temizlendi` : ''}.`);
+      await itfServices(true).catch(() => {}); location.hash = '#/it-fatura?t=' + tab; route();
+    };
+  };
   const box = $('#rep');
   const idx = pers.indexOf(per), prev = pers[idx + 1] || null;
   const draw = async () => { CC.clear(); ctx.xls = null; try { await ITF_FN[tab](box, { per, prev, pers, ctx, draw }); renderCharts(box); } catch (e) { console.error(e); box.innerHTML = `<div class="card empty">Hazırlanamadı: ${esc(trErr(e))}</div>`; } };
@@ -4040,7 +4057,7 @@ const digestH = (d) => !d?.count ? '<div class="muted" style="padding:6px 0">Bug
 async function digestCard(box) {
   const adm = isAdmin();
   box.innerHTML = `<div class="ch">${ico('mail')}Günlük E-posta Özeti<span class="sp"></span><span id="dgst" class="muted" style="font-size:12px">kontrol ediliyor…</span></div>
-    <p class="muted" style="font-size:12.5px;margin:0 0 10px">Hafta içi her sabah 07:30’da, ilgilenmeniz gereken konu varsa e-posta adresinize (${esc(S.me.email)}) kısa bir özet gönderilir: onayınızı bekleyenler, geciken / bugün / yarın biten aksiyonlarınız, bitişi 3 gün içinde olan ya da geçmiş kayıtlarınız ve süresi yaklaşan sözleşmeler.</p>
+    <p class="muted" style="font-size:12.5px;margin:0 0 10px"><span id="dgwhen">Hafta içi her gün saat 07:30 itibarıyla</span>, ilgilenmeniz gereken konu varsa e-posta adresinize (${esc(S.me.email)}) kısa bir özet gönderilir: onayınızı bekleyenler, geciken / bugün / yarın biten aksiyonlarınız, bitişi 3 gün içinde olan ya da geçmiş kayıtlarınız ve süresi yaklaşan sözleşmeler.</p>
     <div class="row" style="gap:8px;flex-wrap:wrap;align-items:center"><label class="chk"><input type="checkbox" id="dgon" ${S.me.email_digest === false ? '' : 'checked'}> Bana günlük özet gönder</label><span class="sp"></span>
       <button class="btn o sm" id="dgpv">${ico('eye')}Bugünkü özetimi göster</button><button class="btn sm" id="dgts">${ico('mail')}Bana test e-postası gönder</button>${adm ? `<button class="btn o sm" id="dgrun" title="Bugün özet almamış herkese şimdi gönder">Şimdi herkese gönder</button>` : ''}</div>
     <div id="dgpvb" style="display:none;margin-top:12px"></div><div id="dgadm"></div>`;
@@ -4056,12 +4073,61 @@ async function digestCard(box) {
   const draw = async () => {
     let st; try { st = await digestFn('status'); } catch (e) { $('#dgst', box).textContent = 'Durum alınamadı'; return; }
     $('#dgst', box).innerHTML = st.configured ? `<span class="tag t-tamamlandi">Gönderim açık</span>` : `<span class="tag t-bekliyor">Gönderici ayarlanmadı</span>`;
+    $('#dgwhen', box).textContent = `${st.days === 'her_gun' ? 'Her gün' : 'Hafta içi her gün'} saat ${st.time || '07:30'} itibarıyla`;
+    if (!st.mine || st.mode === 'kapali') $('#dgst', box).innerHTML += ` <span class="tag t-yapilacak" title="Yönetici e-posta özetini şu an yalnızca seçili kişilere gönderiyor">${st.mode === 'kapali' ? 'Gönderim kapalı' : 'Alıcı listesinde değilsiniz'}</span>`;
     $('#dgts', box).disabled = !st.configured; $('#dgrun', box) && ($('#dgrun', box).disabled = !st.configured);
     if (!adm) return;
-    $('#dgadm', box).innerHTML = (st.configured ? `<p class="muted" style="font-size:12px;margin:12px 0 6px">Gönderen hesap: ${esc(st.sender || '')}</p>` : `<div class="ccwarn" style="margin-top:12px">${ico('warn')}<span><b>Gmail bağlantısı bekleniyor.</b> Supabase panelinde <b>Edge Functions → Secrets</b> bölümüne <code>GMAIL_USER</code> (gönderen Gmail adresi) ve <code>GMAIL_APP_PASSWORD</code> (Gmail “uygulama şifresi”) eklenince gönderim kendiliğinden başlar.</span></div>`)
+    S.dgSt = st;
+    $('#dgadm', box).innerHTML = `<details class="dgset" id="dgset" ${S.dgOpen ? 'open' : ''}><summary>${ico('gear')}E-posta ayarları <small class="muted">· alıcılar, gönderim saati, SMTP</small></summary><div id="dgsetb" class="muted" style="padding:10px 0">Yükleniyor…</div></details>` + (st.configured ? `<p class="muted" style="font-size:12px;margin:12px 0 6px">Gönderen hesap: ${esc(st.sender || '')}</p>` : `<div class="ccwarn" style="margin-top:12px">${ico('warn')}<span><b>Gmail bağlantısı bekleniyor.</b> Supabase panelinde <b>Edge Functions → Secrets</b> bölümüne <code>GMAIL_USER</code> (gönderen Gmail adresi) ve <code>GMAIL_APP_PASSWORD</code> (Gmail “uygulama şifresi”) eklenince gönderim kendiliğinden başlar.</span></div>`)
       + ((st.log || []).length ? `<div class="tw" style="margin-top:8px"><table class="mtable"><thead><tr><th>Zaman</th><th>Kişi</th><th>Tür</th><th class="r">Konu</th><th>Sonuç</th></tr></thead><tbody>${st.log.map((l) => `<tr><td>${fDT(l.sent_at)}</td><td>${esc(pname(l.user_id))}</td><td>${l.kind === 'test' ? 'Test' : 'Günlük özet'}</td><td class="r">${l.item_count}</td><td>${l.status === 'ok' ? '<span class="tag t-tamamlandi">Gönderildi</span>' : `<span class="tag t-devam" title="${esc(l.error || '')}">Hata</span> <small class="muted">${esc((l.error || '').slice(0, 80))}</small>`}</td></tr>`).join('')}</tbody></table></div>` : '');
+    const ds = $('#dgset', box); ds.ontoggle = () => { S.dgOpen = ds.open; if (ds.open && !$('#esf', box)) emailSettings($('#dgsetb', box), draw); }; if (ds.open) emailSettings($('#dgsetb', box), draw);
   };
   draw();
+}
+const EM_MODE = { secili: 'Yalnızca seçtiğim kişiler', herkes: 'Herkes (özeti açık olan tüm aktif kullanıcılar)', kapali: 'Kapalı (hiç kimseye gönderme)' };
+async function emailSettings(host, after) {
+  if (!host || host.dataset.busy) return; host.dataset.busy = '1';
+  const [{ data: row }, { data: pset }] = await Promise.all([sb.from('app_settings').select('value,updated_at,updated_by').eq('key', 'email').maybeSingle(), sb.rpc('smtp_password_set')]);
+  delete host.dataset.busy;
+  const v = row?.value || {}, sm = v.smtp || {}, st = S.dgSt || {};
+  const rec = new Set(v.recipients || []);
+  const people = (S.profiles || []).filter((p) => p.is_active).sort((a, b) => (a.full_name || '').localeCompare(b.full_name || '', 'tr'));
+  host.innerHTML = `<form id="esf" class="esf">
+    <div class="grid2">
+      <div class="fld full"><label>Kimlere gönderilsin?</label><select name="mode">${opts(EM_MODE, v.mode || 'herkes')}</select></div>
+      <div class="fld full" id="esrec"><label>Alıcılar</label><div class="esp">${people.map((p) => `<label class="chk"><input type="checkbox" name="rc" value="${p.id}" ${rec.has(p.id) ? 'checked' : ''}> ${esc(p.full_name || p.email)}${p.email_digest === false ? ' <small class="muted">(özeti kapalı)</small>' : ''}</label>`).join('')}</div></div>
+      <div class="fld"><label>Gönderim saati (Türkiye)</label><input name="time" type="time" value="${esc(v.time || '07:30')}" required></div>
+      <div class="fld"><label>Günler</label><select name="days">${opts({ hafta_ici: 'Hafta içi (Pzt–Cum)', her_gun: 'Her gün' }, v.days || 'hafta_ici')}</select></div>
+      <div class="fld full"><label>Uygulama adresi (e-postadaki bağlantılar)</label><input name="app_url" type="url" value="${esc(v.app_url || '')}" placeholder="https://..."></div>
+    </div>
+    <div class="ch" style="margin:14px 0 6px;font-size:13px">${ico('mail')}SMTP (gönderen hesap)</div>
+    <div class="grid2">
+      <div class="fld"><label>SMTP sunucusu</label><input name="host" value="${esc(sm.host || 'smtp.gmail.com')}" required></div>
+      <div class="fld"><label>Port</label><select name="port">${opts({ 465: '465 (SSL — önerilen)', 587: '587 (STARTTLS)' }, String(sm.port || 465))}</select></div>
+      <div class="fld"><label>Kullanıcı (gönderen e-posta)</label><input name="user" type="email" value="${esc(sm.user || '')}" placeholder="${esc(st.sender && !sm.user ? st.sender + ' (Supabase secret)' : 'ornek@gmail.com')}"></div>
+      <div class="fld"><label>Gönderen adı</label><input name="from_name" value="${esc(sm.from_name || '')}" placeholder="Kızılay Lojistik SSY"></div>
+      <div class="fld full"><label>Şifre / uygulama şifresi</label><input name="pass" type="password" autocomplete="new-password" placeholder="${pset ? '•••••••• kayıtlı — değiştirmek için yeni şifreyi yazın' : st.pass_env ? 'Supabase secret kullanılıyor — burada değiştirmek için yazın' : 'Gmail uygulama şifresi (16 karakter)'}">
+        <small class="muted" style="display:block;margin-top:4px">Şifre şifreli kasada (vault) saklanır; kaydedildikten sonra ekranda bir daha gösterilmez.</small></div>
+    </div>
+    <div class="form-actions"><small class="muted" style="margin-right:auto">${row?.updated_at ? `Son değişiklik: ${fDT(row.updated_at)}${row.updated_by ? ' · ' + esc(pname(row.updated_by)) : ''}` : ''}</small><button class="btn" type="submit">${ico('check')}Ayarları Kaydet</button></div>
+  </form>`;
+  const f = $('#esf', host);
+  const syncRec = () => ($('#esrec', f).style.display = f.mode.value === 'secili' ? '' : 'none');
+  f.mode.onchange = syncRec; syncRec();
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const rc = $$('input[name=rc]:checked', f).map((x) => x.value);
+    if (f.mode.value === 'secili' && !rc.length) return toast('En az bir alıcı seçin ya da “Kapalı”yı seçin.', true);
+    const b = $('button[type=submit]', f); b.disabled = true;
+    const p = { mode: f.mode.value, recipients: rc, time: f.time.value, days: f.days.value, app_url: f.app_url.value.trim(), smtp: { host: f.host.value.trim(), port: Number(f.port.value), user: f.user.value.trim(), from_name: f.from_name.value.trim() } };
+    let { error } = await sb.rpc('set_email_settings', { p });
+    if (!error && f.pass.value.trim()) ({ error } = await sb.rpc('set_smtp_password', { p: f.pass.value }));
+    b.disabled = false;
+    if (error) return toast(trErr(error), true);
+    f.pass.value = '';
+    toast('E-posta ayarları kaydedildi.');
+    after && after();
+  };
 }
 
 async function viewNotifs(main, q) {

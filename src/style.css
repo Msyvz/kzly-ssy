@@ -865,3 +865,10 @@ html[data-theme=dark] #rtip{background:#2A3050}
 .dgr{display:block;border-left:3px solid var(--amber,#E8A317);background:var(--card);padding:6px 10px;margin:4px 0;border-radius:0 6px 6px 0;color:var(--ink);text-decoration:none;font-size:13px}
 .dgr.late{border-left-color:var(--red)}.dgr small{display:block;color:var(--mute);font-size:11.5px}.dgr.late small{color:var(--red-d)}
 .dgcard code{background:var(--card);padding:1px 5px;border-radius:4px;font-size:11.5px}
+/* e-posta ayarları */
+.dgset{margin-top:14px;border:1px solid var(--line);border-radius:10px;padding:0 14px}
+.dgset>summary{cursor:pointer;padding:11px 0;font-weight:600;display:flex;align-items:center;gap:8px;list-style:none}
+.dgset>summary::-webkit-details-marker{display:none}.dgset>summary svg.i{width:16px;height:16px}
+.dgset[open]>summary{border-bottom:1px solid var(--line);margin-bottom:10px}
+.esp{display:flex;flex-wrap:wrap;gap:6px 18px;border:1px solid var(--line);border-radius:8px;padding:10px 12px;max-height:180px;overflow:auto}
+.esp .chk{font-weight:500;font-size:13px}

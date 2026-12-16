@@ -1,18 +1,28 @@
-// Günlük e-posta özeti — Gmail (SMTP, 465) üzerinden gönderir.
-// Gizli değerler Supabase > Edge Functions > Secrets bölümünden girilir:
-//   GMAIL_USER          gönderen Gmail adresi
-//   GMAIL_APP_PASSWORD  Gmail "uygulama şifresi" (16 karakter)
-//   APP_URL             (isteğe bağlı) uygulamanın adresi
-//   MAIL_FROM_NAME      (isteğe bağlı) gönderen adı
+// Günlük e-posta özeti — SMTP üzerinden gönderir.
+// Ayarlar uygulamadaki "E-posta Ayarları"ndan gelir (alıcılar, saat, SMTP sunucusu/port/kullanıcı, şifre vault'ta).
+// Uygulamada boş bırakılanlar için Supabase > Edge Functions > Secrets yedek olarak okunur:
+//   GMAIL_USER, GMAIL_APP_PASSWORD, APP_URL, MAIL_FROM_NAME
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import nodemailer from 'npm:nodemailer@6.9.16';
 
 const SB_URL = Deno.env.get('SUPABASE_URL')!;
 const SRK = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
-const GUSER = Deno.env.get('GMAIL_USER') || '';
-const GPASS = (Deno.env.get('GMAIL_APP_PASSWORD') || '').replace(/\s+/g, '');
-const APP_URL = (Deno.env.get('APP_URL') || 'https://msyvz.github.io/kzly-ssy/').replace(/#.*$/, '');
-const FROM_NAME = Deno.env.get('MAIL_FROM_NAME') || 'Kızılay Lojistik SSY';
+const admin = createClient(SB_URL, SRK, { auth: { persistSession: false } });
+// ayarlar uygulamadan (app_settings + vault) gelir; boş olanlar için Supabase secrets yedek olarak kullanılır
+// deno-lint-ignore no-explicit-any
+let C: any = {};
+let GUSER = '', GPASS = '', APP_URL = '', FROM_NAME = '', SHOST = 'smtp.gmail.com', SPORT = 465;
+async function loadCfg() {
+  const { data } = await admin.rpc('email_config');
+  C = data || {};
+  const sm = C.smtp || {};
+  GUSER = sm.user || Deno.env.get('GMAIL_USER') || '';
+  GPASS = String(C.smtp_pass || Deno.env.get('GMAIL_APP_PASSWORD') || '').replace(/\s+/g, '');
+  SHOST = sm.host || 'smtp.gmail.com';
+  SPORT = Number(sm.port) || 465;
+  APP_URL = String(C.app_url || Deno.env.get('APP_URL') || 'https://msyvz.github.io/kzly-ssy/').replace(/#.*$/, '');
+  FROM_NAME = sm.from_name || Deno.env.get('MAIL_FROM_NAME') || 'Kızılay Lojistik SSY';
+}
 const cors = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-cron-key',
@@ -20,7 +30,6 @@ const cors = {
 };
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...cors, 'Content-Type': 'application/json' } });
 const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
-const admin = createClient(SB_URL, SRK, { auth: { persistSession: false } });
 const configured = () => !!(GUSER && GPASS);
 const todayTR = () => new Date().toLocaleDateString('tr-TR', { timeZone: 'Europe/Istanbul', day: '2-digit', month: 'long', year: 'numeric', weekday: 'long' });
 const todayISO = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Istanbul' });
@@ -50,8 +59,8 @@ function render(name: string, d: Digest) {
 const text = (d: Digest) => d.sections.map((s) => `${s.title}\n` + s.rows.map((r) => `- ${r.t}${r.s ? ' (' + r.s + ')' : ''}`).join('\n')).join('\n\n') || 'Bugün için geciken ya da yaklaşan bir işiniz yok.';
 
 // deno-lint-ignore no-explicit-any
-let tx: any = null;
-const transport = () => (tx ||= nodemailer.createTransport({ host: 'smtp.gmail.com', port: 465, secure: true, auth: { user: GUSER, pass: GPASS } }));
+let tx: any = null, txKey = '';
+const transport = () => { const k = [SHOST, SPORT, GUSER, GPASS].join('|'); if (!tx || k !== txKey) { txKey = k; tx = nodemailer.createTransport({ host: SHOST, port: SPORT, secure: SPORT === 465, auth: { user: GUSER, pass: GPASS } }); } return tx; };
 async function send(to: string, name: string, d: Digest, subjectPrefix = '') {
   const subject = `${subjectPrefix}${d.count ? `SSY günlük özet: ${d.count} konu sizi bekliyor` : 'SSY günlük özet: bekleyen işiniz yok'}`;
   await transport().sendMail({ from: `"${FROM_NAME}" <${GUSER}>`, to, subject, html: render(name, d), text: text(d) });
@@ -62,6 +71,7 @@ async function log(user_id: string | null, kind: string, item_count: number, sta
 
 async function runAll() {
   if (!configured()) return { configured: false, sent: 0 };
+  if (C.mode === 'kapali') return { configured: true, off: true, sent: 0 };
   const { data, error } = await admin.rpc('digest_recipients');
   if (error) throw error;
   const { data: done } = await admin.from('email_log').select('user_id').eq('kind', 'ozet').eq('status', 'ok').eq('sent_on', todayISO());
@@ -81,6 +91,7 @@ Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
   try {
     const body = await req.json().catch(() => ({}));
+    await loadCfg();
     // 1) zamanlayıcı
     const ck = req.headers.get('x-cron-key');
     if (ck) {
@@ -97,8 +108,8 @@ Deno.serve(async (req) => {
     const isAdmin = me.role === 'admin';
     const mode = body?.mode || 'status';
     if (mode === 'status') {
-      const out: Record<string, unknown> = { configured: configured() };
-      if (isAdmin) { const { data } = await admin.from('email_log').select('sent_at,kind,status,item_count,error,user_id').order('sent_at', { ascending: false }).limit(15); out.log = data || []; out.sender = configured() ? GUSER.replace(/^(.{2}).*(@.*)$/, '$1…$2') : null; }
+      const out: Record<string, unknown> = { configured: configured(), time: C.time || '07:30', days: C.days || 'hafta_ici', mode: C.mode || 'herkes', mine: C.mode === 'herkes' || !C.mode || (C.mode === 'secili' && (C.recipients || []).includes(me.id)) };
+      if (isAdmin) { const { data } = await admin.from('email_log').select('sent_at,kind,status,item_count,error,user_id').order('sent_at', { ascending: false }).limit(15); out.log = data || []; out.sender = GUSER || null; out.host = SHOST; out.port = SPORT; out.pass_db = !!C.smtp_pass; out.pass_env = !!Deno.env.get('GMAIL_APP_PASSWORD'); }
       return json(out);
     }
     if (mode === 'test') {

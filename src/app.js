@@ -746,7 +746,7 @@ function crFields(c = {}, dis) {
   ${fSel('cr.effort_unit', 'Efor Birimi', EFF_U, c.effort_unit || 'gun', { dis })}
   ${fIn('cr.effort_unit_price', 'Efor Birim Fiyatı', c.effort_unit_price, { type: 'number', step: '0.01', dis, ph: 'Tedarikçi seçince otomatik gelir' })}
   ${fxFields('cr.', c.currency || 'TRY', c.fx_rate && c.currency !== 'TRY' ? c.fx_rate : '', { dis })}
-  ${fIn('cr.estimated_effort_days', `Tahmini Efor (<span class="eu">${EFF_S[c.effort_unit] || 'gün'}</span>)`, c.estimated_effort_days, { type: 'number', step: '0.5', dis })}${fIn('cr.actual_effort_days', `Gerçekleşen Efor (<span class="eu">${EFF_S[c.effort_unit] || 'gün'}</span>)`, c.actual_effort_days, { type: 'number', step: '0.5', dis })}
+  ${fIn('cr.estimated_effort_days', `Tahmini Efor (<span class="eu">${EFF_S[c.effort_unit] || 'gün'}</span>)`, c.estimated_effort_days, { type: 'number', step: '0.01', dis })}${fIn('cr.actual_effort_days', `Gerçekleşen Efor (<span class="eu">${EFF_S[c.effort_unit] || 'gün'}</span>)`, c.actual_effort_days, { type: 'number', step: '0.01', dis })}
   ${fIn('cr.estimated_cost', 'Tahmini Maliyet', c.estimated_cost, { type: 'number', step: '0.01', dis })}${fIn('cr.actual_cost', 'Gerçekleşen Maliyet', c.actual_cost, { type: 'number', step: '0.01', dis })}
   <div class="full costbox" id="costbox"></div>
   </div></div>
@@ -833,7 +833,7 @@ async function viewNew(main, q) {
         ${isAdmin() ? fSel('owner_id', 'Sorumlu', activeProfiles(), me.id, { req: true }) : `<div class="fld"><label>Sorumlu</label><div class="ro">${esc(me.full_name || me.email)}</div></div>`}
         ${fIn('due_date', 'Bitiş Tarihi', '', { type: 'date' })}
         ${fIn('start_date', 'Başlangıç Tarihi', '', { type: 'date' })}
-        ${fIn('estimated_hours', 'Tahmini Süre (saat)', '', { type: 'number', step: '0.5' })}
+        ${fIn('estimated_hours', 'Tahmini Süre (saat)', '', { type: 'number', step: '0.01' })}
         ${fIn('next_action', 'Sıradaki Adım', '', { ph: 'Ör. Tedarikçiden teklif alınacak' })}
         ${fIn('next_action_date', 'Sıradaki Adım Tarihi', '', { type: 'date' })}
         ${tur === 'surec' ? fIn('process_name', 'Süreç Adı', '') + fIn('current_step', 'Mevcut Adım', '') : ''}
@@ -927,8 +927,8 @@ async function viewDetail(main, no) {
             ${adm ? `<select id="addasg" style="width:auto;padding:4px 8px"><option value="">+ Kişi ekle</option>${S.profiles.filter((p) => p.is_active && !asg.some((a) => a.user_id === p.id)).map((p) => `<option value="${p.id}">${esc(p.full_name || p.email)}</option>`).join('')}<option value="__new">＋ Yeni kişi tanımla…</option></select>` : ''}</div></div>
           ${fIn('start_date', 'Başlangıç Tarihi', w.start_date, { type: 'date', dis })}
           ${fIn('due_date', 'Bitiş Tarihi', w.due_date, { type: 'date', dis })}
-          ${fIn('estimated_hours', 'Tahmini Süre (saat)', w.estimated_hours, { type: 'number', step: '0.5', dis })}
-          ${fIn('actual_hours', 'Gerçekleşen Süre (saat)', w.actual_hours, { type: 'number', step: '0.5', dis })}
+          ${fIn('estimated_hours', 'Tahmini Süre (saat)', w.estimated_hours, { type: 'number', step: '0.01', dis })}
+          ${fIn('actual_hours', 'Gerçekleşen Süre (saat)', w.actual_hours, { type: 'number', step: '0.01', dis })}
           ${fIn('next_action', 'Sıradaki Adım (kısa not)', w.next_action, { dis })}
           ${fIn('next_action_date', 'Sıradaki Adım Tarihi', w.next_action_date, { type: 'date', dis })}
           ${w.item_type === 'surec' || w.process_name ? fIn('process_name', 'Süreç Adı', w.process_name, { dis }) + fIn('current_step', 'Mevcut Adım', w.current_step, { dis }) : ''}

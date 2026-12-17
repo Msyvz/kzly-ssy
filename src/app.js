@@ -153,6 +153,21 @@ function trErr(e) {
 // ---------------------------------------------------------------- durum
 const S = { catalog: [], session: null, me: null, profiles: [], companies: [], vendors: [], pmap: {}, items: null, actions: [], actionsReady: true };
 const pname = (id) => { const p = S.pmap[id]; return p ? p.full_name || p.email : '—'; };
+const itemRoot = (id) => { let w = id && itemById(id), n = 0; while (w && w.parent_id && itemById(w.parent_id) && n++ < 20) w = itemById(w.parent_id); return w ? w.id : null; };
+// "Önce bitmesi gereken aksiyon" seçenekleri: bu kayıt → aynı proje → diğer açık aksiyonlar (döngü oluşturanlar hariç)
+const depOptions = (wid, selfId, cur) => {
+  const byId = Object.fromEntries(S.actions.map((x) => [x.id, x]));
+  const waitsOnSelf = (x) => { let c = x, n = 0; while (c && c.depends_on && n++ < 200) { if (c.depends_on === selfId) return true; c = byId[c.depends_on]; } return false; };
+  const ok = S.actions.filter((x) => x.id !== selfId && (x.status === 'acik' || x.id === cur) && !(selfId && waitsOnSelf(x)));
+  const root = itemRoot(wid);
+  const lbl = (x) => { const w = x.work_item_id && itemById(x.work_item_id); return `${x.ref_code || 'AKS'} · ${esc(x.title)} (${esc(pname(x.assignee_id))})${w ? ' — ' + esc(rc(w)) : ''}`; };
+  const o = (x) => `<option value="${x.id}" ${x.id === cur ? 'selected' : ''}>${lbl(x)}</option>`;
+  const g1 = ok.filter((x) => wid && x.work_item_id === wid);
+  const g2 = ok.filter((x) => !g1.includes(x) && root && x.work_item_id && itemRoot(x.work_item_id) === root);
+  const g3 = ok.filter((x) => !g1.includes(x) && !g2.includes(x));
+  const grp = (t, a) => a.length ? `<optgroup label="${t}">${a.map(o).join('')}</optgroup>` : '';
+  return `<option value="">— Yok</option>${grp('Bu kayıt', g1)}${grp('Aynı proje (üst / alt kayıtlar)', g2)}${grp('Diğer açık aksiyonlar', g3)}`;
+};
 const isAdmin = () => S.me?.role === 'admin' && S.me?.is_active;
 const isManager = () => ['admin', 'manager'].includes(S.me?.role) && S.me?.is_active;
 const canEdit = (w) => isAdmin() || (S.me?.is_active && (w.owner_id === S.me.id || (w.work_assignees || []).some((a) => a.user_id === S.me.id)));
@@ -965,7 +980,7 @@ async function viewDetail(main, no) {
           <div class="grid2" style="margin-top:8px">
             <div class="fld"><label>Kime atanacak?</label><select name="assignee_id">${opts(assignableFor(w), S.me.id)}${isAdmin() ? '<option value="__new">＋ Yeni kişi tanımla…</option>' : ''}</select></div>
             <div class="fld"><label>Son tarih (deadline)</label><input type="date" name="due_date"></div>
-            <div class="fld full"><label>Önce bitmesi gereken aksiyon (isteğe bağlı)</label><select name="depends_on"><option value="">— Yok</option>${acts.filter((a) => a.status === 'acik').map((a) => `<option value="${a.id}">${(a.ref_code || 'AKS')} · ${esc(a.title)} (${esc(pname(a.assignee_id))})</option>`).join('')}</select></div>
+            <div class="fld full"><label>Önce bitmesi gereken aksiyon (isteğe bağlı)</label><select name="depends_on">${depOptions(w.id, null, null)}</select></div>
           </div>
           <div class="row"><span class="sp"></span><button class="btn sm" type="submit">${ico('plus')}<span id="nbtn">Aksiyon Ekle</span></button></div>
         </div>
@@ -1297,8 +1312,7 @@ function actionForm(defaults = {}, after) {
   };
   const drawDep = () => {
     const wid = f.work_item_id.value;
-    const cands = S.actions.filter((x) => x.work_item_id === (wid || null) && wid && x.id !== defaults.id && x.status === 'acik' || x.id === defaults.depends_on);
-    $('#depf', bg).innerHTML = wid ? `<label>Önce bitmesi gereken aksiyon (isteğe bağlı)</label><select name="depends_on"><option value="">— Yok</option>${cands.map((x) => `<option value="${x.id}" ${x.id === defaults.depends_on ? 'selected' : ''}>${(x.ref_code || 'AKS')} · ${esc(x.title)} (${esc(pname(x.assignee_id))})</option>`).join('')}</select>` : '';
+    $('#depf', bg).innerHTML = `<label>Önce bitmesi gereken aksiyon (isteğe bağlı)</label><select name="depends_on">${depOptions(wid || null, defaults.id || null, defaults.depends_on || null)}</select>`;
   };
   drawAsg(); drawDep();
   f.work_item_id.onchange = () => { drawAsg(); drawDep(); };

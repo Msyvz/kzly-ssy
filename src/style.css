@@ -883,3 +883,13 @@ html[data-theme=dark] #rtip{background:#2A3050}
 .ph>div:first-child{min-width:0}
 @media (max-width:760px){.dpar{flex-wrap:wrap;border-radius:12px}.dpar .dpt{white-space:normal}}
 @media (max-width:760px){.ch{flex-wrap:wrap;row-gap:6px}}
+
+/* sanal masraf merkezi */
+.vcc{border:1px dashed var(--line);border-radius:10px;padding:10px 12px;background:var(--soft,rgba(0,0,0,.02))}
+.vcc .vccd{font-size:12px;margin:4px 0 8px}
+.vrow{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:6px 0}.vrow label{font-size:12.5px;font-weight:600}.vrow select{width:auto}
+.vtab{width:100%}.vtab td,.vtab th{padding:6px 8px}.vtab select{width:100%;min-width:0}.vtab input{width:110px;text-align:right}
+.vrm{cursor:pointer;color:var(--mut,#888)}.vrm:hover{color:var(--red)}
+.tag.vtag{background:rgba(124,92,255,.12);color:#7c5cff;font-size:10.5px}
+.dgrep .dgsrc{cursor:pointer}.dgin{width:100%;font-size:12.5px}.dgin td,.dgin th{padding:5px 8px}
+@media (max-width:760px){.vtab input{width:80px}}

@@ -1568,7 +1568,7 @@ function productForm(d = {}, after) {
   info();
   f.name.focus();
   $('#pcons', f) && ($('#pcons', f).onclick = () => { close(); consultForm(d, after); });
-  $('#pcc', f) && ($('#pcc', f).onclick = async () => { const r = await loadCost((q) => q.eq('kind', 'urun').eq('source_id', d.id)).catch(() => []); const amt = r.filter((x) => x.phase !== 'yillik').reduce((a, x) => a + Number(x.allocated_try || 0), 0); overrideAlloc('urun', d.id, d.name + ' (lisans, bakım ve bağlı cihazlar)', amt || null, r.length && r[0].allocation_source !== 'ozel' ? r.filter((x) => x.phase === r[0].phase) : [], after); });
+  $('#pcc', f) && ($('#pcc', f).onclick = async () => { const r = await loadCost((q) => q.eq('kind', 'urun').eq('source_id', d.id), 'raw').catch(() => []); const amt = r.filter((x) => x.phase !== 'yillik').reduce((a, x) => a + Number(x.allocated_try || 0), 0); overrideAlloc('urun', d.id, d.name + ' (lisans, bakım ve bağlı cihazlar)', amt || null, r.length && r[0].allocation_source !== 'ozel' ? r.filter((x) => x.phase === r[0].phase) : [], after); });
   $('#pdel', f) && ($('#pdel', f).onclick = async () => {
     if (!confirm(`"${d.name}" silinsin mi? Bağlı cihazların ürün bağlantısı kaldırılır.`)) return;
     const { error } = await sb.from('vendor_products').delete().eq('id', d.id);
@@ -1707,7 +1707,7 @@ function assetForm(d = {}, after) {
   f.onsubmit = (e) => { e.preventDefault(); save(false); };
   $('#again', f) && ($('#again', f).onclick = () => save(true));
   $$('[data-close]', f.parentElement).forEach((b) => b.addEventListener('click', () => added && after && after()));
-  $('#acc', f) && ($('#acc', f).onclick = async () => { const r = await loadCost((q) => q.eq('kind', 'cihaz').eq('source_id', d.id)).catch(() => []); overrideAlloc('cihaz', d.id, [d.brand, d.model, d.serial_no].filter(Boolean).join(' '), r.length ? Number(r[0].amount_try) : null, r.length && r[0].allocation_source !== 'ozel' ? r : [], after); });
+  $('#acc', f) && ($('#acc', f).onclick = async () => { const r = await loadCost((q) => q.eq('kind', 'cihaz').eq('source_id', d.id), 'raw').catch(() => []); overrideAlloc('cihaz', d.id, [d.brand, d.model, d.serial_no].filter(Boolean).join(' '), r.length ? Number(r[0].amount_try) : null, r.length && r[0].allocation_source !== 'ozel' ? r : [], after); });
   $('#adel', f) && ($('#adel', f).onclick = async () => {
     if (!confirm(`${d.brand || ''} ${d.model || ''} (${d.serial_no}) silinsin mi?`)) return;
     const { error } = await sb.from('assets').delete().eq('id', d.id);
@@ -2184,7 +2184,8 @@ const CCAT = { donanim: 'Donanım', kira: 'Donanım kiralama', lisans: 'Lisans',
 const CPH = { planlanan: 'Planlanan', gerceklesen: 'Gerçekleşen', yillik: 'Yıllık bakım' };
 const ASRC = { ozel: 'Özel dağılım', urun: 'Ürünün dağılımı', kayit: 'Kayıt dağılımı' };
 async function loadCC() {
-  const [a, b, m] = await Promise.all([sb.from('cost_centers').select('*').order('code'), sb.from('cost_projects').select('*').order('code'), sb.from('cost_center_projects').select('cost_center_id,project_id')]);
+  const [a, b, m, d] = await Promise.all([sb.from('cost_centers').select('*').order('code'), sb.from('cost_projects').select('*').order('code'), sb.from('cost_center_projects').select('cost_center_id,project_id'), sb.from('cost_center_dist').select('sender_id,receiver_id,weight')]);
+  S.ccDist = d && !d.error ? d.data || [] : [];
   S.ccs = a.error ? [] : a.data || []; S.ccReady = !a.error;
   S.cps = b.error ? [] : b.data || [];
   S.ccMap = {}; S.cpMap = {}; (m.data || []).forEach((x) => { (S.ccMap[x.cost_center_id] ||= []).push(x.project_id); (S.cpMap[x.project_id] ||= []).push(x.cost_center_id); });
@@ -2214,7 +2215,13 @@ const ccOptions = (sel, keep) => {
 const allocTxt = (r, short) => { const c = ccById(r.cost_center_id); const a = short ? esc(c?.code || '?') : esc(ccL(r.cost_center_id)); const pj = cpById(r.cost_project_id); return a + (pj ? ` / ${esc(short ? pj.code : cpL(pj.id))}` : ''); };
 const subtreeIds = (id) => { const out = [id]; for (let i = 0; i < out.length; i++) (S.items || []).filter((x) => x.parent_id === out[i]).forEach((x) => out.push(x.id)); return out; };
 const rootOf = (id) => { let w = itemById(id), n = 0; while (w && w.parent_id && itemById(w.parent_id) && n++ < 20) w = itemById(w.parent_id); return w; };
-const loadCost = async (f) => { let q = sb.from('cost_report').select('*'); if (f) q = f(q); const { data, error } = await q; if (error) throw error; return data || []; };
+// Sanal masraf merkezleri: 'dist' = dağıtım sonrası (alıcılarda), 'raw' = dağıtım öncesi (sanal merkezde)
+const distOn = () => localStorage.getItem('ssy_dist') !== '0';
+const itfAllocT = () => (distOn() ? 'itf_alloc_dist' : 'itf_alloc');
+const DBASIS = { yuzde: 'Yüzde (%)', ciro: 'Ciro (TL)', kisi: 'Kişi sayısı' };
+const DBASIS_S = { yuzde: '%', ciro: 'TL ciro', kisi: 'kişi' };
+const ccDistOf = (id) => (S.ccDist || []).filter((d) => d.sender_id === id);
+const loadCost = async (f, mode) => { let q = sb.from((mode || (distOn() ? 'dist' : 'raw')) === 'dist' ? 'cost_report_dist' : 'cost_report').select('*'); if (f) q = f(q); const { data, error } = await q; if (error) throw error; return data || []; };
 const sumPh = (rows) => rows.reduce((a, r) => { a[r.phase] = (a[r.phase] || 0) + Number(r.allocated_try || 0); return a; }, { planlanan: 0, gerceklesen: 0, yillik: 0 });
 const mny = (v) => (v ? money(Math.round(v)) : '<span class="muted">—</span>');
 const phCells = (s) => `<td class="r">${mny(s.planlanan)}</td><td class="r">${mny(s.gerceklesen)}</td><td class="r">${mny(s.yillik)}</td>`;
@@ -2289,7 +2296,7 @@ async function overrideAlloc(kind, id, title, amount, inheritedParts, after) {
 async function costCard(box, w, edit) {
   if (!S.ccReady) await loadCC();
   const ids = subtreeIds(w.id);
-  const [al, rows] = await Promise.all([itemAlloc(w), loadCost((q) => q.in('item_id', ids)).catch(() => null)]);
+  const [al, rows] = await Promise.all([itemAlloc(w), loadCost((q) => q.in('item_id', ids), 'raw').catch(() => null)]);
   if (!box.isConnected) return;
   if (rows === null) { box.innerHTML = '<div class="ch">' + ico('money') + 'Maliyet ve Masraf Merkezi</div><div class="muted">Maliyet bilgisi yüklenemedi.</div>'; return; }
   const can = edit || isManager();
@@ -2371,6 +2378,8 @@ function ccForm(c = {}, after) {
       <div class="fld full"><label>Bağlı PYI Projeleri</label><div id="cclk" class="cclk"></div>
         <select id="ccadd" style="margin-top:6px"><option value="">＋ PYI proje bağla…</option></select></div>
       ${fTa('notes', 'Not', c.notes)}
+      <div class="fld full vcc"><label class="chk"><input type="checkbox" id="ccv" ${c.is_virtual ? 'checked' : ''}>Sanal masraf merkezi (ortak kullanım)</label>
+        <p class="muted vccd">Bu merkeze bağlanan talep, lisans ve cihaz bedelleri raporlarda aşağıdaki dağıtım anahtarına göre alıcı masraf merkezlerine dağıtılır.</p><div id="ccvb"></div></div>
     </div>
     <div class="form-actions">${ed ? `<button type="button" class="btn ghost" id="ccdel">${ico('x')}Sil</button><span class="sp"></span>` : ''}<button type="button" class="btn o" data-close>Vazgeç</button><button class="btn" type="submit">${ico('check')}Kaydet</button></div>`, 720);
   const drawLinks = () => {
@@ -2380,18 +2389,62 @@ function ccForm(c = {}, after) {
   };
   $('#ccadd', f).onchange = (e) => { if (e.target.value) { links.push(e.target.value); drawLinks(); } };
   drawLinks();
+  // ---- sanal merkez dağıtım anahtarı
+  let dist = ed ? ccDistOf(c.id).map((d) => ({ receiver_id: d.receiver_id, weight: Number(d.weight) })) : [];
+  let basis = c.dist_basis || 'yuzde';
+  const recvOk = (x) => x.id !== c.id && !x.is_virtual && x.is_active !== false;
+  const pctCells = () => {
+    const tot = dist.reduce((a, d) => a + (Number(d.weight) > 0 ? Number(d.weight) : 0), 0);
+    $$('[data-pc]', f).forEach((td) => { const w = Number(dist[+td.dataset.pc]?.weight) || 0; td.textContent = tot ? '%' + (Math.round((w / tot) * 10000) / 100).toLocaleString('tr-TR') : '—'; });
+    const ft = $('#vtot', f); if (!ft) return;
+    ft.innerHTML = `Toplam: <b>${tot.toLocaleString('tr-TR')}</b> ${DBASIS_S[basis]}${basis === 'yuzde' && tot && Math.abs(tot - 100) > 0.001 ? ' <span class="late">· toplam 100 değil, oranlar toplama göre ölçeklenir</span>' : ''}`;
+  };
+  const drawV = () => {
+    const on = $('#ccv', f).checked, box = $('#ccvb', f);
+    if (!on) { box.innerHTML = ''; return; }
+    const ccOpt = (sel) => (S.ccs || []).filter((x) => recvOk(x) && (x.id === sel || !dist.some((d) => d.receiver_id === x.id))).map((x) => `<option value="${x.id}" ${x.id === sel ? 'selected' : ''}>${esc(ccName(x))}</option>`).join('');
+    box.innerHTML = `<div class="vrow"><label>Dağıtım esası</label><select id="vbas">${opts(DBASIS, basis)}</select>
+        ${basis === 'kisi' ? `<button type="button" class="btn sm o" id="vhc">${ico('users')}IT kişi listesinden getir</button>` : ''}<button type="button" class="btn sm o" id="veq">Eşit dağıt</button></div>
+      <table class="ctab vtab"><thead><tr><th>Alıcı masraf yeri</th><th class="r">${DBASIS[basis]}</th><th class="r">Pay</th><th></th></tr></thead><tbody>
+      ${dist.map((d, i) => `<tr><td><select data-rv="${i}"><option value="">Seçin…</option>${ccOpt(d.receiver_id)}</select></td><td class="r"><input type="number" min="0" step="any" data-wt="${i}" value="${d.weight ?? ''}"></td><td class="r nw" data-pc="${i}"></td><td><a class="vrm" data-vrm="${i}" title="Kaldır">${ico('x')}</a></td></tr>`).join('') || '<tr><td colspan="4" class="muted">Henüz alıcı yok. Paylaşan masraf yerlerini ekleyin (ör. Ticari Operasyonlar, Afet ve İnsani Yardım).</td></tr>'}
+      </tbody></table>
+      <div class="vrow"><button type="button" class="btn sm o" id="vadd">${ico('plus')}Alıcı ekle</button><span class="sp"></span><small class="muted" id="vtot"></small></div>`;
+    $('#vbas', f).onchange = (e) => { basis = e.target.value; drawV(); };
+    $('#vadd', f).onclick = () => { dist.push({ receiver_id: '', weight: basis === 'yuzde' ? null : 1 }); drawV(); };
+    $('#veq', f).onclick = () => { if (!dist.length) return; const v = basis === 'yuzde' ? Math.round(10000 / dist.length) / 100 : 1; dist.forEach((d) => (d.weight = v)); drawV(); };
+    $$('[data-rv]', f).forEach((el) => (el.onchange = () => { dist[+el.dataset.rv].receiver_id = el.value; drawV(); }));
+    $$('[data-wt]', f).forEach((el) => (el.oninput = () => { dist[+el.dataset.wt].weight = el.value === '' ? null : Number(el.value); pctCells(); }));
+    $$('[data-vrm]', f).forEach((el) => (el.onclick = () => { dist.splice(+el.dataset.vrm, 1); drawV(); }));
+    $('#vhc', f) && ($('#vhc', f).onclick = async () => {
+      const { data, error } = await sb.rpc('cc_headcount'); if (error) return toast(trErr(error), true);
+      if (!data || !data.length) return toast('IT faturası kişi listesinde masraf yeri bilgisi bulunamadı.', true);
+      const m = Object.fromEntries(data.map((x) => [x.cost_center_id, x.people]));
+      if (!dist.filter((d) => d.receiver_id).length) dist = data.filter((x) => recvOk(ccById(x.cost_center_id) || {})).map((x) => ({ receiver_id: x.cost_center_id, weight: x.people }));
+      else dist.forEach((d) => { if (d.receiver_id) d.weight = m[d.receiver_id] || null; });
+      const miss = dist.filter((d) => d.receiver_id && !d.weight).length;
+      toast(`${fD(data[0].period)} dönemi kişi sayıları getirildi.${miss ? ` ${miss} alıcıda kişi bulunamadı, elle girin.` : ''}`, !!miss);
+      drawV();
+    });
+    pctCells();
+  };
+  $('#ccv', f).onchange = drawV; drawV();
   f.onsubmit = async (e) => {
     e.preventDefault();
     const t = (k) => f[k].value.trim() || null;
     const v = { code: f.code.value.trim(), name: f.name.value.trim(), fin_center_code: t('fin_center_code'), fin_center_name: t('fin_center_name'), profit_center_code: t('profit_center_code'), profit_center_name: t('profit_center_name'), umbrella_code: t('umbrella_code'), umbrella_name: t('umbrella_name'), gl_account: t('gl_account'), notes: t('notes') };
     if (ed) v.is_active = f.is_active.value === 'true';
+    const vOn = $('#ccv', f).checked, vRows = dist.filter((d) => d.receiver_id && Number(d.weight) > 0);
+    if (vOn && dist.some((d) => d.receiver_id && !(Number(d.weight) > 0))) return toast('Her alıcı için sıfırdan büyük bir değer girin.', true);
+    if (vOn && new Set(vRows.map((d) => d.receiver_id)).size !== vRows.length) return toast('Aynı alıcı iki kez seçilmiş.', true);
     const r = ed ? await sb.from('cost_centers').update(v).eq('id', c.id).select('id').single() : await sb.from('cost_centers').insert(v).select('id').single();
     if (r.error) return toast(trErr(r.error), true);
     const id = r.data.id, old = S.ccMap?.[id] || [];
     const add = links.filter((x) => !old.includes(x)), rem = old.filter((x) => !links.includes(x));
     if (add.length) { const { error } = await sb.from('cost_center_projects').insert(add.map((pid) => ({ cost_center_id: id, project_id: pid }))); if (error) return toast(trErr(error), true); }
     if (rem.length) { const { error } = await sb.from('cost_center_projects').delete().eq('cost_center_id', id).in('project_id', rem); if (error) return toast(trErr(error), true); }
-    toast(ed ? 'Güncellendi.' : 'Masraf yeri eklendi.'); await loadCC(); close(); after && after();
+    if (vOn || c.is_virtual) { const { error } = await sb.rpc('set_cc_dist', { p_sender: id, p_virtual: vOn, p_basis: basis, p_rows: vRows.map((d) => ({ receiver_id: d.receiver_id, weight: Number(d.weight) })) }); if (error) return toast(trErr(error), true); }
+    if (vOn && !vRows.length) toast('Sanal merkez kaydedildi ama alıcı yok: bedeller bu merkezde kalır.', true);
+    else toast(ed ? 'Güncellendi.' : 'Masraf yeri eklendi.'); await loadCC(); close(); after && after();
   };
   $('#ccdel', f) && ($('#ccdel', f).onclick = async () => {
     if (!confirm(`${c.code} · ${c.name} silinsin mi?`)) return;
@@ -2500,7 +2553,7 @@ async function viewCC(main) {
     $('#ccnewt') && ($('#ccnewt').textContent = F.tab === 'my' ? 'Yeni Masraf Yeri' : 'Yeni PYI Proje');
     if (F.tab === 'my') {
       const list = S.ccs.filter((c) => acOk(c.umbrella_code) && has([c.code, c.name, c.fin_center_code, c.fin_center_name, c.profit_center_code, c.profit_center_name, c.umbrella_code, c.umbrella_name, ...ccProjects(c.id).map((p) => p.code + ' ' + p.name)].join(' ')));
-      $('#ccl').innerHTML = S.ccs.length ? `<table class="ctab cclist"><thead><tr><th>Masraf Yeri</th><th>Mali Merkez</th><th>Kâr Merkezi</th><th>Ana Çatı</th><th>Kebir</th><th>PYI Projeler</th><th class="r">Dağıtılan</th><th>Durum</th></tr></thead><tbody>${list.map((c) => { const pj = ccProjects(c.id); return `<tr data-cc="${c.id}"><td><span class="code">${esc(c.code)}</span><br><b>${esc(c.name)}</b></td><td>${c.fin_center_code ? `<small class="muted">${esc(c.fin_center_code)}</small><br>${esc(c.fin_center_name || '')}` : '—'}</td><td>${c.profit_center_code ? `<small class="muted">${esc(c.profit_center_code)}</small><br>${esc(c.profit_center_name || '')}` : '—'}</td><td>${c.umbrella_code ? `<small class="muted">${esc(c.umbrella_code)}</small><br>${esc(c.umbrella_name || '')}` : '<span class="muted">—</span>'}</td><td>${esc(c.gl_account || '—')}</td><td>${pj.length ? `${pj.slice(0, 2).map((p) => `<span class="pyi" title="${esc(p.name)}">${esc(p.code)}</span>`).join(' ')}${pj.length > 2 ? ` <small class="muted">+${pj.length - 2}</small>` : ''}` : '<span class="muted">—</span>'}</td><td class="r nw">${mny(amt((r) => r.cost_center_id === c.id))}${used[c.id] ? `<br><small class="muted">${used[c.id]} dağılım</small>` : ''}</td><td>${c.is_active ? '<span class="tag t-tamamlandi">Aktif</span>' : '<span class="tag t-iptal">Pasif</span>'}</td></tr>`; }).join('') || '<tr><td colspan="8" class="muted" style="padding:14px">Aramaya uyan masraf yeri yok.</td></tr>'}</tbody></table>`
+      $('#ccl').innerHTML = S.ccs.length ? `<table class="ctab cclist"><thead><tr><th>Masraf Yeri</th><th>Mali Merkez</th><th>Kâr Merkezi</th><th>Ana Çatı</th><th>Kebir</th><th>PYI Projeler</th><th class="r">Dağıtılan</th><th>Durum</th></tr></thead><tbody>${list.map((c) => { const pj = ccProjects(c.id); return `<tr data-cc="${c.id}"><td><span class="code">${esc(c.code)}</span><br><b>${esc(c.name)}</b>${c.is_virtual ? ` <span class="tag vtag" title="Ortak kullanım: bedeller alıcı masraf yerlerine dağıtılır">Sanal · ${ccDistOf(c.id).length} alıcı</span>` : ''}</td><td>${c.fin_center_code ? `<small class="muted">${esc(c.fin_center_code)}</small><br>${esc(c.fin_center_name || '')}` : '—'}</td><td>${c.profit_center_code ? `<small class="muted">${esc(c.profit_center_code)}</small><br>${esc(c.profit_center_name || '')}` : '—'}</td><td>${c.umbrella_code ? `<small class="muted">${esc(c.umbrella_code)}</small><br>${esc(c.umbrella_name || '')}` : '<span class="muted">—</span>'}</td><td>${esc(c.gl_account || '—')}</td><td>${pj.length ? `${pj.slice(0, 2).map((p) => `<span class="pyi" title="${esc(p.name)}">${esc(p.code)}</span>`).join(' ')}${pj.length > 2 ? ` <small class="muted">+${pj.length - 2}</small>` : ''}` : '<span class="muted">—</span>'}</td><td class="r nw">${c.is_virtual && distOn() ? `${mny(amt((r) => r.dist_from_cc_id === c.id))}<br><small class="muted">alıcılara dağıtıldı</small>` : mny(amt((r) => r.cost_center_id === c.id))}${used[c.id] ? `<br><small class="muted">${used[c.id]} dağılım</small>` : ''}</td><td>${c.is_active ? '<span class="tag t-tamamlandi">Aktif</span>' : '<span class="tag t-iptal">Pasif</span>'}</td></tr>`; }).join('') || '<tr><td colspan="8" class="muted" style="padding:14px">Aramaya uyan masraf yeri yok.</td></tr>'}</tbody></table>`
         : `<div class="empty">Henüz masraf yeri yok.${isManager() ? ' “Excel’den Yapıştır” ile listenizi yükleyebilirsiniz.' : ''}</div>`;
       $$('#ccl tr[data-cc]').forEach((tr) => (tr.onclick = () => ccForm(ccById(tr.dataset.cc), () => viewCC(main))));
     } else {
@@ -2521,14 +2574,17 @@ async function viewCC(main) {
 // ---- MALİYETLER (rapor)
 async function viewCosts(main) {
   await Promise.all([loadItems(), loadCC()]);
-  const all = await loadCost();
+  const [all, allD, itD] = await Promise.all([loadCost(), distOn() ? null : loadCost(null, 'dist').catch(() => []),
+    isManager() ? itfAll('itf_alloc_dist', '*', (q) => q.not('dist_from_cc_id', 'is', null)).catch(() => []) : []]);
+  const distRows = (allD || all).filter((r) => r.dist_from_cc_id);
   const st = JSON.parse(sessionStorage.getItem('ssy_cost') || '{}');
   const F = { tab: st.tab || 'mm', dim: DIMS[st.dim] ? st.dim : 'my', yil: st.yil || '', cat: st.cat || '', ph: st.ph || '', shut: new Set(st.shut || []), open: new Set(st.open || []) };
   const save = () => sessionStorage.setItem('ssy_cost', JSON.stringify({ tab: F.tab, dim: F.dim, yil: F.yil, cat: F.cat, ph: F.ph, shut: [...F.shut], open: [...F.open] }));
   const years = [...new Set(all.map((r) => (r.cost_date || '').slice(0, 4)).filter(Boolean))].sort().reverse();
   main.innerHTML = `<div class="ph"><div><h1>Maliyetler</h1><p>Talep kalemleri, satın alınan sistemler, cihazlar ve bakım bedelleri; TL karşılığıyla; masraf yeri, mali merkez, kâr merkezi, ana çatı, PYI ve kebir kırılımlarında.</p></div><span class="sp"></span><button class="btn o" id="cexp">${ico('doc')}Excel’e Aktar</button></div>
     <div class="filters">
-      <div class="seg" id="ctab"><a data-t="mm">Masraf Kırılımı</a><a data-t="pr">Projeye Göre</a><a data-t="dt">Tüm Kalemler</a></div>
+      <div class="seg" id="ctab"><a data-t="mm">Masraf Kırılımı</a><a data-t="pr">Projeye Göre</a><a data-t="dt">Tüm Kalemler</a><a data-t="dg">Dağıtım Raporu</a></div>
+      <select id="cdv" title="Sanal (ortak kullanım) masraf merkezlerinin raporlanması"><option value="1">Sanal merkezler: dağıtım sonrası</option><option value="0">Sanal merkezler: dağıtım öncesi</option></select>
       <select id="cdim">${Object.entries(DIMS).map(([k, [l]]) => `<option value="${k}">Kırılım: ${l}</option>`).join('')}</select>
       <select id="cyil"><option value="">Dönem: Tümü</option>${years.map((y) => `<option value="${y}">${y}</option>`).join('')}</select>
       <select id="ccat"><option value="">Kategori: Tümü</option>${opts(CCAT, '')}</select>
@@ -2536,7 +2592,8 @@ async function viewCosts(main) {
     <div class="kpis ckpis" id="ckpi"></div><div id="cphf"></div>
     <div class="card tw" id="cbody"></div>
     <p class="muted" style="font-size:12px;margin-top:10px"><b>Planlanan:</b> talep ve isteklerdeki ürün kalemleri ile geliştirme tahmini. <b>Gerçekleşen:</b> satın alınan sistemlerin lisansı, cihazlar, girilen danışmanlık gün/saatleri ve gerçekleşen geliştirme bedeli. <b>Yıllık bakım:</b> devam eden bakım anlaşmalarının yıllık karşılığı. Dövizli tutarlar kaydedildikleri kurla TL’ye çevrilir.</p>`;
-  $('#cyil').value = F.yil; $('#ccat').value = F.cat; $('#cdim').value = F.dim;
+  $('#cyil').value = F.yil; $('#ccat').value = F.cat; $('#cdim').value = F.dim; $('#cdv').value = distOn() ? '1' : '0';
+  $('#cdv').onchange = (e) => { localStorage.setItem('ssy_dist', e.target.value); viewCosts(main); };
   const baseF = () => all.filter((r) => (!F.yil || (r.cost_date || '').startsWith(F.yil)) && (!F.cat || r.category === F.cat));
   const rowsF = () => baseF().filter((r) => !F.ph || (F.ph === 'und' ? !r.cost_center_id : r.phase === F.ph));
   const PHL = { planlanan: 'Planlanan (talepler)', gerceklesen: 'Gerçekleşen (satın alınan)', yillik: 'Yıllık bakım', und: 'Masraf yeri tanımsız' };
@@ -2545,6 +2602,7 @@ async function viewCosts(main) {
     save();
     $$('#ctab a').forEach((a) => a.classList.toggle('on', a.dataset.t === F.tab));
     $('#cdim').style.display = F.tab === 'mm' ? '' : 'none';
+    $('#cdv').style.display = F.tab === 'dg' ? 'none' : '';
     const rows = rowsF(), b = baseF(), k = sumPh(b), u = sumPh(b.filter((r) => !r.cost_center_id)), t = sumPh(rows);
     const cnt = (f) => { const n = new Set(b.filter(f).map((r) => r.kind + (r.item_id || r.label))).size; return n ? ` · ${n} kayıt` : ''; };
     $('#ckpi').innerHTML = [['planlanan', kpiH('', 'b', 'cr', 'Planlanan', moneyK(k.planlanan), `<small>talepler${cnt((r) => r.phase === 'planlanan')}</small>`)], ['gerceklesen', kpiH('', 'g', 'cart', 'Gerçekleşen', moneyK(k.gerceklesen), `<small>satın alınan${cnt((r) => r.phase === 'gerceklesen')}</small>`)], ['yillik', kpiH('', 'y', 'clock', 'Yıllık Bakım', moneyK(k.yillik), '<small>her yıl tekrar eder</small>')], ['und', kpiH('', 'r', 'warn', 'Masraf Yeri Tanımsız', moneyK(u.planlanan + u.gerceklesen + u.yillik), '<small>dağılım bekleyen tutar</small>')]]
@@ -2570,17 +2628,55 @@ async function viewCosts(main) {
         return `<tr class="${dep ? 'csubr' : 'cgh'}" ${kids.length ? `data-o="pr${id}"` : ''}><td style="padding-left:${12 + dep * 18}px">${kids.length ? `<span class="tw-car">${op ? '▾' : '▸'}</span>` : '<span class="tw-car"></span>'}<a class="code" href="#/kayit/${w.item_no}">${rc(w)}</a> ${esc(w.title)}${kids.length ? ` <small class="muted">· ${kids.length} alt kayıt dahil</small>` : ''}</td>${phCells(sumPh(mine))}</tr>` + (op ? kids.sort((a, b) => (a.ref_seq || 0) - (b.ref_seq || 0)).map((k) => node(k.id, dep + 1)).join('') : '');
       };
       $('#cbody').innerHTML = roots.length ? `<table class="ctab crep"><thead><tr><th>Proje / Kayıt <small class="muted">(alt kayıtlar dahil)</small></th>${phHead}</tr></thead><tbody>${roots.filter((r) => r !== '-').sort((a, b) => rc(itemById(a)).localeCompare(rc(itemById(b)), 'tr', { numeric: true })).map((id) => node(id, 0)).join('')}${roots.includes('-') ? `<tr class="cgh"><td><span class="tw-car"></span><span class="muted">Projeye bağlı olmayan sistem / cihazlar</span></td>${phCells(sumPh(rows.filter((r) => !r.item_id)))}</tr>` : ''}</tbody>${tfoot}</table>` : '<div class="empty">Bu filtrelere uyan bedel yok.</div>';
+    } else if (F.tab === 'dg') {
+      $('#cbody').innerHTML = distReport(F, $('#cbody'));
+      $$('#cbody [data-o]').forEach((tr) => (tr.onclick = (e) => { if (e.target.closest('a')) return; const k = tr.dataset.o; F.open.has(k) ? F.open.delete(k) : F.open.add(k); draw(); }));
+      return;
     } else {
       const list = [...rows].sort((a, b) => String(b.cost_date || '').localeCompare(String(a.cost_date || '')));
-      $('#cbody').innerHTML = list.length ? `<table class="ctab crep"><thead><tr><th>Kayıt</th><th>Kalem</th><th>Kategori</th><th>Aşama</th><th>Tarih</th><th>Masraf Yeri / PYI</th><th class="r">Oran</th><th class="r">Tutar</th></tr></thead><tbody>${list.map((r) => { const it = itemById(r.item_id); return `<tr><td>${it ? `<a class="code" href="#/kayit/${it.item_no}">${rc(it)}</a>` : '—'}</td><td>${esc(r.label)}</td><td>${CCAT[r.category]}</td><td>${CPH[r.phase]}</td><td class="nw">${fD(r.cost_date)}</td><td class="${r.cost_center_id ? '' : 'ccund-t'}">${r.cost_center_id ? allocTxt(r) : 'Tanımsız'}</td><td class="r">%${Number(r.percent).toLocaleString('tr-TR')}</td><td class="r nw">${mny(Number(r.allocated_try))}</td></tr>`; }).join('')}</tbody></table>` : '<div class="empty">Bu filtrelere uyan bedel yok.</div>';
+      $('#cbody').innerHTML = list.length ? `<table class="ctab crep"><thead><tr><th>Kayıt</th><th>Kalem</th><th>Kategori</th><th>Aşama</th><th>Tarih</th><th>Masraf Yeri / PYI</th><th class="r">Oran</th><th class="r">Tutar</th></tr></thead><tbody>${list.map((r) => { const it = itemById(r.item_id); return `<tr><td>${it ? `<a class="code" href="#/kayit/${it.item_no}">${rc(it)}</a>` : '—'}</td><td>${esc(r.label)}</td><td>${CCAT[r.category]}</td><td>${CPH[r.phase]}</td><td class="nw">${fD(r.cost_date)}</td><td class="${r.cost_center_id ? '' : 'ccund-t'}">${r.cost_center_id ? allocTxt(r) + (r.dist_from_cc_id ? ` <small class="muted">· ${esc(ccById(r.dist_from_cc_id)?.code || '')} dağıtımı</small>` : '') : 'Tanımsız'}</td><td class="r">%${Number(r.percent).toLocaleString('tr-TR')}</td><td class="r nw">${mny(Number(r.allocated_try))}</td></tr>`; }).join('')}</tbody></table>` : '<div class="empty">Bu filtrelere uyan bedel yok.</div>';
     }
     $$('#cbody tr[data-o]').forEach((tr) => (tr.onclick = (e) => { if (e.target.closest('a')) return; const k = tr.dataset.o; const S2 = k.startsWith('mm') ? F.shut : F.open; S2.has(k) ? S2.delete(k) : S2.add(k); draw(); }));
   };
+  // ---- Dağıtım raporu: sanal merkezden hangi alıcıya ne kadar gitti
+  const dgRows = () => [
+    ...distRows.filter((r) => (!F.yil || (r.cost_date || '').startsWith(F.yil)) && (!F.cat || r.category === F.cat)).map((r) => ({ ...r, src: 'cost' })),
+    ...(F.cat ? [] : itD).filter((r) => !F.yil || String(r.period || '').startsWith(F.yil)).map((r) => ({ src: 'it', phase: 'it', dist_from_cc_id: r.dist_from_cc_id, cost_center_id: r.cost_center_id, dist_ratio: r.dist_ratio, allocated_try: r.amount, cost_date: r.period, label: 'IT faturası ' + fD(r.period).slice(3), service_id: r.service_id })),
+  ];
+  const sum4 = (rs) => rs.reduce((a, r) => { a[r.phase] = (a[r.phase] || 0) + Number(r.allocated_try || 0); a.t += Number(r.allocated_try || 0); return a; }, { planlanan: 0, gerceklesen: 0, yillik: 0, it: 0, t: 0 });
+  const c4 = (s) => `<td class="r">${mny(s.planlanan)}</td><td class="r">${mny(s.gerceklesen)}</td><td class="r">${mny(s.yillik)}</td><td class="r">${mny(s.it)}</td><td class="r"><b>${mny(s.t)}</b></td>`;
+  const distReport = () => {
+    const vs = (S.ccs || []).filter((c) => c.is_virtual);
+    if (!vs.length) return `<div class="empty">Henüz sanal masraf merkezi yok.<br><small>Masraf Merkezleri ekranında bir masraf yerini açıp <b>“Sanal masraf merkezi”</b> kutusunu işaretleyin, alıcıları ve dağıtım esasını (yüzde, ciro, kişi sayısı) girin. O merkeze bağlanan bedeller burada “neyi nereye dağıttım” olarak listelenir.</small></div>`;
+    const rs = dgRows(), noKey = vs.filter((c) => !ccDistOf(c.id).length);
+    const g = {}; rs.forEach((r) => (g[r.dist_from_cc_id] ||= []).push(r));
+    const head = `<tr><th>Sanal merkez → Alıcı</th><th class="r">Anahtar</th><th class="r">Pay</th><th class="r">Planlanan</th><th class="r">Gerçekleşen</th><th class="r">Yıllık Bakım</th><th class="r">IT Faturası</th><th class="r">Toplam</th></tr>`;
+    const body = vs.sort((a, b) => a.code.localeCompare(b.code)).map((v) => {
+      const mine = g[v.id] || [], keys = ccDistOf(v.id), tw = keys.reduce((a, k) => a + Number(k.weight), 0), op = !F.open.has('dg' + v.id), so = F.open.has('dgs' + v.id);
+      const recv = [...new Set([...keys.map((k) => k.receiver_id), ...mine.map((r) => r.cost_center_id)])];
+      const src = {}; mine.forEach((r) => { const k = r.src === 'it' ? 'it' + r.cost_date : r.kind + (r.source_id || '') + (r.item_id || '') + r.label; (src[k] ||= { r, a: 0 }).a += Number(r.allocated_try || 0); });
+      const srcL = Object.values(src).sort((a, b) => b.a - a.a);
+      return `<tr class="cgh" data-o="dg${v.id}"><td><span class="tw-car">${op ? '▾' : '▸'}</span>${esc(ccName(v))} <span class="tag vtag">${DBASIS[v.dist_basis] || ''}</span></td><td></td><td class="r">%100</td>${c4(sum4(mine))}</tr>`
+        + (op ? recv.map((id) => { const k = keys.find((x) => x.receiver_id === id); return `<tr class="csubr"><td style="padding-left:34px">→ ${esc(ccL(id))}</td><td class="r nw">${k ? Number(k.weight).toLocaleString('tr-TR') + ' ' + DBASIS_S[v.dist_basis] : '<small class="muted">anahtardan çıkarıldı</small>'}</td><td class="r nw">${k && tw ? '%' + (Math.round((k.weight / tw) * 10000) / 100).toLocaleString('tr-TR') : '—'}</td>${c4(sum4(mine.filter((r) => r.cost_center_id === id)))}</tr>`; }).join('')
+          + (srcL.length ? `<tr class="csubr dgsrc" data-o="dgs${v.id}"><td colspan="8" style="padding-left:34px"><span class="tw-car">${so ? '▾' : '▸'}</span><b>Dağıtılan kaynak kalemler (${srcL.length})</b></td></tr>` + (so ? `<tr class="csubr"><td colspan="8" style="padding:4px 12px 10px 52px"><table class="ctab dgin"><thead><tr><th>Kayıt</th><th>Kalem</th><th>Aşama</th><th>Tarih</th><th class="r">Dağıtılan tutar</th></tr></thead><tbody>${srcL.map(({ r, a }) => { const it = itemById(r.item_id); return `<tr><td>${it ? `<a class="code" href="#/kayit/${it.item_no}">${rc(it)}</a> ${esc(it.title)}` : r.src === 'it' ? 'IT Faturası' : '—'}</td><td>${esc(r.label || '')}</td><td>${r.src === 'it' ? 'IT faturası' : CPH[r.phase] || ''}</td><td class="nw">${fD(r.cost_date)}</td><td class="r">${mny(a)}</td></tr>`; }).join('')}</tbody></table></td></tr>` : '') : `<tr class="csubr"><td colspan="8" style="padding-left:34px" class="muted">Bu filtrelerde bu merkeze bağlı bedel yok.</td></tr>`)
+          : '');
+    }).join('');
+    const tot = sum4(rs);
+    return `${noKey.length ? `<div class="ccwarn" style="margin:12px">${ico('warn')}<span>Dağıtım anahtarı tanımlanmamış sanal merkez: ${noKey.map((c) => esc(c.code + ' · ' + c.name)).join(', ')}. Bu merkezlere bağlı bedeller dağıtılmadan raporlanır.</span></div>` : ''}
+      <table class="ctab crep dgrep"><thead>${head}</thead><tbody>${body}</tbody><tfoot><tr><td><b>Toplam dağıtılan</b></td><td></td><td></td>${c4(tot)}</tr></tfoot></table>
+      <p class="muted" style="font-size:12px;margin:10px 12px">Kaynak: sanal merkeze bağlanan talep kalemleri, lisans/ürün, cihaz ve bakım bedelleri${isManager() ? ' ile IT faturası satırları' : ''}. Pay, alıcının anahtar değerinin toplama oranıdır.</p>`;
+  };
+  const dgCsv = () => csvDl('Dagitim_Raporu', [
+    ['Sanal Masraf Yeri', (r) => ccById(r.dist_from_cc_id)?.code || ''], ['Sanal Masraf Yeri Tanımı', (r) => ccById(r.dist_from_cc_id)?.name || ''], ['Dağıtım Esası', (r) => DBASIS[ccById(r.dist_from_cc_id)?.dist_basis] || ''],
+    ['Alıcı Masraf Yeri', (r) => ccById(r.cost_center_id)?.code || ''], ['Alıcı Tanımı', (r) => ccById(r.cost_center_id)?.name || ''], ['Pay (%)', (r) => numTR(Math.round(Number(r.dist_ratio || 0) * 10000) / 100)],
+    ['Kaynak', (r) => (r.src === 'it' ? 'IT Faturası' : CCAT[r.category] || '')], ['Kayıt No', (r) => (itemById(r.item_id) ? rc(itemById(r.item_id)) : '')], ['Kayıt', (r) => itemById(r.item_id)?.title || ''],
+    ['Kalem', (r) => r.label || ''], ['Aşama', (r) => (r.src === 'it' ? 'IT faturası' : CPH[r.phase] || '')], ['Tarih', (r) => fD(r.cost_date)], ['Dağıtılan Tutar (TL)', (r) => numTR(r.allocated_try)],
+  ], dgRows());
   $$('#ctab a').forEach((a) => (a.onclick = () => { F.tab = a.dataset.t; draw(); }));
   $('#cyil').onchange = (e) => { F.yil = e.target.value; draw(); };
   $('#ccat').onchange = (e) => { F.cat = e.target.value; draw(); };
   $('#cdim').onchange = (e) => { F.dim = e.target.value; draw(); };
-  $('#cexp').onclick = () => csvDl('Maliyetler', [
+  $('#cexp').onclick = () => F.tab === 'dg' ? dgCsv() : csvDl('Maliyetler', [
     ['Kayıt No', (r) => (itemById(r.item_id) ? rc(itemById(r.item_id)) : '')], ['Kayıt', (r) => itemById(r.item_id)?.title || ''], ['Ana Proje', (r) => (r.item_id && rootOf(r.item_id) ? rc(rootOf(r.item_id)) + ' ' + rootOf(r.item_id).title : '')],
     ['Kalem', (r) => r.label], ['Kategori', (r) => CCAT[r.category]], ['Aşama', (r) => CPH[r.phase]], ['Tarih', (r) => fD(r.cost_date)],
     ['Masraf Yeri', (r) => ccById(r.cost_center_id)?.code || 'TANIMSIZ'], ['Masraf Yeri Tanımı', (r) => ccById(r.cost_center_id)?.name || ''],
@@ -2590,7 +2686,7 @@ async function viewCosts(main) {
     ['Ana Çatı', (r) => cpById(r.cost_project_id)?.umbrella_code || ccById(r.cost_center_id)?.umbrella_code || ''], ['Ana Çatı Tanımı', (r) => (cpById(r.cost_project_id)?.umbrella_code ? cpById(r.cost_project_id).umbrella_name : ccById(r.cost_center_id)?.umbrella_name) || ''],
     ['Proje Numarası (PYI)', (r) => cpById(r.cost_project_id)?.code || ''], ['Proje Tanımı', (r) => cpById(r.cost_project_id)?.name || ''],
     ['Oran (%)', (r) => numTR(r.percent)],
-    ['Kalem Tutarı (TL)', (r) => numTR(r.amount_try)], ["Dağıtılan Tutar (TL)", (r) => numTR(r.allocated_try)], ['Dağılım Kaynağı', (r) => ASRC[r.allocation_source] || 'Tanımsız'],
+    ['Kalem Tutarı (TL)', (r) => numTR(r.amount_try)], ["Dağıtılan Tutar (TL)", (r) => numTR(r.allocated_try)], ['Dağılım Kaynağı', (r) => ASRC[r.allocation_source] || 'Tanımsız'], ['Sanal Merkezden Dağıtım', (r) => ccById(r.dist_from_cc_id)?.code || ''],
   ], rowsF());
   draw();
 }
@@ -3544,7 +3640,7 @@ function itfParseIK(sheets) {
 async function itfAll(table, sel, f) {
   const out = []; const N = 1000;
   for (let from = 0; ; from += N) {
-    let q = f(sb.from(table).select(sel)); for (const c of table === 'itf_alloc' ? ['period_id', 'service_id', 'cost_center_id', 'cost_project_id', 'linked'] : ['id']) q = q.order(c, { nullsFirst: true }); q = q.range(from, from + N - 1);
+    let q = f(sb.from(table).select(sel)); for (const c of table.startsWith('itf_alloc') ? ['period_id', 'service_id', 'cost_center_id', 'cost_project_id', 'linked', ...(table === 'itf_alloc_dist' ? ['dist_from_cc_id'] : [])] : ['id']) q = q.order(c, { nullsFirst: true }); q = q.range(from, from + N - 1);
     const { data, error } = await q; if (error) throw error;
     out.push(...data); if (data.length < N) break;
   }
@@ -3914,7 +4010,7 @@ const ITF_FN = {
   async dagilim(box, { per, pers, ctx, draw }) {
     const st = { dim: 'my', ...JSON.parse(sessionStorage.getItem('ssy_itfd') || '{}') };
     const y = dt(per.period).getFullYear(); const ps = pers.filter((p) => dt(p.period).getFullYear() === y).sort((a, b) => a.period.localeCompare(b.period));
-    const [al, d] = await Promise.all([itfAll('itf_alloc', '*', (q) => q.in('period_id', ps.map((p) => p.id))), itfLoad(per.id, ['lines'])]);
+    const [al, d] = await Promise.all([itfAll(itfAllocT(), '*', (q) => q.in('period_id', ps.map((p) => p.id))), itfLoad(per.id, ['lines'])]);
     const dim = DIMS[st.dim];
     const keyL = (r) => dim[1](r) || ['_', 'Dağıtılamayan'];
     const cur = al.filter((r) => r.period_id === per.id);
@@ -3956,7 +4052,7 @@ const ITF_FN = {
   async butce(box, { pers, ctx, draw }) {
     const st = { y: String(new Date().getFullYear() + (new Date().getMonth() >= 8 ? 1 : 0)), n: 3, inc: 0, dim: 'my', ...JSON.parse(sessionStorage.getItem('ssy_itfb') || '{}') };
     const base = pers.slice(0, Math.max(1, +st.n));
-    const [al, cost] = await Promise.all([itfAll('itf_alloc', '*', (q) => q.in('period_id', base.map((p) => p.id))), loadCost()]);
+    const [al, cost] = await Promise.all([itfAll(itfAllocT(), '*', (q) => q.in('period_id', base.map((p) => p.id))), loadCost()]);
     const dim = DIMS[st.dim]; const keyL = (r) => dim[1](r) || ['_', 'Dağıtılamayan / masraf yeri yok'];
     const g = {}; const at = (r) => { const [k, l] = keyL(r); return (g[k] ||= { k, l, it: 0, plan: 0, cr: 0, other: 0 }); };
     const f = (1 + Number(st.inc || 0) / 100) * 12 / base.length;
@@ -4198,7 +4294,7 @@ async function viewDash(main) {
   // IT faturası
   const yPers = pers.filter((p) => dt(p.period).getFullYear() === Y).sort((a, b) => a.period.localeCompare(b.period));
   const [alloc, lastLines, prevLines] = mgr && pers.length ? await Promise.all([
-    yPers.length ? itfAll('itf_alloc', '*', (q) => q.in('period_id', yPers.map((p) => p.id))) : [],
+    yPers.length ? itfAll(itfAllocT(), '*', (q) => q.in('period_id', yPers.map((p) => p.id))) : [],
     itfAll('itf_lines', 'service_id,amount', (q) => q.eq('period_id', pers[0].id)),
     pers[1] ? itfAll('itf_lines', 'service_id,amount', (q) => q.eq('period_id', pers[1].id)) : [],
     itfServices().catch(() => []),

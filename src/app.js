@@ -907,6 +907,7 @@ async function viewDetail(main, no) {
   main.innerHTML = `
   <div class="ph"><div><p class="crumb"><a href="${listOf(w.item_type)[0]}">${listOf(w.item_type)[1]}</a> › ${(() => { const ch = []; let p = itemById(w.parent_id); while (p && ch.length < 6) { ch.unshift(p); p = itemById(p.parent_id); } return ch.map((p) => `<a href="#/kayit/${p.item_no}">${rc(p)} ${esc(p.title)}</a> › `).join(''); })()}${rc(w)}</p>
     <h1><span class="code">${rc(w)}</span> ${esc(w.title)} ${tagS(w.status)} ${tagP(w.priority)} ${late ? '<span class="tag t-devam">Gecikti</span>' : ''}</h1>
+    ${(() => { const pp = itemById(w.parent_id); return pp ? `<a class="dpar" href="#/kayit/${pp.item_no}" title="Bağlı olduğu kaydı aç">${ico('folder')}<span>Bağlı ${pp.item_type === 'proje' ? 'proje' : 'kayıt'}:</span><b class="code">${rc(pp)}</b><span class="dpt">${esc(pp.title)}</span>${tagS(pp.status)}</a>` : ['cr', 'talep'].includes(w.item_type) ? '<span class="dpar none">' + ico('folder') + 'Bir projeye bağlı değil</span>' : ''; })()}
     <div class="meta"><span>Açılış: <b>${fDT(w.created_at)}</b></span><span>Açan: <b>${esc(pname(w.created_by))}</b></span><span>Son güncelleme: <b>${fDT(w.last_update_at)}</b></span>${w.completed_at ? `<span>Tamamlanma: <b>${fDT(w.completed_at)}</b></span>` : ''}</div></div>
     <span class="sp"></span>
     ${edit ? '' : '<span class="tag t-yapilacak" title="Yalnızca sorumlu, atananlar ve yönetici düzenleyebilir">Yalnızca görüntüleme</span>'}

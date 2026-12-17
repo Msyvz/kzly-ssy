@@ -529,10 +529,12 @@ function homeActions(box) {
 function tableH(rows, mode) {
   const desk = mode === 'recent'
     ? `<div class="tw desk-only"><table><thead><tr><th>No</th><th>Başlık</th><th>Tür</th><th>Durum</th><th>Öncelik</th><th>Sorumlu</th><th>Bitiş</th><th>Son Güncelleme</th></tr></thead><tbody>${rows.map((w) => `<tr data-no="${w.item_no}"><td class="code">${rc(w)}</td><td>${esc(w.title)} ${lockH(w)}</td><td><span class="typ">${typL(w)}</span></td><td>${tagQ(w)}</td><td>${tagP(w.priority)}</td><td>${whoH(w.owner_id)}</td><td class="${isLate(w) ? 'late' : ''}">${fD(w.due_date)}</td><td>${fDT(w.last_update_at)}</td></tr>`).join('')}</tbody></table></div>`
-    : (() => { const t = treeOrder(rows); return `<div class="tw desk-only"><table><thead><tr><th>No</th><th>Başlık</th><th>Tür</th><th>Durum</th><th>Öncelik</th>${mode === 'cr' ? '<th>Ticket</th><th>Aşama</th>' : ''}<th>Kimi Bekliyoruz</th><th>Sorumlu</th><th>Bitiş</th>${S.actionsReady ? '<th>Aksiyonlar</th>' : ''}</tr></thead><tbody>${t.map(([w, dep, anc, nk]) => `<tr data-no="${w.item_no}" data-wid="${w.id}" ${dep ? `data-anc="${anc.join(' ')}" class="tsub ${treeVis(anc) ? '' : 'thid'}"` : ''}><td class="code" style="${dep ? `padding-left:${12 + dep * 20}px` : ''}">${rc(w)}</td><td><div class="ttl" style="padding-left:${dep * 26}px">${dep ? '<span class="sub-ar">↳</span>' : ''}<span>${esc(w.title)} ${kidBtn(w, nk)}${w.next_action ? `<br><small class="muted">Sıradaki: ${esc(w.next_action)}${w.next_action_date ? ' · ' + fD(w.next_action_date) : ''}</small>` : ''}</span></div></td><td><span class="typ">${typL(w)}</span></td><td>${tagQ(w)}</td><td>${tagP(w.priority)}</td>${mode === 'cr' ? `<td>${ticketH(S.crByItem?.[w.id])}</td><td>${S.crByItem?.[w.id] ? esc(CR_STAGES[S.crByItem[w.id].stage]) : '—'}</td>` : ''}<td>${w.is_blocked && OPEN(w) ? lockH(w) : w.waiting_on !== 'yok' && OPEN(w) ? esc(WAIT[w.waiting_on]) : '—'}</td><td>${whoH(w.owner_id, true)}</td><td class="${isLate(w) ? 'late' : ''}">${fD(w.due_date)}</td>${S.actionsReady ? `<td>${actBtn(w)}</td>` : ''}</tr>`).join('')}</tbody></table></div>`; })();
-  const mob = `<div class="mlist">${(mode === 'recent' ? rows.map((w) => [w, 0]) : treeOrder(rows)).map(([w, dep, anc = [], nk = 0]) => `<div class="mi ${dep ? 'tsub' : ''} ${treeVis(anc) ? '' : 'thid'}" data-no="${w.item_no}" data-wid="${w.id}" ${dep ? `data-anc="${anc.join(' ')}"` : ''} style="--dep:${dep}"><div class="top"><span class="code">${dep ? '↳ ' : ''}${rc(w)}</span>${tagQ(w)}</div><b>${esc(w.title)}</b>${mode !== 'recent' && nk ? `<div>${kidBtn(w, nk)}</div>` : ''}<small>${w.is_blocked && OPEN(w) ? lockH(w) + ' · ' : ''}<span class="${isLate(w) ? 'late' : ''}">Bitiş ${fD(w.due_date)}</span> · ${esc(pname(w.owner_id))}</small>${mode === 'cr' && S.crByItem?.[w.id]?.ticket_no ? `<small>Ticket: ${ticketH(S.crByItem[w.id])}</small>` : ''}${mode !== 'recent' && S.actionsReady ? `<div>${actBtn(w)}</div>` : ''}</div>`).join('')}</div>`;
+    : (() => { const t = treeOrder(rows); return `<div class="tw desk-only"><table><thead><tr><th>No</th><th>Başlık</th><th>Tür</th><th>Durum</th><th>Öncelik</th>${mode === 'cr' ? '<th>Ticket</th><th>Aşama</th>' : ''}<th>Kimi Bekliyoruz</th><th>Sorumlu</th><th>Bitiş</th>${S.actionsReady ? '<th>Aksiyonlar</th>' : ''}</tr></thead><tbody>${t.map(([w, dep, anc, nk]) => `<tr data-no="${w.item_no}" data-wid="${w.id}" ${dep ? `data-anc="${anc.join(' ')}" class="tsub ${treeVis(anc) ? '' : 'thid'}"` : ''}><td class="code" style="${dep ? `padding-left:${12 + dep * 20}px` : ''}">${rc(w)}</td><td><div class="ttl" style="padding-left:${dep * 26}px">${dep ? '<span class="sub-ar">↳</span>' : ''}<span>${esc(w.title)} ${kidBtn(w, nk)}${dep ? '' : parentH(w)}${w.next_action ? `<br><small class="muted">Sıradaki: ${esc(w.next_action)}${w.next_action_date ? ' · ' + fD(w.next_action_date) : ''}</small>` : ''}</span></div></td><td><span class="typ">${typL(w)}</span></td><td>${tagQ(w)}</td><td>${tagP(w.priority)}</td>${mode === 'cr' ? `<td>${ticketH(S.crByItem?.[w.id])}</td><td>${S.crByItem?.[w.id] ? esc(CR_STAGES[S.crByItem[w.id].stage]) : '—'}</td>` : ''}<td>${w.is_blocked && OPEN(w) ? lockH(w) : w.waiting_on !== 'yok' && OPEN(w) ? esc(WAIT[w.waiting_on]) : '—'}</td><td>${whoH(w.owner_id, true)}</td><td class="${isLate(w) ? 'late' : ''}">${fD(w.due_date)}</td>${S.actionsReady ? `<td>${actBtn(w)}</td>` : ''}</tr>`).join('')}</tbody></table></div>`; })();
+  const mob = `<div class="mlist">${(mode === 'recent' ? rows.map((w) => [w, 0]) : treeOrder(rows)).map(([w, dep, anc = [], nk = 0]) => `<div class="mi ${dep ? 'tsub' : ''} ${treeVis(anc) ? '' : 'thid'}" data-no="${w.item_no}" data-wid="${w.id}" ${dep ? `data-anc="${anc.join(' ')}"` : ''} style="--dep:${dep}"><div class="top"><span class="code">${dep ? '↳ ' : ''}${rc(w)}</span>${tagQ(w)}</div><b>${esc(w.title)}</b>${dep ? '' : parentH(w)}${mode !== 'recent' && nk ? `<div>${kidBtn(w, nk)}</div>` : ''}<small>${w.is_blocked && OPEN(w) ? lockH(w) + ' · ' : ''}<span class="${isLate(w) ? 'late' : ''}">Bitiş ${fD(w.due_date)}</span> · ${esc(pname(w.owner_id))}</small>${mode === 'cr' && S.crByItem?.[w.id]?.ticket_no ? `<small>Ticket: ${ticketH(S.crByItem[w.id])}</small>` : ''}${mode !== 'recent' && S.actionsReady ? `<div>${actBtn(w)}</div>` : ''}</div>`).join('')}</div>`;
   return desk + mob;
 }
+// bağlı olduğu üst kayıt (proje) — listede kendi satırı yoksa başlığın altında gösterilir
+const parentH = (w) => { const p = w.parent_id && itemById(w.parent_id); return p ? `<small class="parl" title="Bağlı olduğu kayıt">${ico('folder')}<a class="code" href="#/kayit/${p.item_no}">${rc(p)}</a> ${esc(p.title)}</small>` : ''; };
 const safeUrl = (u) => (u && /^https?:\/\//i.test(u) ? u : null);
 const ticketH = (c) => (!c?.ticket_no ? '—' : safeUrl(c.ticket_url) ? `<a class="tlink" href="${esc(c.ticket_url)}" target="_blank" rel="noopener noreferrer" title="Ticket'ı yeni sekmede aç">${esc(c.ticket_no)} ${ico('ext')}</a>` : esc(c.ticket_no));
 function bindRows(root) {
@@ -641,7 +643,7 @@ async function viewList(main, q) {
   const tur = q.get('tur') || '';
   const all = tur === 'hepsi', fixed = tur === 'cr' || tur === 'talep';
   const scope = fixed ? [tur] : all ? Object.keys(TYPES) : PLAN_TYPES;
-  const f = { q: '', tur: '', durum: q.get('durum') || 'acik', sorumlu: '', sirket: '', hizli: q.get('hizli') || '' };
+  const f = { q: '', tur: '', durum: q.get('durum') || 'acik', sorumlu: '', sirket: '', proje: q.get('proje') || '', hizli: q.get('hizli') || '' };
   const title = all ? 'Tüm Kayıtlar' : fixed ? listOf(tur)[1] : 'Projeler ve Planlar';
   const scoped = items.filter((w) => scope.includes(w.item_type));
   const owners = [...new Set(scoped.map((w) => w.owner_id))];
@@ -656,6 +658,7 @@ async function viewList(main, q) {
     <input id="fq" placeholder="${tur === 'cr' ? 'Başlık, numara (ör. T-001) veya ticket no ara…' : 'Başlık veya numara ara (ör. P-0001)…'}">
     ${fixed ? '' : `<select id="ftur"><option value="">Tür: Tümü</option>${opts(Object.fromEntries(scope.map((k) => [k, TYPES[k]])), f.tur)}</select>`}
     <select id="fdurum"><option value="">Durum: Tümü</option><option value="acik" ${f.durum === 'acik' ? 'selected' : ''}>Açık olanlar</option>${opts(STATUS, f.durum)}</select>
+    ${fixed ? (() => { const ps = [...new Set(scoped.map((w) => w.parent_id).filter(Boolean))].map(itemById).filter(Boolean).sort((a, b) => rc(a).localeCompare(rc(b), 'tr', { numeric: true })); return ps.length ? `<select id="fprj"><option value="">Proje: Tümü</option><option value="-" ${f.proje === '-' ? 'selected' : ''}>Projeye bağlı olmayanlar</option>${ps.map((p) => `<option value="${p.id}" ${f.proje === p.id ? 'selected' : ''}>${esc(rc(p))} · ${esc(p.title)}</option>`).join('')}</select>` : ''; })() : ''}
     <select id="fsor"><option value="">Sorumlu: Tümü</option>${owners.map((id) => `<option value="${id}">${esc(pname(id))}</option>`).join('')}</select>
     ${S.companies.length > 1 ? `<select id="fsir"><option value="">Şirket: Tümü</option>${S.companies.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select>` : ''}
     <span class="sp"></span>
@@ -668,6 +671,7 @@ async function viewList(main, q) {
     (!f.durum || (f.durum === 'acik' ? OPEN(w) : w.status === f.durum)) &&
     (!f.sorumlu || w.owner_id === f.sorumlu) &&
     (!f.sirket || w.company_id === f.sirket) &&
+    (!f.proje || (f.proje === '-' ? !w.parent_id : w.parent_id === f.proje)) &&
     (!f.q || w.title.toLocaleLowerCase('tr-TR').includes(f.q.toLocaleLowerCase('tr-TR')) || rc(w).toLowerCase().includes(f.q.toLowerCase()) || (S.crByItem?.[w.id]?.ticket_no || '').toLocaleLowerCase('tr-TR').includes(f.q.toLocaleLowerCase('tr-TR'))));
   const quick = { '': () => true, benim: (w) => w.owner_id === S.me.id || (w.work_assignees || []).some((a) => a.user_id === S.me.id), tikali: (w) => w.is_blocked && OPEN(w), geciken: isLate };
   let shown = [];
@@ -685,13 +689,14 @@ async function viewList(main, q) {
   $('#fdurum').onchange = (e) => { f.durum = e.target.value; draw(); };
   $('#fsor').onchange = (e) => { f.sorumlu = e.target.value; draw(); };
   $('#fsir') && ($('#fsir').onchange = (e) => { f.sirket = e.target.value; draw(); });
+  $('#fprj') && ($('#fprj').onchange = (e) => { f.proje = e.target.value; draw(); });
   $('#csv').onclick = () => exportCsv(shown, title);
   $('#bulk').onclick = () => bulkAlloc();
   draw();
 }
 
 function exportCsv(rows, title) {
-  const cols = [['No', (w) => rc(w)], ['Başlık', (w) => w.title], ['Tür', (w) => TYPES[w.item_type]], ['Durum', (w) => STATUS[w.status]], ['Öncelik', (w) => PRIO[w.priority]], ['Sorumlu', (w) => pname(w.owner_id)], ['Tıkalı', (w) => (w.is_blocked ? 'Evet' : 'Hayır')], ['Kimi Bekliyoruz', (w) => WAIT[w.waiting_on]], ['Tıkanma Nedeni', (w) => w.blocker_note], ['Sıradaki Adım', (w) => w.next_action], ['Sıradaki Adım Tarihi', (w) => fD(w.next_action_date)], ['Başlangıç', (w) => fD(w.start_date)], ['Bitiş', (w) => fD(w.due_date)], ['Gecikti', (w) => (isLate(w) ? 'Evet' : 'Hayır')], ['Oluşturulma', (w) => fDT(w.created_at)], ['Son Güncelleme', (w) => fDT(w.last_update_at)]];
+  const cols = [['No', (w) => rc(w)], ['Başlık', (w) => w.title], ['Tür', (w) => TYPES[w.item_type]], ['Bağlı Proje', (w) => { const p = w.parent_id && itemById(w.parent_id); return p ? `${rc(p)} · ${p.title}` : ''; }], ['Durum', (w) => STATUS[w.status]], ['Öncelik', (w) => PRIO[w.priority]], ['Sorumlu', (w) => pname(w.owner_id)], ['Tıkalı', (w) => (w.is_blocked ? 'Evet' : 'Hayır')], ['Kimi Bekliyoruz', (w) => WAIT[w.waiting_on]], ['Tıkanma Nedeni', (w) => w.blocker_note], ['Sıradaki Adım', (w) => w.next_action], ['Sıradaki Adım Tarihi', (w) => fD(w.next_action_date)], ['Başlangıç', (w) => fD(w.start_date)], ['Bitiş', (w) => fD(w.due_date)], ['Gecikti', (w) => (isLate(w) ? 'Evet' : 'Hayır')], ['Oluşturulma', (w) => fDT(w.created_at)], ['Son Güncelleme', (w) => fDT(w.last_update_at)]];
   const q = (v) => '"' + String(v ?? '').replace(/"/g, '""') + '"';
   const csv = '﻿' + [cols.map((c) => q(c[0])).join(';'), ...rows.map((w) => cols.map((c) => q(c[1](w))).join(';'))].join('\r\n');
   const a = document.createElement('a');

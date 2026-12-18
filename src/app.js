@@ -2184,8 +2184,9 @@ const CCAT = { donanim: 'Donanım', kira: 'Donanım kiralama', lisans: 'Lisans',
 const CPH = { planlanan: 'Planlanan', gerceklesen: 'Gerçekleşen', yillik: 'Yıllık bakım' };
 const ASRC = { ozel: 'Özel dağılım', urun: 'Ürünün dağılımı', kayit: 'Kayıt dağılımı' };
 async function loadCC() {
-  const [a, b, m, d] = await Promise.all([sb.from('cost_centers').select('*').order('code'), sb.from('cost_projects').select('*').order('code'), sb.from('cost_center_projects').select('cost_center_id,project_id'), sb.from('cost_center_dist').select('sender_id,receiver_id,weight')]);
+  const [a, b, m, d, dg] = await Promise.all([sb.from('cost_centers').select('*').order('code'), sb.from('cost_projects').select('*').order('code'), sb.from('cost_center_projects').select('cost_center_id,project_id'), sb.from('cost_center_dist').select('sender_id,receiver_id,weight,src'), sb.from('cost_center_dist_group').select('sender_id,grp_type,grp_code')]);
   S.ccDist = d && !d.error ? d.data || [] : [];
+  S.ccDistGrp = dg && !dg.error ? dg.data || [] : [];
   S.ccs = a.error ? [] : a.data || []; S.ccReady = !a.error;
   S.cps = b.error ? [] : b.data || [];
   S.ccMap = {}; S.cpMap = {}; (m.data || []).forEach((x) => { (S.ccMap[x.cost_center_id] ||= []).push(x.project_id); (S.cpMap[x.project_id] ||= []).push(x.cost_center_id); });
@@ -2390,7 +2391,8 @@ function ccForm(c = {}, after) {
   $('#ccadd', f).onchange = (e) => { if (e.target.value) { links.push(e.target.value); drawLinks(); } };
   drawLinks();
   // ---- sanal merkez dağıtım anahtarı
-  let dist = ed ? ccDistOf(c.id).map((d) => ({ receiver_id: d.receiver_id, weight: Number(d.weight) })) : [];
+  let dist = ed ? ccDistOf(c.id).map((d) => ({ receiver_id: d.receiver_id, weight: Number(d.weight), src: d.src || 'elle' })) : [];
+  let groups = ed ? (S.ccDistGrp || []).filter((g) => g.sender_id === c.id).map((g) => ({ t: g.grp_type, c: g.grp_code })) : [];
   let basis = c.dist_basis || 'yuzde', vgt = 'fc';
   const VGRP = { fc: ['Mali Merkez', 'fin_center_code', 'fin_center_name'], pc: ['Kâr Merkezi', 'profit_center_code', 'profit_center_name'], uc: ['Ana Çatı', 'umbrella_code', 'umbrella_name'] };
   const vgOpts = () => { const [, k, n] = VGRP[vgt]; const g = {}; (S.ccs || []).filter((x) => x.id !== c.id && !x.is_virtual && x.is_active !== false && x[k]).forEach((x) => { (g[x[k]] ||= { n: x[n] || '', c: 0 }).c++; }); return Object.keys(g).sort((a, b) => a.localeCompare(b, 'tr', { numeric: true })).map((code) => `<option value="${esc(code)}">${esc(code)} · ${esc(g[code].n)} (${g[code].c} masraf yeri)</option>`).join(''); };
@@ -2408,7 +2410,9 @@ function ccForm(c = {}, after) {
     box.innerHTML = `<div class="vrow"><label>Dağıtım esası</label><select id="vbas">${opts(DBASIS, basis)}</select>
         ${basis === 'kisi' ? `<button type="button" class="btn sm o" id="vhc">${ico('users')}IT kişi listesinden getir</button>` : ''}<button type="button" class="btn sm o" id="veq">Eşit dağıt</button></div>
       <div class="vrow vgrp"><label>Toplu ekle</label><select id="vgt">${Object.entries(VGRP).map(([k, v]) => `<option value="${k}" ${k === vgt ? 'selected' : ''}>${v[0]}</option>`).join('')}</select>
-        <select id="vgv"><option value="">Seçin…</option>${vgOpts()}</select><button type="button" class="btn sm" id="vga">${ico('plus')}Bağlı masraf yerlerini ekle</button></div>
+        <select id="vgv"><option value="">Seçin…</option>${vgOpts()}</select><button type="button" class="btn sm" id="vga">${ico('plus')}Bağlı masraf yerlerini ekle</button>
+        <label class="chk vlive"><input type="checkbox" id="vglive" checked>Canlı bağlantı: bu gruba sonradan eklenen masraf yerleri de otomatik alıcı olsun</label></div>
+      ${groups.length ? `<div class="vgl">${groups.map((g, i) => { const [l, k, n] = VGRP[g.t]; const nm = (S.ccs || []).find((x) => x[k] === g.c)?.[n] || ''; const cnt = (S.ccs || []).filter((x) => x[k] === g.c && x.id !== c.id && !x.is_virtual && x.is_active !== false).length; return `<span class="chip" title="Bu gruba eklenen/çıkarılan masraf yerleri alıcı listesine otomatik yansır">${ico('right')}${l}: <b>${esc(g.c)}</b> ${esc(nm)} · ${cnt} masraf yeri<a data-gdel="${i}" title="Canlı bağlantıyı kaldır (mevcut alıcılar listede kalır)">${ico('x')}</a></span>`; }).join('')}</div>` : ''}
       <table class="ctab vtab"><thead><tr><th>Alıcı masraf yeri</th><th class="r">${DBASIS[basis]}</th><th class="r">Pay</th><th></th></tr></thead><tbody>
       ${dist.map((d, i) => `<tr><td><select data-rv="${i}"><option value="">Seçin…</option>${ccOpt(d.receiver_id)}</select></td><td class="r"><input type="number" min="0" step="any" data-wt="${i}" value="${d.weight ?? ''}"></td><td class="r nw" data-pc="${i}"></td><td><a class="vrm" data-vrm="${i}" title="Kaldır">${ico('x')}</a></td></tr>`).join('') || '<tr><td colspan="4" class="muted">Henüz alıcı yok. Paylaşan masraf yerlerini ekleyin (ör. Ticari Operasyonlar, Afet ve İnsani Yardım).</td></tr>'}
       </tbody></table>
@@ -2418,10 +2422,14 @@ function ccForm(c = {}, after) {
     $('#vgt', f).onchange = (e) => { vgt = e.target.value; drawV(); };
     $('#vga', f).onclick = () => {
       const val = $('#vgv', f).value; if (!val) return toast(`Bir ${VGRP[vgt][0].toLocaleLowerCase('tr-TR')} seçin.`, true);
-      const add = (S.ccs || []).filter((x) => recvOk(x) && (x[VGRP[vgt][1]] || '') === val && !dist.some((d) => d.receiver_id === x.id));
-      if (!add.length) return toast('Bu gruptaki masraf yerleri zaten listede (veya eklenebilecek aktif masraf yeri yok).', true);
+      const live = $('#vglive', f).checked, linked = groups.some((g) => g.t === vgt && g.c === val);
+      if (live && !linked) groups.push({ t: vgt, c: val });
+      const mem = (S.ccs || []).filter((x) => recvOk(x) && (x[VGRP[vgt][1]] || '') === val);
+      if (live) dist.forEach((d) => { if (mem.some((x) => x.id === d.receiver_id)) d.src = 'grup'; });
+      const add = mem.filter((x) => !dist.some((d) => d.receiver_id === x.id));
+      if (!add.length) { if (live && !linked) { toast('Canlı bağlantı kuruldu; gruptaki masraf yerleri zaten listedeydi.'); return drawV(); } return toast('Bu gruptaki masraf yerleri zaten listede (veya eklenebilecek aktif masraf yeri yok).', true); }
       dist = dist.filter((d) => d.receiver_id);
-      add.forEach((x) => dist.push({ receiver_id: x.id, weight: null }));
+      add.forEach((x) => dist.push({ receiver_id: x.id, weight: null, src: live ? 'grup' : 'elle' }));
       if (basis === 'yuzde') { const n = dist.length, e = Math.floor(10000 / n) / 100; dist.forEach((d, i) => (d.weight = i === n - 1 ? Math.round((100 - e * (n - 1)) * 100) / 100 : e)); }
       else dist.forEach((d) => { if (d.weight == null) d.weight = 1; });
       toast(`${add.length} masraf yeri eklendi.${basis === 'yuzde' ? ' Oranlar eşit dağıtıldı; isterseniz değiştirin.' : basis === 'kisi' ? ' “IT kişi listesinden getir” ile kişi sayılarını doldurabilirsiniz.' : ' Her birinin ciro tutarını girin.'}`);
@@ -2430,7 +2438,11 @@ function ccForm(c = {}, after) {
     $('#veq', f).onclick = () => { if (!dist.length) return; const v = basis === 'yuzde' ? Math.round(10000 / dist.length) / 100 : 1; dist.forEach((d) => (d.weight = v)); drawV(); };
     $$('[data-rv]', f).forEach((el) => (el.onchange = () => { dist[+el.dataset.rv].receiver_id = el.value; drawV(); }));
     $$('[data-wt]', f).forEach((el) => (el.oninput = () => { dist[+el.dataset.wt].weight = el.value === '' ? null : Number(el.value); pctCells(); }));
-    $$('[data-vrm]', f).forEach((el) => (el.onclick = () => { dist.splice(+el.dataset.vrm, 1); drawV(); }));
+    $$('[data-vrm]', f).forEach((el) => (el.onclick = () => {
+      const d = dist[+el.dataset.vrm], x = d && ccById(d.receiver_id);
+      if (x && groups.some((g) => x[VGRP[g.t][1]] === g.c) && !confirm('Bu masraf yeri canlı bağlı bir grubun üyesi; kaydettiğinizde otomatik olarak geri eklenir. Çıkarmak için önce grup bağlantısını kaldırın.\n\nYine de listeden kaldırılsın mı?')) return;
+      dist.splice(+el.dataset.vrm, 1); drawV(); }));
+    $$('[data-gdel]', f).forEach((el) => (el.onclick = () => { const g = groups[+el.dataset.gdel]; groups.splice(+el.dataset.gdel, 1); dist.forEach((d) => { const x = ccById(d.receiver_id); if (x && x[VGRP[g.t][1]] === g.c && !groups.some((h) => x[VGRP[h.t][1]] === h.c)) d.src = 'elle'; }); toast('Canlı bağlantı kaldırıldı; mevcut alıcılar listede kaldı.'); drawV(); }));
     $('#vhc', f) && ($('#vhc', f).onclick = async () => {
       const { data, error } = await sb.rpc('cc_headcount'); if (error) return toast(trErr(error), true);
       if (!data || !data.length) return toast('IT faturası kişi listesinde masraf yeri bilgisi bulunamadı.', true);
@@ -2458,7 +2470,7 @@ function ccForm(c = {}, after) {
     const add = links.filter((x) => !old.includes(x)), rem = old.filter((x) => !links.includes(x));
     if (add.length) { const { error } = await sb.from('cost_center_projects').insert(add.map((pid) => ({ cost_center_id: id, project_id: pid }))); if (error) return toast(trErr(error), true); }
     if (rem.length) { const { error } = await sb.from('cost_center_projects').delete().eq('cost_center_id', id).in('project_id', rem); if (error) return toast(trErr(error), true); }
-    if (vOn || c.is_virtual) { const { error } = await sb.rpc('set_cc_dist', { p_sender: id, p_virtual: vOn, p_basis: basis, p_rows: vRows.map((d) => ({ receiver_id: d.receiver_id, weight: Number(d.weight) })) }); if (error) return toast(trErr(error), true); }
+    if (vOn || c.is_virtual) { const { error } = await sb.rpc('set_cc_dist', { p_sender: id, p_virtual: vOn, p_basis: basis, p_rows: vRows.map((d) => ({ receiver_id: d.receiver_id, weight: Number(d.weight), src: d.src === 'grup' ? 'grup' : 'elle' })), p_groups: groups }); if (error) return toast(trErr(error), true); }
     if (vOn && !vRows.length) toast('Sanal merkez kaydedildi ama alıcı yok: bedeller bu merkezde kalır.', true);
     else toast(ed ? 'Güncellendi.' : 'Masraf yeri eklendi.'); await loadCC(); close(); after && after();
   };
@@ -2569,7 +2581,7 @@ async function viewCC(main) {
     $('#ccnewt') && ($('#ccnewt').textContent = F.tab === 'my' ? 'Yeni Masraf Yeri' : 'Yeni PYI Proje');
     if (F.tab === 'my') {
       const list = S.ccs.filter((c) => acOk(c.umbrella_code) && has([c.code, c.name, c.fin_center_code, c.fin_center_name, c.profit_center_code, c.profit_center_name, c.umbrella_code, c.umbrella_name, ...ccProjects(c.id).map((p) => p.code + ' ' + p.name)].join(' ')));
-      $('#ccl').innerHTML = S.ccs.length ? `<table class="ctab cclist"><thead><tr><th>Masraf Yeri</th><th>Mali Merkez</th><th>Kâr Merkezi</th><th>Ana Çatı</th><th>Kebir</th><th>PYI Projeler</th><th class="r">Dağıtılan</th><th>Durum</th></tr></thead><tbody>${list.map((c) => { const pj = ccProjects(c.id); return `<tr data-cc="${c.id}"><td><span class="code">${esc(c.code)}</span><br><b>${esc(c.name)}</b>${c.is_virtual ? ` <span class="tag vtag" title="Ortak kullanım: bedeller alıcı masraf yerlerine dağıtılır">Sanal · ${ccDistOf(c.id).length} alıcı</span>` : ''}</td><td>${c.fin_center_code ? `<small class="muted">${esc(c.fin_center_code)}</small><br>${esc(c.fin_center_name || '')}` : '—'}</td><td>${c.profit_center_code ? `<small class="muted">${esc(c.profit_center_code)}</small><br>${esc(c.profit_center_name || '')}` : '—'}</td><td>${c.umbrella_code ? `<small class="muted">${esc(c.umbrella_code)}</small><br>${esc(c.umbrella_name || '')}` : '<span class="muted">—</span>'}</td><td>${esc(c.gl_account || '—')}</td><td>${pj.length ? `${pj.slice(0, 2).map((p) => `<span class="pyi" title="${esc(p.name)}">${esc(p.code)}</span>`).join(' ')}${pj.length > 2 ? ` <small class="muted">+${pj.length - 2}</small>` : ''}` : '<span class="muted">—</span>'}</td><td class="r nw">${c.is_virtual && distOn() ? `${mny(amt((r) => r.dist_from_cc_id === c.id))}<br><small class="muted">alıcılara dağıtıldı</small>` : mny(amt((r) => r.cost_center_id === c.id))}${used[c.id] ? `<br><small class="muted">${used[c.id]} dağılım</small>` : ''}</td><td>${c.is_active ? '<span class="tag t-tamamlandi">Aktif</span>' : '<span class="tag t-iptal">Pasif</span>'}</td></tr>`; }).join('') || '<tr><td colspan="8" class="muted" style="padding:14px">Aramaya uyan masraf yeri yok.</td></tr>'}</tbody></table>`
+      $('#ccl').innerHTML = S.ccs.length ? `<table class="ctab cclist"><thead><tr><th>Masraf Yeri</th><th>Mali Merkez</th><th>Kâr Merkezi</th><th>Ana Çatı</th><th>Kebir</th><th>PYI Projeler</th><th class="r">Dağıtılan</th><th>Durum</th></tr></thead><tbody>${list.map((c) => { const pj = ccProjects(c.id); return `<tr data-cc="${c.id}"><td><span class="code">${esc(c.code)}</span><br><b>${esc(c.name)}</b>${c.is_virtual ? ` <span class="tag vtag" title="Ortak kullanım: bedeller alıcı masraf yerlerine dağıtılır">Sanal · ${ccDistOf(c.id).length} alıcı${(S.ccDistGrp || []).some((g) => g.sender_id === c.id) ? ' · canlı grup' : ''}</span>` : ''}</td><td>${c.fin_center_code ? `<small class="muted">${esc(c.fin_center_code)}</small><br>${esc(c.fin_center_name || '')}` : '—'}</td><td>${c.profit_center_code ? `<small class="muted">${esc(c.profit_center_code)}</small><br>${esc(c.profit_center_name || '')}` : '—'}</td><td>${c.umbrella_code ? `<small class="muted">${esc(c.umbrella_code)}</small><br>${esc(c.umbrella_name || '')}` : '<span class="muted">—</span>'}</td><td>${esc(c.gl_account || '—')}</td><td>${pj.length ? `${pj.slice(0, 2).map((p) => `<span class="pyi" title="${esc(p.name)}">${esc(p.code)}</span>`).join(' ')}${pj.length > 2 ? ` <small class="muted">+${pj.length - 2}</small>` : ''}` : '<span class="muted">—</span>'}</td><td class="r nw">${c.is_virtual && distOn() ? `${mny(amt((r) => r.dist_from_cc_id === c.id))}<br><small class="muted">alıcılara dağıtıldı</small>` : mny(amt((r) => r.cost_center_id === c.id))}${used[c.id] ? `<br><small class="muted">${used[c.id]} dağılım</small>` : ''}</td><td>${c.is_active ? '<span class="tag t-tamamlandi">Aktif</span>' : '<span class="tag t-iptal">Pasif</span>'}</td></tr>`; }).join('') || '<tr><td colspan="8" class="muted" style="padding:14px">Aramaya uyan masraf yeri yok.</td></tr>'}</tbody></table>`
         : `<div class="empty">Henüz masraf yeri yok.${isManager() ? ' “Excel’den Yapıştır” ile listenizi yükleyebilirsiniz.' : ''}</div>`;
       $$('#ccl tr[data-cc]').forEach((tr) => (tr.onclick = () => ccForm(ccById(tr.dataset.cc), () => viewCC(main))));
     } else {

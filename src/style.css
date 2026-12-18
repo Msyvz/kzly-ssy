@@ -898,3 +898,6 @@ html[data-theme=dark] #rtip{background:#2A3050}
 .rtrules td{vertical-align:top}
 
 .vgrp{padding:8px 10px;border-radius:8px;background:rgba(124,92,255,.06)}.vgrp #vgv{flex:1;min-width:180px}
+
+.vlive{flex-basis:100%;font-weight:500;font-size:12.5px}
+.vgl{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}.vgl .chip{background:rgba(124,92,255,.1);border-color:rgba(124,92,255,.3)}

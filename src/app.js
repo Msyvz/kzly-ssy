@@ -2391,7 +2391,9 @@ function ccForm(c = {}, after) {
   drawLinks();
   // ---- sanal merkez dağıtım anahtarı
   let dist = ed ? ccDistOf(c.id).map((d) => ({ receiver_id: d.receiver_id, weight: Number(d.weight) })) : [];
-  let basis = c.dist_basis || 'yuzde';
+  let basis = c.dist_basis || 'yuzde', vgt = 'fc';
+  const VGRP = { fc: ['Mali Merkez', 'fin_center_code', 'fin_center_name'], pc: ['Kâr Merkezi', 'profit_center_code', 'profit_center_name'], uc: ['Ana Çatı', 'umbrella_code', 'umbrella_name'] };
+  const vgOpts = () => { const [, k, n] = VGRP[vgt]; const g = {}; (S.ccs || []).filter((x) => x.id !== c.id && !x.is_virtual && x.is_active !== false && x[k]).forEach((x) => { (g[x[k]] ||= { n: x[n] || '', c: 0 }).c++; }); return Object.keys(g).sort((a, b) => a.localeCompare(b, 'tr', { numeric: true })).map((code) => `<option value="${esc(code)}">${esc(code)} · ${esc(g[code].n)} (${g[code].c} masraf yeri)</option>`).join(''); };
   const recvOk = (x) => x.id !== c.id && !x.is_virtual && x.is_active !== false;
   const pctCells = () => {
     const tot = dist.reduce((a, d) => a + (Number(d.weight) > 0 ? Number(d.weight) : 0), 0);
@@ -2405,12 +2407,26 @@ function ccForm(c = {}, after) {
     const ccOpt = (sel) => (S.ccs || []).filter((x) => recvOk(x) && (x.id === sel || !dist.some((d) => d.receiver_id === x.id))).map((x) => `<option value="${x.id}" ${x.id === sel ? 'selected' : ''}>${esc(ccName(x))}</option>`).join('');
     box.innerHTML = `<div class="vrow"><label>Dağıtım esası</label><select id="vbas">${opts(DBASIS, basis)}</select>
         ${basis === 'kisi' ? `<button type="button" class="btn sm o" id="vhc">${ico('users')}IT kişi listesinden getir</button>` : ''}<button type="button" class="btn sm o" id="veq">Eşit dağıt</button></div>
+      <div class="vrow vgrp"><label>Toplu ekle</label><select id="vgt">${Object.entries(VGRP).map(([k, v]) => `<option value="${k}" ${k === vgt ? 'selected' : ''}>${v[0]}</option>`).join('')}</select>
+        <select id="vgv"><option value="">Seçin…</option>${vgOpts()}</select><button type="button" class="btn sm" id="vga">${ico('plus')}Bağlı masraf yerlerini ekle</button></div>
       <table class="ctab vtab"><thead><tr><th>Alıcı masraf yeri</th><th class="r">${DBASIS[basis]}</th><th class="r">Pay</th><th></th></tr></thead><tbody>
       ${dist.map((d, i) => `<tr><td><select data-rv="${i}"><option value="">Seçin…</option>${ccOpt(d.receiver_id)}</select></td><td class="r"><input type="number" min="0" step="any" data-wt="${i}" value="${d.weight ?? ''}"></td><td class="r nw" data-pc="${i}"></td><td><a class="vrm" data-vrm="${i}" title="Kaldır">${ico('x')}</a></td></tr>`).join('') || '<tr><td colspan="4" class="muted">Henüz alıcı yok. Paylaşan masraf yerlerini ekleyin (ör. Ticari Operasyonlar, Afet ve İnsani Yardım).</td></tr>'}
       </tbody></table>
       <div class="vrow"><button type="button" class="btn sm o" id="vadd">${ico('plus')}Alıcı ekle</button><span class="sp"></span><small class="muted" id="vtot"></small></div>`;
     $('#vbas', f).onchange = (e) => { basis = e.target.value; drawV(); };
     $('#vadd', f).onclick = () => { dist.push({ receiver_id: '', weight: basis === 'yuzde' ? null : 1 }); drawV(); };
+    $('#vgt', f).onchange = (e) => { vgt = e.target.value; drawV(); };
+    $('#vga', f).onclick = () => {
+      const val = $('#vgv', f).value; if (!val) return toast(`Bir ${VGRP[vgt][0].toLocaleLowerCase('tr-TR')} seçin.`, true);
+      const add = (S.ccs || []).filter((x) => recvOk(x) && (x[VGRP[vgt][1]] || '') === val && !dist.some((d) => d.receiver_id === x.id));
+      if (!add.length) return toast('Bu gruptaki masraf yerleri zaten listede (veya eklenebilecek aktif masraf yeri yok).', true);
+      dist = dist.filter((d) => d.receiver_id);
+      add.forEach((x) => dist.push({ receiver_id: x.id, weight: null }));
+      if (basis === 'yuzde') { const n = dist.length, e = Math.floor(10000 / n) / 100; dist.forEach((d, i) => (d.weight = i === n - 1 ? Math.round((100 - e * (n - 1)) * 100) / 100 : e)); }
+      else dist.forEach((d) => { if (d.weight == null) d.weight = 1; });
+      toast(`${add.length} masraf yeri eklendi.${basis === 'yuzde' ? ' Oranlar eşit dağıtıldı; isterseniz değiştirin.' : basis === 'kisi' ? ' “IT kişi listesinden getir” ile kişi sayılarını doldurabilirsiniz.' : ' Her birinin ciro tutarını girin.'}`);
+      drawV();
+    };
     $('#veq', f).onclick = () => { if (!dist.length) return; const v = basis === 'yuzde' ? Math.round(10000 / dist.length) / 100 : 1; dist.forEach((d) => (d.weight = v)); drawV(); };
     $$('[data-rv]', f).forEach((el) => (el.onchange = () => { dist[+el.dataset.rv].receiver_id = el.value; drawV(); }));
     $$('[data-wt]', f).forEach((el) => (el.oninput = () => { dist[+el.dataset.wt].weight = el.value === '' ? null : Number(el.value); pctCells(); }));

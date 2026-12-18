@@ -896,3 +896,5 @@ html[data-theme=dark] #rtip{background:#2A3050}
 
 .rtprev{font-size:12.5px;padding:6px 10px;border-radius:8px;background:rgba(124,92,255,.07)}
 .rtrules td{vertical-align:top}
+
+.vgrp{padding:8px 10px;border-radius:8px;background:rgba(124,92,255,.06)}.vgrp #vgv{flex:1;min-width:180px}

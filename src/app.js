@@ -2210,14 +2210,14 @@ const DIMS = {
 };
 const ccOptions = (sel, keep) => {
   const g = {}; (S.ccs || []).filter((c) => c.is_active || c.id === keep).forEach((c) => (g[c.umbrella_name || c.fin_center_name || 'Diğer'] ||= []).push(c));
-  return Object.keys(g).sort((a, b) => a.localeCompare(b, 'tr')).map((k) => `<optgroup label="${esc(k)}">${g[k].map((c) => `<option value="${c.id}" ${c.id === sel ? 'selected' : ''}>${esc(ccName(c))}${c.is_active ? '' : ' (pasif)'}</option>`).join('')}</optgroup>`).join('');
+  return Object.keys(g).sort((a, b) => a.localeCompare(b, 'tr')).map((k) => `<optgroup label="${esc(k)}">${g[k].map((c) => `<option value="${c.id}" ${c.id === sel ? 'selected' : ''}>${esc(ccName(c))}${c.is_virtual ? ' (Sanal)' : ''}${c.is_active ? '' : ' (pasif)'}</option>`).join('')}</optgroup>`).join('');
 };
 const allocTxt = (r, short) => { const c = ccById(r.cost_center_id); const a = short ? esc(c?.code || '?') : esc(ccL(r.cost_center_id)); const pj = cpById(r.cost_project_id); return a + (pj ? ` / ${esc(short ? pj.code : cpL(pj.id))}` : ''); };
 const subtreeIds = (id) => { const out = [id]; for (let i = 0; i < out.length; i++) (S.items || []).filter((x) => x.parent_id === out[i]).forEach((x) => out.push(x.id)); return out; };
 const rootOf = (id) => { let w = itemById(id), n = 0; while (w && w.parent_id && itemById(w.parent_id) && n++ < 20) w = itemById(w.parent_id); return w; };
 // Sanal masraf merkezleri: 'dist' = dağıtım sonrası (alıcılarda), 'raw' = dağıtım öncesi (sanal merkezde)
 const distOn = () => localStorage.getItem('ssy_dist') !== '0';
-const itfAllocT = () => (distOn() ? 'itf_alloc_dist' : 'itf_alloc');
+const itfAllocT = () => (distOn() ? 'itf_alloc_dist' : 'itf_alloc_routed');
 const DBASIS = { yuzde: 'Yüzde (%)', ciro: 'Ciro (TL)', kisi: 'Kişi sayısı' };
 const DBASIS_S = { yuzde: '%', ciro: 'TL ciro', kisi: 'kişi' };
 const ccDistOf = (id) => (S.ccDist || []).filter((d) => d.sender_id === id);
@@ -3494,7 +3494,7 @@ const REP_FN = {
 };
 
 // ---------------------------------------------------------------- IT FATURA KONTROLÜ (ITaaS)
-const ITF_TABS = { ozet: ['chart', 'Özet', 'Dönem Özeti'], kontrol: ['shield', 'Kontroller'], aylik: ['clock', 'Aylık', 'Aylık Karşılaştırma'], fiyat: ['money', 'Fiyatlar', 'Birim Fiyatlar'], dagilim: ['folder', 'Dağılım', 'Masraf Yeri Dağılımı'], bilet: ['cr', 'Biletler', 'İş Gücü ve 3. Parti Biletleri'], butce: ['chart', 'Bütçe', 'Bütçe Tahmini'], hizmet: ['gear', 'Katalog', 'Hizmet Kataloğu'] };
+const ITF_TABS = { ozet: ['chart', 'Özet', 'Dönem Özeti'], kontrol: ['shield', 'Kontroller'], aylik: ['clock', 'Aylık', 'Aylık Karşılaştırma'], fiyat: ['money', 'Fiyatlar', 'Birim Fiyatlar'], dagilim: ['folder', 'Dağılım', 'Masraf Yeri Dağılımı'], yonlendir: ['right', 'Yönlendirme', 'Yönlendirme Kuralları (otomatik dağılım sonrası)'], bilet: ['cr', 'Biletler', 'İş Gücü ve 3. Parti Biletleri'], butce: ['chart', 'Bütçe', 'Bütçe Tahmini'], hizmet: ['gear', 'Katalog', 'Hizmet Kataloğu'] };
 const ITF_BASIS = { kisi: 'Kullanıcı listesi', calisan: 'Çalışan listesi (HR)', cihaz: 'Kullanıcı cihazı listesi', kira: 'Kiralık cihaz listesi', isgucu: 'İş gücü biletleri', ucuncu: '3. parti biletleri', dogrudan: 'Doğrudan (masraf yeri seçilir)', diger: 'Diğer (masraf yeri seçilir)' };
 const ITF_LISTS = { AD: 'Kullanıcı Hizmetleri (AD)', FI: 'FI', MM: 'MM', EWM: 'EWM', PM: 'PM', RE: 'RE', SD: 'SD', TM: 'TM', HR: 'HR (çalışan)', GIS: 'GIS', KYS: 'KYS (Sözleşme Takip)', EIS: 'EIS (Entegre İletişim)', CIHAZ: 'Kullanıcı cihazları', KIRA: 'Kiralık cihazlar' };
 const ITF_MOD = ['EIS', 'GIS', 'KYS', 'PM', 'SD', 'TM', 'MM', 'FI', 'HR', 'RE', 'EWM'];
@@ -4049,6 +4049,55 @@ const ITF_FN = {
     ctx.xls = () => csvDl(`IT Fatura Biletler ${perL(per.period)}`, [['Tür', (t) => (t.kind === 'isgucu' ? 'İş gücü' : '3. parti')], ['Talep No', (t) => t.ticket_no || ''], ['Konu', (t) => t.title || ''], ['Tedarikçi', (t) => t.supplier || ''], ['Miktar', (t) => numTR(t.qty)], ['Birim Fiyat', (t) => numTR(t.unit_price)], ['Tutar', (t) => numTR(t.amount)], ['Kayıt', (t) => { const w = itemById(t.work_item_id); return w ? rc(w) : ''; }], ['Masraf Yeri', (t) => (t.cost_center_id ? ccL(t.cost_center_id) : '')]], T);
   },
 
+  async yonlendir(box, { per, ctx, draw }) {
+    if (!S.itfSvc) await itfServices();
+    const [rules, auto, routed, dist] = await Promise.all([
+      sb.from('itf_route').select('*').order('created_at').then((r) => { if (r.error) throw r.error; return r.data || []; }),
+      itfAll('itf_alloc', '*', (q) => q.eq('period_id', per.id)),
+      itfAll('itf_alloc_routed', '*', (q) => q.eq('period_id', per.id)),
+      itfAll('itf_alloc_dist', '*', (q) => q.eq('period_id', per.id)),
+    ]);
+    const svcL = (id) => (id ? S.itfSvcMap?.[id]?.name || 'Hizmet' : 'Tüm hizmetler');
+    const fromL = (id) => (id ? esc(ccL(id)) : '<span class="muted">Tüm masraf yerleri (dağıtılamayan dahil)</span>');
+    const toL = (id) => `${esc(ccL(id))}${ccById(id)?.is_virtual ? ` <span class="tag vtag">Sanal · ${ccDistOf(id).length} alıcı</span>` : ''}`;
+    const byRule = {}; routed.forEach((r) => { if (r.route_id) byRule[r.route_id] = (byRule[r.route_id] || 0) + Number(r.amount); });
+    const tot = auto.reduce((a, r) => a + Number(r.amount), 0), rt = Object.values(byRule).reduce((a, b) => a + b, 0);
+    const vd = dist.filter((r) => r.dist_from_cc_id).reduce((a, r) => a + Number(r.amount), 0);
+    const und = routed.filter((r) => !r.cost_center_id).reduce((a, r) => a + Number(r.amount), 0);
+    const svcIds = [...new Set(auto.map((r) => r.service_id))];
+    const svcs = (S.itfSvc || []).filter((x) => svcIds.includes(x.id));
+    const fromCcs = [...new Set(auto.filter((r) => r.cost_center_id).map((r) => r.cost_center_id))].map(ccById).filter(Boolean).sort((a, b) => a.code.localeCompare(b.code));
+    const prev = (f) => auto.filter((r) => !r.linked && (!f.service_id || r.service_id === f.service_id) && (!f.from_cc_id || r.cost_center_id === f.from_cc_id)).reduce((a, r) => a + Number(r.amount), 0);
+    const list = rules.filter((r) => !r.period_id || r.period_id === per.id);
+    box.innerHTML = `<div class="kpis">${repKpi('b', 'money', 'Otomatik Dağılım', moneyK(tot), '<span class="muted" style="font-size:11.5px">kişi listeleri ve seçimlere göre</span>')}${repKpi('y', 'right', 'Yönlendirilen', moneyK(rt), `<span class="muted" style="font-size:11.5px">${list.length} kural</span>`)}${repKpi('g', 'users', 'Sanal Merkezden Dağıtılan', moneyK(vd), '<span class="muted" style="font-size:11.5px">alıcı masraf yerlerine</span>')}${repKpi(und > 0.5 ? 'r' : 'g', 'warn', 'Hâlâ Dağıtılamayan', moneyK(und), '')}</div>
+      <div class="rgrid" style="margin-top:14px">
+      ${repSec('Yeni Yönlendirme Kuralı', `<p class="muted" style="margin:0 0 10px;font-size:12.5px">Otomatik dağılım yapıldıktan sonra, seçtiğiniz hizmetin ve/veya masraf yerinin payını başka bir masraf yerine aktarır. Hedef <b>sanal</b> bir merkezse tutar, o merkezin dağıtım anahtarına göre alıcılara dağıtılır. Fatura yeniden yüklense de kurallar korunur.</p>
+        <form id="rtf" class="grid2">
+          <div class="fld"><label>Geçerlilik</label><select name="scope"><option value="per">Sadece ${esc(perL(per.period))}</option><option value="all">Tüm dönemler (sonraki faturalar dahil)</option></select></div>
+          <div class="fld"><label>Hizmet</label><select name="service_id"><option value="">Tüm hizmetler</option>${svcs.map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select></div>
+          <div class="fld"><label>Kaynak masraf yeri <small class="muted">(otomatik dağılımda payı olan)</small></label><select name="from_cc_id"><option value="">Tüm masraf yerleri (dağıtılamayan dahil)</option>${fromCcs.map((c) => `<option value="${c.id}">${esc(ccName(c))}</option>`).join('')}</select></div>
+          <div class="fld"><label>Hedef masraf yeri *</label><select name="to_cc_id" required><option value="">Seçin…</option>${ccOptions(null)}</select></div>
+          <div class="fld full"><label>Not</label><input name="note" placeholder="Ör. Ortak depo terminal lisansları ticari/afet arasında paylaşılıyor"></div>
+          <div class="fld full rtprev muted" id="rtp"></div>
+          <div class="form-actions full" style="margin-top:0"><span class="sp"></span><button class="btn" type="submit">${ico('plus')}Kuralı Ekle</button></div>
+        </form>`, { icon: 'right', cls: 'wide' })}
+      ${repSec(`Yönlendirme Kuralları <span class="cnt">${list.length}</span>`, list.length ? `<div class="tw"><table class="rtab rtrules"><thead><tr><th>Geçerlilik</th><th>Hizmet</th><th>Kaynak</th><th>Hedef</th><th class="r">Bu dönemde aktarılan</th><th>Not</th><th></th></tr></thead><tbody>${list.map((r) => `<tr><td class="nw">${r.period_id ? esc(perL(per.period)) : '<b>Tüm dönemler</b>'}</td><td>${esc(svcL(r.service_id))}</td><td>${fromL(r.from_cc_id)}</td><td>${toL(r.to_cc_id)}</td><td class="r nw">${byRule[r.id] ? money(Math.round(byRule[r.id])) : '<span class="muted" title="Bu dönemde eşleşen tutar yok ya da daha özel bir kural geçerli">—</span>'}</td><td><small>${esc(r.note || '')}</small></td><td><a class="vrm" data-rdel="${r.id}" title="Kuralı sil">${ico('x')}</a></td></tr>`).join('')}</tbody></table></div><p class="muted" style="font-size:12px;margin:8px 2px 0">Aynı tutara birden fazla kural uyarsa en özel olan geçerlidir: dönem kuralı › tüm dönemler; hizmet + masraf yeri › yalnız hizmet › yalnız masraf yeri. Kayda bağlı biletler kaydın dağılımını izler, yönlendirilmez.</p>` : '<div class="empty" style="padding:14px">Henüz kural yok. Otomatik dağılım olduğu gibi raporlanıyor.</div>', { icon: 'list', cls: 'wide' })}
+      </div>`;
+    const f = $('#rtf', box);
+    const upd = () => { const v = { service_id: f.service_id.value, from_cc_id: f.from_cc_id.value }; $('#rtp', box).innerHTML = v.service_id || v.from_cc_id ? `Bu kural ${esc(perL(per.period))} döneminde yaklaşık <b>${money(Math.round(prev(v)))}</b> tutarı etkiler.` : 'Hizmet ya da kaynak masraf yerinden en az birini seçin.'; };
+    f.service_id.onchange = upd; f.from_cc_id.onchange = upd; upd();
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      const v = { period_id: f.scope.value === 'per' ? per.id : null, service_id: f.service_id.value || null, from_cc_id: f.from_cc_id.value || null, to_cc_id: f.to_cc_id.value || null, note: f.note.value.trim() || null };
+      if (!v.service_id && !v.from_cc_id) return toast('Hizmet ya da kaynak masraf yerinden en az birini seçin.', true);
+      if (!v.to_cc_id) return toast('Hedef masraf yerini seçin.', true);
+      if (v.to_cc_id === v.from_cc_id) return toast('Kaynak ve hedef aynı olamaz.', true);
+      const { error } = await sb.from('itf_route').insert(v); if (error) return toast(trErr(error), true);
+      itfCache.clear(); toast('Kural eklendi; dağılım güncellendi.'); draw();
+    };
+    $$('[data-rdel]', box).forEach((a) => (a.onclick = async () => { if (!confirm('Bu yönlendirme kuralı silinsin mi? Tutar otomatik dağılımdaki yerine döner.')) return; const { error } = await sb.from('itf_route').delete().eq('id', a.dataset.rdel); if (error) return toast(trErr(error), true); itfCache.clear(); toast('Kural silindi.'); draw(); }));
+    ctx.xls = () => csvDl(`IT Fatura Yonlendirme ${perL(per.period)}`, [['Hizmet', (r) => svcL(r.service_id)], ['Otomatik Masraf Yeri', (r) => (r.routed_from_cc_id ? ccById(r.routed_from_cc_id)?.code : '') || 'TANIMSIZ'], ['Yönlendirilen Masraf Yeri', (r) => ccById(r.cost_center_id)?.code || ''], ['Yönlendirilen Tanımı', (r) => ccById(r.cost_center_id)?.name || ''], ['Sanal', (r) => (ccById(r.cost_center_id)?.is_virtual ? 'Evet' : '')], ['Tutar (TL)', (r) => numTR(r.amount)]], routed.filter((r) => r.route_id));
+  },
   async butce(box, { pers, ctx, draw }) {
     const st = { y: String(new Date().getFullYear() + (new Date().getMonth() >= 8 ? 1 : 0)), n: 3, inc: 0, dim: 'my', ...JSON.parse(sessionStorage.getItem('ssy_itfb') || '{}') };
     const base = pers.slice(0, Math.max(1, +st.n));

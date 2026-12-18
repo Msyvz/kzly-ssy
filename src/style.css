@@ -893,3 +893,6 @@ html[data-theme=dark] #rtip{background:#2A3050}
 .tag.vtag{background:rgba(124,92,255,.12);color:#7c5cff;font-size:10.5px}
 .dgrep .dgsrc{cursor:pointer}.dgin{width:100%;font-size:12.5px}.dgin td,.dgin th{padding:5px 8px}
 @media (max-width:760px){.vtab input{width:80px}}
+
+.rtprev{font-size:12.5px;padding:6px 10px;border-radius:8px;background:rgba(124,92,255,.07)}
+.rtrules td{vertical-align:top}

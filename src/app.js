@@ -4270,6 +4270,43 @@ const digestFn = async (mode) => {
 };
 const digestH = (d) => !d?.count ? '<div class="muted" style="padding:6px 0">Bugün için geciken ya da yaklaşan bir işiniz yok; bu durumda e-posta gönderilmez.</div>'
   : d.sections.map((s) => `<div class="dgs"><b>${esc(s.title)} <span class="muted">(${s.rows.length})</span></b>${s.rows.map((r) => `<a class="dgr ${r.late ? 'late' : ''}" href="${esc(r.link || '#/')}"><span>${esc(r.t)}</span>${r.s ? `<small>${esc(r.s)}</small>` : ''}</a>`).join('')}</div>`).join('');
+// ---- Veri yedekleri (yalnız yönetici)
+const fmtSize = (n) => (n >= 1048576 ? (n / 1048576).toLocaleString('tr-TR', { maximumFractionDigits: 1 }) + ' MB' : Math.max(1, Math.round(n / 1024)).toLocaleString('tr-TR') + ' KB');
+async function backupCard(box) {
+  if (!box) return;
+  const draw = async () => {
+    const [{ data: log, error }, { data: set }] = await Promise.all([sb.from('backup_log').select('*').order('created_at', { ascending: false }).limit(20), sb.rpc('backup_settings')]);
+    if (error) { box.innerHTML = `<div class="ch">${ico('shield')}Veri Yedekleri</div><div class="muted">${esc(trErr(error))}</div>`; return; }
+    const st = set || { mail: true, keep: 12 }, L = log || [], last = L.find((x) => x.status === 'ok');
+    const ago = last ? Math.floor((Date.now() - new Date(last.created_at)) / 864e5) : null;
+    box.innerHTML = `<div class="ch">${ico('shield')}Veri Yedekleri<span class="sp"></span><button class="btn sm" id="bkrun">${ico('plus')}Şimdi Yedek Al</button></div>
+      <p class="muted" style="font-size:12.5px;margin:2px 0 10px">Her <b>pazar 03:00</b>’te tüm veriler otomatik yedeklenir ve uygulamanın özel deposunda saklanır.${st.mail ? ' Yedek dosyası ayrıca yöneticilere e-posta eki olarak gönderilir.' : ''} ${last ? `Son başarılı yedek: <b>${fD(last.created_at)}</b> ${ago === 0 ? '(bugün)' : `(${ago} gün önce)`}.` : '<span class="late">Henüz başarılı yedek yok.</span>'}${ago != null && ago > 8 ? ' <span class="late">Son yedek 8 günden eski, kontrol edin.</span>' : ''}</p>
+      <div class="vrow"><label class="chk" style="font-weight:500;font-size:12.5px"><input type="checkbox" id="bkmail" ${st.mail ? 'checked' : ''}>Yedeği yöneticilere e-postayla da gönder</label><span class="sp"></span>
+        <label style="font-size:12.5px">Saklanacak yedek sayısı</label><select id="bkkeep" style="width:auto">${[4, 8, 12, 26, 52].map((n) => `<option value="${n}" ${n === Number(st.keep) ? 'selected' : ''}>${n} (${n === 52 ? '1 yıl' : n === 26 ? '6 ay' : n === 12 ? '3 ay' : n === 8 ? '2 ay' : '1 ay'})</option>`).join('')}</select></div>
+      ${L.length ? `<div class="tw"><table class="rtab"><thead><tr><th>Tarih</th><th>Tür</th><th class="r">Kayıt</th><th class="r">Boyut</th><th>E-posta</th><th></th></tr></thead><tbody>${L.map((x) => `<tr><td class="nw">${fDT(x.created_at)}</td><td>${x.kind === 'elle' ? 'Elle' : 'Otomatik'}</td>${x.status === 'ok'
+        ? `<td class="r">${Number(x.row_count || 0).toLocaleString('tr-TR')}</td><td class="r nw">${fmtSize(x.size_bytes || 0)}</td><td>${x.mailed ? '✓ Gönderildi' : x.error ? `<small class="late" title="${esc(x.error)}">Gönderilemedi</small>` : '<small class="muted">—</small>'}</td><td><a class="btn sm o" data-bkdl="${esc(x.path)}">${ico('doc')}İndir</a></td>`
+        : `<td colspan="4"><small class="late">Hata: ${esc(x.error || '')}</small></td>`}</tr>`).join('')}</tbody></table></div>` : ''}
+      <p class="muted" style="font-size:11.5px;margin-top:8px">Yedek, tüm tablolardaki kayıtları (talepler, aksiyonlar, maliyetler, masraf yerleri, sözleşmeler, IT faturaları…) ve doküman dosyalarının listesini içerir; kullanıcı şifreleri ve gizli anahtarlar yer almaz. Kişisel veri içerdiği için indirdiğiniz dosyayı güvenli bir yerde saklayın. Geri yükleme gerektiğinde bu dosya kullanılır.</p>`;
+    $('#bkrun', box).onclick = async (e) => {
+      const b = e.currentTarget; b.disabled = true; b.innerHTML = `${ico('clock')}Yedek alınıyor…`;
+      try {
+        const { data, error } = await sb.functions.invoke('backup', { body: { mode: 'run' } });
+        if (error) { let m = error.message; try { const j = await error.context.json(); m = j.error || m; } catch (x) {} throw new Error(m); }
+        toast(`Yedek alındı: ${Number(data.rows).toLocaleString('tr-TR')} kayıt, ${fmtSize(data.size)}.${data.mailed ? ' E-postayla da gönderildi.' : ''}`);
+      } catch (err) { toast('Yedek alınamadı: ' + err.message, true); }
+      draw();
+    };
+    const saveSet = async () => { const { error } = await sb.rpc('set_backup_settings', { p: { mail: $('#bkmail', box).checked, keep: Number($('#bkkeep', box).value) } }); if (error) return toast(trErr(error), true); toast('Yedek ayarı kaydedildi.'); draw(); };
+    $('#bkmail', box).onchange = saveSet; $('#bkkeep', box).onchange = saveSet;
+    $$('[data-bkdl]', box).forEach((a) => (a.onclick = async () => {
+      const { data, error } = await sb.storage.from('yedekler').createSignedUrl(a.dataset.bkdl, 120, { download: true });
+      if (error) return toast(/not.?found|Object not found/i.test(error.message) ? 'Bu yedek saklama süresi dolduğu için silinmiş.' : trErr(error), true);
+      location.href = data.signedUrl;
+    }));
+  };
+  box.innerHTML = `<div class="ch">${ico('shield')}Veri Yedekleri</div><div class="muted" style="padding:6px 0">Yükleniyor…</div>`;
+  draw();
+}
 async function digestCard(box) {
   const adm = isAdmin();
   box.innerHTML = `<div class="ch">${ico('mail')}Günlük E-posta Özeti<span class="sp"></span><span id="dgst" class="muted" style="font-size:12px">kontrol ediliyor…</span></div>
@@ -4354,8 +4391,9 @@ async function viewNotifs(main, q) {
     <div class="filters"><div class="seg"><a href="#/bildirimler" class="${f === 'tum' ? 'on' : ''}">Tümü</a><a href="#/bildirimler?f=yeni" class="${f === 'yeni' ? 'on' : ''}">Okunmamış (${nUnread()})</a></div>
     ${'Notification' in window ? (deskOn() ? '<span class="muted" style="font-size:12.5px">✓ Masaüstü bildirimleri açık</span>' : Notification.permission === 'denied' ? '<span class="muted" style="font-size:12.5px">Masaüstü bildirimleri tarayıcıda engellenmiş (adres çubuğundaki kilit simgesinden açabilirsiniz).</span>' : `<button class="btn o sm" id="nd2">${ico('bell')}Masaüstü bildirimlerini aç</button>`) : ''}</div>
     <div class="card nlist big">${L.length ? L.map(nItem).join('') : '<div class="empty">Bildirim yok.</div>'}</div>
-    <p class="muted" style="font-size:12px;margin-top:10px">Son 100 bildirim gösterilir. Tarih hatırlatmaları (yarın / bugün son gün, geciken aksiyonlar, bitişi yaklaşan kayıtlar, sözleşme fesih–yenileme tarihleri) uygulamayı açtığınızda ve açık kaldığı sürece 30 dakikada bir kontrol edilir.</p><div class="card dgcard" id="dgc" style="margin-top:16px"></div>`;
+    <p class="muted" style="font-size:12px;margin-top:10px">Son 100 bildirim gösterilir. Tarih hatırlatmaları (yarın / bugün son gün, geciken aksiyonlar, bitişi yaklaşan kayıtlar, sözleşme fesih–yenileme tarihleri) uygulamayı açtığınızda ve açık kaldığı sürece 30 dakikada bir kontrol edilir.</p><div class="card dgcard" id="dgc" style="margin-top:16px"></div>${isAdmin() ? '<div class="card dgcard" id="bkc" style="margin-top:16px"></div>' : ''}`;
   digestCard($('#dgc'));
+  isAdmin() && backupCard($('#bkc'));
   $$('[data-n]', main).forEach((a) => (a.onclick = (e) => { e.preventDefault(); nOpen(a.dataset.n); }));
   if ($('#nra')) $('#nra').onclick = nReadAll;
   if ($('#nd2')) $('#nd2').onclick = async () => { await Notification.requestPermission(); route(); };

@@ -30,3 +30,10 @@ cp dist/Kzly_SSY.html docs/index.html
 (dosya adı: `<tarih-saat>_<ad>.sql`). Yeni bir boş Supabase projesine bu dosyalar sırayla çalıştırılarak aynı yapı kurulabilir.
 `sql/` klasöründeki eski dosyalar ilk sürümlerden kalmadır; güncel ve eksiksiz liste `supabase/migrations/` klasörüdür.
 Şifreler ve gizli anahtarlar bu dosyalarda yer almaz (Supabase Vault ve Edge Function sırlarında tutulur).
+
+## Veri yedekleri
+
+- Her pazar 03:00'te (TR) `backup` Edge Function'ı tüm tabloları JSON olarak yedekler, gzip'ler ve Supabase'deki özel
+  `yedekler` deposuna koyar. Ayara göre yedek, yöneticilere e-posta eki olarak da gönderilir.
+- Uygulamada **Bildirimler → Veri Yedekleri** (yalnız yönetici): yedek listesi, indirme, "Şimdi Yedek Al", e-posta ve saklama sayısı ayarı.
+- Yedekte kullanıcı şifreleri ve gizli anahtarlar yoktur; doküman dosyalarının kendisi değil listesi yer alır.

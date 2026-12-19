@@ -219,6 +219,7 @@ const MENU = [
   ['doc', 'Sözleşmeler', '#/sozlesmeler', 'ctr'],
   ['money', 'Masraf Merkezleri', '#/masraf-merkezleri'],
   ['chart', 'Maliyetler', '#/maliyetler'],
+  ['money', 'Bütçe Takibi', '#/butce'],
   ['device', 'IT Fatura Kontrolü', '#/it-fatura', 'mgr'],
   ['grp', 'Diğer'],
   ['chart', 'Raporlar', '#/raporlar'],
@@ -321,6 +322,7 @@ async function route() {
     else if (path === '/zaman-plani') await viewPlan(main, q);
     else if (path === '/masraf-merkezleri') await viewCC(main);
     else if (path === '/maliyetler') await viewCosts(main);
+    else if (path === '/butce') await viewBudget(main);
     else if (path === '/kayitlar') await viewList(main, q);
     else if (path === '/gorevlerim') await viewMine(main);
     else if (path === '/aksiyonlar') await viewActions(main, q);
@@ -2722,6 +2724,142 @@ async function viewCosts(main) {
     ['Kalem Tutarı (TL)', (r) => numTR(r.amount_try)], ["Dağıtılan Tutar (TL)", (r) => numTR(r.allocated_try)], ['Dağılım Kaynağı', (r) => ASRC[r.allocation_source] || 'Tanımsız'], ['Sanal Merkezden Dağıtım', (r) => ccById(r.dist_from_cc_id)?.code || ''],
   ], rowsF());
   draw();
+}
+
+// ---------------------------------------------------------------- BÜTÇE TAKİBİ
+// Harcanan: yıl içindeki gerçekleşen bedeller + IT faturası. Taahhüt: yıllık bakım (bu ve sonraki yıllar) + planlanan talepler.
+const BST = { asti: ['Aştı', 't-iptal', 4], risk: ['Aşma riski', 't-devam', 3], uyari: ['Uyarı', 't-bekliyor', 2], normal: ['Normal', 't-tamamlandi', 1], yok: ['Bütçe yok', 't-yapilacak', 0] };
+const budState = (b, spent, fc, warn) => (!b ? (spent || fc ? 'yok' : null) : spent >= b ? 'asti' : fc > b ? 'risk' : spent / b * 100 >= warn ? 'uyari' : 'normal');
+async function budgetData(Y) {
+  await loadCC();
+  const thisY = new Date().getFullYear();
+  const [bq, cost, pers, setQ] = await Promise.all([
+    sb.from('cc_budgets').select('*').in('year', [Y, Y - 1]),
+    loadCost().catch(() => []),
+    isManager() ? itfPeriods().catch(() => []) : [],
+    sb.from('app_settings').select('value').eq('key', 'budget').maybeSingle(),
+  ]);
+  if (bq.error) throw bq.error;
+  const yp = (pers || []).filter((p) => String(p.period).startsWith(String(Y)));
+  const it = yp.length ? await itfAll(itfAllocT(), '*', (q) => q.in('period_id', yp.map((p) => p.id))).catch(() => []) : [];
+  const warn = Number(setQ.data?.value?.warn) || 80;
+  const rows = [];
+  cost.forEach((r) => {
+    const y = Number((r.cost_date || '').slice(0, 4)) || thisY, a = Number(r.allocated_try || 0);
+    if (r.phase === 'gerceklesen' && y === Y) rows.push({ cc: r.cost_center_id, pj: r.cost_project_id, k: 'har', a, r });
+    else if (r.phase === 'planlanan' && y === Y) rows.push({ cc: r.cost_center_id, pj: r.cost_project_id, k: 'plan', a, r });
+    else if (r.phase === 'yillik' && Y >= thisY) rows.push({ cc: r.cost_center_id, pj: r.cost_project_id, k: 'bakim', a, r });
+  });
+  it.forEach((r) => rows.push({ cc: r.cost_center_id, pj: r.cost_project_id, k: 'it', a: Number(r.amount || 0), r }));
+  return { B: (bq.data || []).filter((x) => x.year === Y), Bprev: (bq.data || []).filter((x) => x.year === Y - 1), rows, warn, yp };
+}
+async function viewBudget(main) {
+  const st = JSON.parse(sessionStorage.getItem('ssy_bud') || '{}');
+  const F = { y: Number(st.y) || new Date().getFullYear(), dim: ['my', 'mm', 'km', 'ac'].includes(st.dim) ? st.dim : 'my', all: false, q: '', sf: '' };
+  main.innerHTML = `<div class="ph"><div><h1>Bütçe Takibi</h1><p>Masraf yeri bazında yıllık bütçe, harcanan ve yıl sonu tahmini. Harcanan: satın alınan sistem/cihaz/danışmanlık bedelleri ve IT faturası. Taahhüt: yıllık bakım bedelleri ve henüz satın alınmamış (planlanan) talepler.</p></div></div><div class="skel" style="height:300px"></div>`;
+  let D;
+  const load = async () => { D = await budgetData(F.y); };
+  await load();
+  const mgr = isManager();
+  const draw = () => {
+    sessionStorage.setItem('ssy_bud', JSON.stringify({ y: F.y, dim: F.dim }));
+    const dim = DIMS[F.dim];
+    const keyOf = (cc, pj) => (cc ? dim[1]({ cost_center_id: cc, cost_project_id: F.dim === 'ac' ? pj : null }) : null) || ['_', 'Masraf yeri tanımsız'];
+    const g = {};
+    const get = (k, l) => (g[k] ||= { k, l, b: 0, har: 0, it: 0, bakim: 0, plan: 0, ccs: new Set(), hasB: false });
+    D.B.forEach((x) => { const [k, l] = keyOf(x.cost_center_id); const o = get(k, l); o.b += Number(x.amount_try); o.hasB = true; o.ccs.add(x.cost_center_id); });
+    D.rows.forEach((x) => { const [k, l] = keyOf(x.cc, x.pj); const o = get(k, l); o[x.k] += x.a; if (x.cc) o.ccs.add(x.cc); });
+    if (F.all && F.dim === 'my') (S.ccs || []).filter((c) => c.is_active !== false && !c.is_virtual).forEach((c) => { const [k, l] = keyOf(c.id); get(k, l).ccs.add(c.id); });
+    let list = Object.values(g).map((o) => { const spent = o.har + o.it, fc = spent + o.bakim + o.plan; return { ...o, spent, fc, st: budState(o.hasB ? o.b : 0, spent, fc, D.warn) }; });
+    const T = list.reduce((a, o) => { a.b += o.b; a.spent += o.spent; a.fc += o.fc; a.bakim += o.bakim; a.plan += o.plan; a.har += o.har; a.it += o.it; return a; }, { b: 0, spent: 0, fc: 0, bakim: 0, plan: 0, har: 0, it: 0 });
+    const cnt = (k) => list.filter((o) => o.st === k).length;
+    if (F.q) list = list.filter((o) => o.l.toLocaleLowerCase('tr-TR').includes(F.q.toLocaleLowerCase('tr-TR')));
+    if (F.sf) list = list.filter((o) => (F.sf === 'sorun' ? ['asti', 'risk', 'uyari', 'yok'].includes(o.st) : o.st === F.sf));
+    list.sort((a, b) => (a.k === '_') - (b.k === '_') || (BST[b.st]?.[2] ?? -1) - (BST[a.st]?.[2] ?? -1) || b.fc - a.fc || a.l.localeCompare(b.l, 'tr', { numeric: true }));
+    const pct = (a, b) => (b ? Math.round((a / b) * 1000) / 10 : null);
+    const bar = (o) => { if (!o.hasB || !o.b) return '<span class="muted">—</span>'; const u = Math.min(100, (o.spent / o.b) * 100), f = Math.min(100, (o.fc / o.b) * 100), p = pct(o.spent, o.b);
+      return `<div class="bbar" title="Harcanan %${p?.toLocaleString('tr-TR')} · Tahmin %${pct(o.fc, o.b)?.toLocaleString('tr-TR')}"><i class="f" style="width:${f}%"></i><i class="u ${o.st}" style="width:${u}%"></i><b style="left:${Math.min(100, D.warn)}%"></b></div><small>%${p.toLocaleString('tr-TR')}</small>`; };
+    const years = [...new Set([new Date().getFullYear() - 1, new Date().getFullYear(), new Date().getFullYear() + 1, F.y])].sort();
+    main.innerHTML = `<div class="ph"><div><h1>Bütçe Takibi</h1><p>Masraf yeri bazında yıllık bütçe, harcanan ve yıl sonu tahmini. <b>Harcanan</b>: satın alınan sistem/cihaz/danışmanlık bedelleri ve IT faturası. <b>Taahhüt</b>: yıllık bakım ve henüz satın alınmamış (planlanan) talepler. Sanal merkez bedelleri ${distOn() ? 'alıcı masraf yerlerinde' : 'sanal merkezde'} sayılır.</p></div><span class="sp"></span>
+        ${mgr ? `<button class="btn o" id="bpaste">${ico('doc')}Excel’den Yapıştır</button><button class="btn o" id="bcopy">${ico('right')}${F.y - 1} Bütçesini Kopyala</button>` : ''}<button class="btn o" id="bexp">${ico('doc')}Excel’e Aktar</button></div>
+      <div class="filters"><select id="by">${years.map((y) => `<option value="${y}" ${y === F.y ? 'selected' : ''}>${y}</option>`).join('')}</select>
+        <div class="seg" id="bdim">${['my', 'mm', 'km', 'ac'].map((k) => `<a data-k="${k}" class="${k === F.dim ? 'on' : ''}">${DIMS[k][0]}</a>`).join('')}</div>
+        <select id="bsf"><option value="">Durum: Tümü</option><option value="sorun">Dikkat gerektirenler</option>${Object.entries(BST).map(([k, v]) => `<option value="${k}">${v[0]}</option>`).join('')}</select>
+        <input id="bq" placeholder="Ara…" value="${esc(F.q)}">
+        ${mgr && F.dim === 'my' ? `<label class="chk" style="font-weight:500;font-size:12.5px"><input type="checkbox" id="ball" ${F.all ? 'checked' : ''}>Bütçe girmek için tüm masraf yerlerini göster</label>` : ''}
+        ${mgr ? `<span class="sp"></span><label style="font-size:12.5px">Uyarı eşiği</label><select id="bwarn" style="width:auto">${[60, 70, 75, 80, 85, 90, 95].map((n) => `<option value="${n}" ${n === D.warn ? 'selected' : ''}>%${n}</option>`).join('')}</select>` : ''}</div>
+      <div class="kpis">${kpiH('', 'b', 'money', `${F.y} Toplam Bütçe`, moneyK(T.b), `<small>${D.B.length} masraf yeri</small>`)}${kpiH('', 'g', 'cart', 'Harcanan', moneyK(T.spent), `<small>${T.b ? '%' + pct(T.spent, T.b).toLocaleString('tr-TR') + ' kullanıldı' : ''}${T.it ? ` · IT ${moneyK(T.it)}` : ''}</small>`)}${kpiH('', 'y', 'clock', 'Yıl Sonu Tahmini', moneyK(T.fc), `<small>taahhüt ${moneyK(T.bakim + T.plan)}</small>`)}${kpiH('', cnt('asti') + cnt('risk') ? 'r' : 'g', 'warn', 'Aşan / Risk', `${cnt('asti')} / ${cnt('risk')}`, `<small>${cnt('uyari')} uyarı · ${cnt('yok')} bütçesiz harcama</small>`)}</div>
+      <div class="card tw" style="margin-top:14px"><table class="ctab btab"><thead><tr><th>${dim[0]}</th><th class="r">Bütçe</th><th class="r">Harcanan</th><th style="min-width:150px">Kullanım</th><th class="r">Taahhüt<br><small>bakım + planlanan</small></th><th class="r">Yıl Sonu Tahmini</th><th class="r">Kalan<br><small>bütçe − tahmin</small></th><th>Durum</th></tr></thead><tbody>
+      ${list.map((o) => { const cc = F.dim === 'my' && o.k !== '_' ? [...o.ccs][0] : null, bud = cc ? D.B.find((x) => x.cost_center_id === cc) : null, c = cc && ccById(cc);
+        return `<tr class="${o.k === '_' ? 'ccund' : ''}"><td>${esc(o.l)}${c?.is_virtual ? ' <span class="tag vtag">Sanal</span>' : ''}${F.dim !== 'my' && o.ccs.size ? `<br><small class="muted">${o.ccs.size} masraf yeri</small>` : ''}</td>
+          <td class="r nw">${mgr && cc ? `<input class="binp" type="number" min="0" step="1000" data-bcc="${cc}" value="${bud ? Number(bud.amount_try) : ''}" placeholder="—">` : o.hasB ? money(Math.round(o.b)) : '<span class="muted">—</span>'}</td>
+          <td class="r nw" title="Satın alma ${money(Math.round(o.har))} · IT faturası ${money(Math.round(o.it))}">${mny(o.spent)}${o.it ? `<br><small class="muted">IT ${moneyK(o.it)}</small>` : ''}</td>
+          <td class="nw">${bar(o)}</td>
+          <td class="r nw" title="Yıllık bakım ${money(Math.round(o.bakim))} · Planlanan ${money(Math.round(o.plan))}">${mny(o.bakim + o.plan)}</td>
+          <td class="r nw"><b>${mny(o.fc)}</b></td>
+          <td class="r nw ${o.hasB && o.b - o.fc < 0 ? 'late' : ''}">${o.hasB ? money(Math.round(o.b - o.fc)) : '<span class="muted">—</span>'}</td>
+          <td>${o.st ? `<span class="tag ${BST[o.st][1]}">${BST[o.st][0]}</span>` : ''}</td></tr>`; }).join('') || `<tr><td colspan="8" class="muted" style="padding:16px">${D.B.length || D.rows.length ? 'Filtrelere uyan satır yok.' : `${F.y} için henüz bütçe ya da harcama yok.${mgr ? ' “Bütçe girmek için tüm masraf yerlerini göster” kutusunu işaretleyip tutarları girebilir veya Excel’den yapıştırabilirsiniz.' : ''}`}</td></tr>`}
+      </tbody><tfoot><tr><td><b>Toplam</b></td><td class="r"><b>${money(Math.round(T.b))}</b></td><td class="r"><b>${money(Math.round(T.spent))}</b></td><td>${T.b ? `%${pct(T.spent, T.b).toLocaleString('tr-TR')}` : ''}</td><td class="r"><b>${money(Math.round(T.bakim + T.plan))}</b></td><td class="r"><b>${money(Math.round(T.fc))}</b></td><td class="r"><b>${T.b ? money(Math.round(T.b - T.fc)) : ''}</b></td><td></td></tr></tfoot></table></div>
+      <p class="muted" style="font-size:12px;margin-top:10px"><b>Durum:</b> <b>Aştı</b> = harcanan bütçeyi geçti · <b>Aşma riski</b> = taahhütlerle birlikte yıl sonu tahmini bütçeyi geçiyor · <b>Uyarı</b> = harcanan bütçenin %${D.warn}’ine ulaştı · <b>Bütçe yok</b> = bütçe girilmemiş masraf yerinde harcama var. Çubukta koyu kısım harcananı, açık kısım yıl sonu tahminini, dikey çizgi uyarı eşiğini gösterir.${isManager() ? '' : ' IT faturası tutarları yalnız yöneticilere görünür.'}</p>`;
+    const busy = () => { const c = $('.btab', main)?.closest('.card'); if (c) c.innerHTML = '<div class="skel" style="height:260px"></div>'; $$('#main .ph .btn').forEach((x) => (x.disabled = true)); };
+    $('#by').onchange = async (e) => { F.y = Number(e.target.value); busy(); await load(); draw(); };
+    $$('#bdim a').forEach((a) => (a.onclick = () => { F.dim = a.dataset.k; draw(); }));
+    $('#bsf').value = F.sf; $('#bsf').onchange = (e) => { F.sf = e.target.value; draw(); };
+    $('#bq').oninput = (e) => { F.q = e.target.value; clearTimeout(F.t); F.t = setTimeout(() => { draw(); const i = $('#bq'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 300); };
+    $('#ball') && ($('#ball').onchange = (e) => { F.all = e.target.checked; draw(); });
+    $('#bwarn') && ($('#bwarn').onchange = async (e) => { const { error } = await sb.rpc('set_budget_warn', { p: Number(e.target.value) }); if (error) return toast(trErr(error), true); D.warn = Number(e.target.value); toast('Uyarı eşiği kaydedildi.'); draw(); });
+    $$('[data-bcc]').forEach((i) => (i.onchange = async () => {
+      const v = i.value.trim(), cc = i.dataset.bcc;
+      if (v !== '' && !(Number(v) >= 0)) return toast('Geçerli bir tutar girin.', true);
+      i.disabled = true;
+      const r = v === '' ? await sb.from('cc_budgets').delete().eq('year', F.y).eq('cost_center_id', cc) : await sb.from('cc_budgets').upsert({ year: F.y, cost_center_id: cc, amount_try: Number(v) }, { onConflict: 'year,cost_center_id' }).select('*').single();
+      i.disabled = false;
+      if (r.error) return toast(trErr(r.error), true);
+      D.B = D.B.filter((x) => x.cost_center_id !== cc); if (v !== '') D.B.push(r.data);
+      toast(v === '' ? 'Bütçe kaldırıldı.' : `${ccById(cc)?.code} ${F.y} bütçesi: ${money(Number(v))}`); draw();
+    }));
+    $('#bexp').onclick = () => csvDl(`Butce_${F.y}_${dim[0]}`, [[dim[0], (o) => o.l], ['Bütçe (TL)', (o) => (o.hasB ? numTR(o.b) : '')], ['Harcanan - Satın Alma (TL)', (o) => numTR(o.har)], ['Harcanan - IT Faturası (TL)', (o) => numTR(o.it)], ['Harcanan Toplam (TL)', (o) => numTR(o.spent)], ['Kullanım (%)', (o) => (o.hasB && o.b ? numTR(pct(o.spent, o.b)) : '')], ['Yıllık Bakım (TL)', (o) => numTR(o.bakim)], ['Planlanan Talepler (TL)', (o) => numTR(o.plan)], ['Yıl Sonu Tahmini (TL)', (o) => numTR(o.fc)], ['Kalan (TL)', (o) => (o.hasB ? numTR(o.b - o.fc) : '')], ['Durum', (o) => (o.st ? BST[o.st][0] : '')]], list);
+    $('#bcopy') && ($('#bcopy').onclick = () => budgetCopy(F.y, D, async () => { busy(); await load(); draw(); }));
+    $('#bpaste') && ($('#bpaste').onclick = () => budgetPaste(F.y, async () => { busy(); await load(); draw(); }));
+  };
+  draw();
+}
+function budgetCopy(Y, D, after) {
+  if (!D.Bprev.length) return toast(`${Y - 1} yılı için girilmiş bütçe yok.`, true);
+  const { f, close } = modal(`${mHead('right', `${Y - 1} Bütçesini ${Y} Yılına Kopyala`)}
+    <p class="alnote">${D.Bprev.length} masraf yerinin ${Y - 1} bütçesi (${money(Math.round(D.Bprev.reduce((a, x) => a + Number(x.amount_try), 0)))}) ${Y} yılına aktarılır. İsterseniz artış oranı uygulayın.</p>
+    <div class="grid2">${fIn('inc', 'Artış oranı (%)', '0', { type: 'number' })}<div class="fld"><label>Mevcut ${Y} bütçeleri</label><select name="mode"><option value="keep">Korunsun (yalnız eksikler eklensin)</option><option value="over">Üzerine yazılsın</option></select></div></div>
+    <div class="form-actions"><button type="button" class="btn o" data-close>Vazgeç</button><button class="btn" type="submit">${ico('check')}Kopyala</button></div>`, 560);
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const inc = Number(String(f.inc.value).replace(',', '.')) || 0, over = f.mode.value === 'over';
+    const have = new Set(D.B.map((x) => x.cost_center_id));
+    const rows = D.Bprev.filter((x) => over || !have.has(x.cost_center_id)).map((x) => ({ year: Y, cost_center_id: x.cost_center_id, amount_try: Math.round(Number(x.amount_try) * (1 + inc / 100)), note: `${Y - 1}’den kopyalandı${inc ? ` (+%${inc})` : ''}` }));
+    if (!rows.length) return toast('Eklenecek yeni bütçe yok; hepsi zaten girilmiş.', true);
+    const { error } = await sb.from('cc_budgets').upsert(rows, { onConflict: 'year,cost_center_id' });
+    if (error) return toast(trErr(error), true);
+    toast(`${rows.length} masraf yerinin bütçesi ${Y} yılına aktarıldı.`); close(); after();
+  };
+}
+function budgetPaste(Y, after) {
+  const { f, close } = modal(`${mHead('doc', `${Y} Bütçesini Excel’den Yapıştır`)}
+    <p class="alnote">Excel’de iki sütunu seçip kopyalayın: <b>Masraf Yeri Kodu</b> ve <b>Bütçe Tutarı (TL)</b>. Başlık satırı olabilir. Var olan bütçeler güncellenir.</p>
+    <textarea id="bpt" style="width:100%;min-height:200px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px" placeholder="5090010001&#9;1.250.000&#10;5090010002&#9;800000"></textarea>
+    <p class="muted" id="bpp" style="font-size:12.5px;margin-top:6px"></p>
+    <div class="form-actions"><button type="button" class="btn o" data-close>Vazgeç</button><button class="btn" type="submit">${ico('check')}Kaydet</button></div>`, 640);
+  const num = (x) => { let t = String(x || '').replace(/[^\d.,-]/g, ''); if (/,\d{1,2}$/.test(t)) t = t.replace(/\./g, '').replace(',', '.'); else t = t.replace(/[.,](?=\d{3}(\D|$))/g, '').replace(',', '.'); return t === '' ? NaN : Number(t); };
+  const parse = () => { const ok = [], bad = [];
+    $('#bpt', f).value.split(/\r?\n/).map((l) => l.split('\t').map((x) => x.trim())).filter((l) => l[0]).forEach((l) => { const c = (S.ccs || []).find((x) => x.code.toLowerCase() === l[0].toLowerCase()); const v = num(l[l.length - 1]); if (c && v >= 0 && l.length > 1) ok.push({ year: Y, cost_center_id: c.id, amount_try: v }); else if (/\d/.test(l[0])) bad.push(l[0]); });
+    return { ok, bad }; };
+  $('#bpt', f).oninput = () => { const { ok, bad } = parse(); $('#bpp', f).innerHTML = `${ok.length} satır okundu · toplam ${money(Math.round(ok.reduce((a, x) => a + x.amount_try, 0)))}${bad.length ? ` · <span class="late">${bad.length} kod bulunamadı: ${esc(bad.slice(0, 5).join(', '))}${bad.length > 5 ? '…' : ''}</span>` : ''}`; };
+  f.onsubmit = async (e) => {
+    e.preventDefault(); const { ok } = parse();
+    if (!ok.length) return toast('Okunabilir satır yok.', true);
+    const { error } = await sb.from('cc_budgets').upsert(ok, { onConflict: 'year,cost_center_id' });
+    if (error) return toast(trErr(error), true);
+    toast(`${ok.length} masraf yerinin ${Y} bütçesi kaydedildi.`); close(); after();
+  };
+  $('#bpt', f).focus();
 }
 
 // ---------------------------------------------------------------- SÖZLEŞMELER

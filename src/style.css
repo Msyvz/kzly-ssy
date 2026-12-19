@@ -912,3 +912,11 @@ html[data-theme=dark] #rtip{background:#2A3050}
   .vtab input{width:110px}
 }
 .vcc .chk input{margin-right:2px}
+
+/* bütçe */
+.bbar{position:relative;height:10px;border-radius:6px;background:var(--line,#e5e7eb);overflow:hidden;display:inline-block;width:110px;vertical-align:middle;margin-right:6px}
+.bbar i{position:absolute;left:0;top:0;bottom:0;border-radius:6px}.bbar i.f{background:rgba(232,163,23,.35)}
+.bbar i.u{background:#1f9d55}.bbar i.u.uyari{background:#E8A317}.bbar i.u.risk{background:#e07b17}.bbar i.u.asti{background:#E01A22}
+.bbar b{position:absolute;top:-2px;bottom:-2px;width:2px;background:#0B084B;opacity:.55}
+.btab .binp{width:130px;text-align:right}
+@media (max-width:760px){.btab .binp{width:100px}}

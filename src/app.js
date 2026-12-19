@@ -211,6 +211,7 @@ const MENU = [
   ['check', 'Aksiyonlar', '#/aksiyonlar'],
   ['clock', 'Zaman Planı', '#/zaman-plani'],
   ['shield', 'Risk Kaydı', '#/riskler'],
+  ['star', 'Haftalık Durum', '#/haftalik'],
   ['list', 'Projeler ve Planlar', '#/kayitlar', 'blocked'],
   ['cr', 'Talep ve İstekler', '#/kayitlar?tur=cr'],
   ['cart', 'Satın Alma Talepleri', '#/kayitlar?tur=talep'],
@@ -329,6 +330,7 @@ async function route() {
     else if (path === '/maliyetler') await viewCosts(main);
     else if (path === '/butce') await viewBudget(main);
     else if (path === '/riskler') await viewRisks(main, q);
+    else if (path === '/haftalik') await viewWeekly(main, q);
     else if (path === '/kayitlar') await viewList(main, q);
     else if (path === '/gorevlerim') await viewMine(main);
     else if (path === '/aksiyonlar') await viewActions(main, q);
@@ -3026,6 +3028,161 @@ async function viewRisks(main, q) {
   draw();
   const want = q.get('r') && S.risks.find((x) => x.ref_code === q.get('r'));
   if (want) riskForm(want, async () => { await Promise.all([loadRisks(), loadActions().catch(() => {})]); draw(); });
+}
+
+// ---------------------------------------------------------------- HAFTALIK PAYDAŞ DURUM RAPORU
+// Üst düzey projeler için haftalık durum: otomatik RAG (yeşil/sarı/kırmızı) + sorumlunun elle girdiği özet.
+const RAGS = { kirmizi: ['Kırmızı', 'k3', 'Sorunlu: müdahale gerekiyor'], sari: ['Sarı', 'k2', 'Dikkat: risk altında'], yesil: ['Yeşil', 'k1', 'Yolunda'] };
+const RAG_ORD = { kirmizi: 0, sari: 1, yesil: 2 };
+const wkMon = (d) => { const x = new Date(d); x.setHours(12, 0, 0, 0); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return isoD(x); };
+const wkAdd = (iso, n) => { const x = new Date(iso + 'T12:00:00'); x.setDate(x.getDate() + n); return isoD(x); };
+const wkRag = (p) => p.manual?.rag || p.auto_rag;
+const wkCan = (p) => isManager() || (S.me?.is_active && (p.owner_id === S.me.id || (itemById(p.id) && canEdit(itemById(p.id)))));
+const wkFn = async (body) => {
+  const { data, error } = await sb.functions.invoke('weekly-report', { body });
+  if (error) { let m = error.message; try { const j = await error.context.json(); m = j.error || m; } catch (e) {} throw new Error(m); }
+  return data;
+};
+const ragPill = (k, auto) => `<span class="kst ${RAGS[k][1]}" title="${esc(RAGS[k][2])}">${RAGS[k][0]}${auto ? ' · otomatik' : ''}</span>`;
+function wkCard(p, ws) {
+  const k = wkRag(p), m = p.manual || {}, n = p.n || {}, prog = m.progress ?? p.progress, done = p.status === 'tamamlandi';
+  const tr = p.prev_rag && p.prev_rag !== k ? `<small class="wktr ${RAG_ORD[k] < RAG_ORD[p.prev_rag] ? 'dn' : 'up'}" title="Geçen hafta ${RAGS[p.prev_rag][0]}">${RAG_ORD[k] < RAG_ORD[p.prev_rag] ? '▼ kötüleşti' : '▲ iyileşti'}</small>` : '';
+  const doneT = m.done_text ? esc(m.done_text) : (p.closed_week || []).map(esc).join(' · ');
+  const nextT = m.next_text ? esc(m.next_text) : (p.upcoming || []).map((u) => `${esc(u.t)} <span class="muted">(${fD(u.d)})</span>`).join(' · ') || esc(p.next_action || '');
+  const issT = m.issues_text ? esc(m.issues_text) : '';
+  const sec = (t, v, auto) => (v ? `<div class="wks"><b>${t}${auto ? ' <span class="muted">(sistemden)</span>' : ''}</b><div>${v}</div></div>` : '');
+  return `<div class="card wk r-${k}" data-wk="${p.id}">
+    <div class="wkh"><a class="code" href="#/kayit/${p.no}">${esc(p.code)}</a><b>${esc(p.title)}</b><span class="sp"></span>${done ? '<span class="kst k0">Tamamlandı</span>' : ragPill(k, !m.rag)}${tr}</div>
+    <div class="wkm">${esc(p.owner || '—')} · ${fD(p.start)} → ${p.due ? fD(p.due) : '<span class="muted">bitiş yok</span>'}${prog != null ? ` · İlerleme <b>%${prog}</b>` : ''}</div>
+    ${prog != null ? `<div class="prog wkp"><u style="width:${Math.max(2, Math.min(100, prog))}%;background:var(--${k === 'kirmizi' ? 'red' : k === 'sari' ? 'amber' : 'green'})"></u></div>` : ''}
+    ${!done && p.reasons?.length ? `<div class="wkr">${p.reasons.map((r) => `<span>${ico('warn')}${esc(r)}</span>`).join('')}</div>` : ''}
+    ${m.summary ? `<p class="wksum">${esc(m.summary)}</p>` : ''}
+    ${sec('Bu hafta yapılanlar', doneT, !m.done_text)}${sec('Önümüzdeki hafta', nextT, !m.next_text)}${sec('Sorun / destek ihtiyacı', issT)}
+    <div class="wkf"><small class="muted">Açık aksiyon ${n.acts_open || 0} · <span class="${n.acts_late ? 'late' : ''}">geciken ${n.acts_late || 0}</span> · bu hafta kapanan ${n.acts_closed_week || 0}${n.acts_wait ? ` · onayda ${n.acts_wait}` : ''} · açık risk ${n.risks_open || 0}${n.risks_crit ? ` (<span class="late">${n.risks_crit} kritik</span>)` : ''}</small><span class="sp"></span>
+      ${m.rag ? `<small class="muted" title="${fDT(m.updated_at)}">${esc(p.manual_by || '')} güncelledi</small>` : !done ? '<small class="late">Bu hafta güncellenmedi</small>' : ''}
+      ${wkCan(p) ? `<button class="btn sm ${m.rag ? 'o' : ''} noprint" data-wku="${p.id}">${ico('edit')}${m.rag ? 'Düzenle' : 'Durumu Güncelle'}</button>` : ''}</div>
+  </div>`;
+}
+function wkForm(p, ws, after) {
+  const m = p.manual || {}, a = p.auto_rag, cur = m.rag || a;
+  const { f, close } = modal(`${mHead('edit', `<span class="code">${esc(p.code)}</span> · Haftalık Durum`)}
+    <p class="muted" style="margin:0 0 10px;font-size:12.5px">${esc(p.title)} · ${fD(ws)} – ${fD(wkAdd(ws, 6))} haftası</p>
+    <div class="wkauto"><b>Sistemin önerisi:</b> ${ragPill(a)}${p.reasons?.length ? `<ul>${p.reasons.map((r) => `<li>${esc(r)}</li>`).join('')}</ul>` : '<span class="muted"> Gecikme, blokaj ya da yüksek risk yok.</span>'}</div>
+    <div class="fld full"><label>Bu haftaki durum *</label><div class="wkrad">${Object.entries(RAGS).map(([k, v]) => `<label><input type="radio" name="rag" value="${k}" ${k === cur ? 'checked' : ''}><span class="kst ${v[1]}">${v[0]}</span><small>${v[2]}</small></label>`).join('')}</div></div>
+    <div class="grid2">
+      ${fIn('progress', 'İlerleme (%)', m.progress ?? p.progress ?? '', { type: 'number', ph: 'Ör. 60' })}<div class="fld"></div>
+      ${fTa('summary', 'Kısa özet (yönetime tek cümle)', m.summary, { ph: 'Ör. Gölcük canlı geçişi planlandığı gibi ilerliyor, terminal teslimatı bekleniyor.' })}
+      <div class="fld full"><label>Bu hafta yapılanlar <a class="wkfill" data-fill="done">Kapanan işlerden doldur</a></label><textarea name="done_text">${esc(m.done_text || '')}</textarea></div>
+      <div class="fld full"><label>Önümüzdeki hafta <a class="wkfill" data-fill="next">Yaklaşan aksiyonlardan doldur</a></label><textarea name="next_text">${esc(m.next_text || '')}</textarea></div>
+      <div class="fld full"><label>Sorun / destek ihtiyacı <a class="wkfill" data-fill="iss">Sistem gerekçelerinden doldur</a></label><textarea name="issues_text" placeholder="Yönetimden karar ya da destek beklenen konular">${esc(m.issues_text || '')}</textarea></div>
+    </div>
+    <p class="muted" style="font-size:11.5px">Boş bırakılan bölümler raporda sistemdeki verilerle (bu hafta kapanan aksiyonlar, yaklaşan aksiyonlar) otomatik doldurulur.</p>
+    <div class="form-actions">${m.id && isManager() ? `<button type="button" class="btn ghost" id="wkdel">${ico('x')}Elle Girişi Kaldır</button>` : ''}<span class="sp"></span>
+      <button type="button" class="btn o" data-close>Vazgeç</button><button class="btn" type="submit">${ico('check')}Kaydet</button></div>`, 720);
+  const fill = { done: () => (p.closed_week || []).map((t) => '• ' + t).join('\n'), next: () => (p.upcoming || []).map((u) => `• ${u.t} (${fD(u.d)})`).join('\n') || (p.next_action ? '• ' + p.next_action : ''), iss: () => (p.reasons || []).map((t) => '• ' + t).join('\n') };
+  const tgt = { done: 'done_text', next: 'next_text', iss: 'issues_text' };
+  $$('[data-fill]', f).forEach((x) => (x.onclick = () => { const ta = $(`[name=${tgt[x.dataset.fill]}]`, f), v = fill[x.dataset.fill](); if (!v) return toast('Doldurulacak sistem verisi yok.'); ta.value = ta.value.trim() ? ta.value.trim() + '\n' + v : v; }));
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const v = readForm(f).w;
+    if (v.progress != null && (v.progress < 0 || v.progress > 100)) return toast('İlerleme 0–100 arasında olmalı.', true);
+    const row = { work_item_id: p.id, week_start: ws, rag: v.rag, auto_rag: a, progress: v.progress ?? null, summary: v.summary, done_text: v.done_text, next_text: v.next_text, issues_text: v.issues_text };
+    const { error } = await sb.from('weekly_status').upsert(row, { onConflict: 'work_item_id,week_start' });
+    if (error) return toast(trErr(error), true);
+    toast('Haftalık durum kaydedildi.'); close(); after && after();
+  };
+  $('#wkdel', f) && ($('#wkdel', f).onclick = async () => {
+    if (!confirm('Bu haftaki elle girilmiş durum silinsin mi? Rapor otomatik duruma döner.')) return;
+    const { error } = await sb.from('weekly_status').delete().eq('id', m.id);
+    if (error) return toast(trErr(error), true);
+    toast('Elle giriş kaldırıldı.'); close(); after && after();
+  });
+}
+async function wkSettings() {
+  const { f, close } = modal(`${mHead('gear', 'Haftalık Rapor E-postası')}<div id="wkst" class="muted">Yükleniyor…</div>`, 640);
+  let st;
+  try { st = await wkFn({ mode: 'status' }); } catch (e) { $('#wkst', f).innerHTML = esc(e.message); return; }
+  const s = st.settings || {}, sel = new Set(s.recipients || []);
+  const people = S.profiles.filter((p) => p.is_active).sort((a, b) => (a.full_name || '').localeCompare(b.full_name || '', 'tr'));
+  const DAYS = { 1: 'Pazartesi', 2: 'Salı', 3: 'Çarşamba', 4: 'Perşembe', 5: 'Cuma', 6: 'Cumartesi', 7: 'Pazar' };
+  const last = (st.log || []).find((x) => x.status === 'ok');
+  $('#wkst', f).outerHTML = `<div>
+    ${st.configured ? '' : '<div class="kc rej" style="margin-bottom:10px">E-posta gönderici henüz ayarlanmamış (Kullanıcılar › E-posta Ayarları). Rapor ekranda çalışır, ancak e-posta gönderilemez.</div>'}
+    <label class="chk"><input type="checkbox" name="enabled" ${s.enabled ? 'checked' : ''}>Haftalık raporu otomatik gönder</label>
+    <div class="grid2" style="margin-top:8px">${fSel('day', 'Gönderim günü', DAYS, String(s.day || 5))}${fSel('hour', 'Saat', Object.fromEntries(Array.from({ length: 15 }, (_, i) => [String(i + 7), String(i + 7).padStart(2, '0') + ':00'])), String(s.hour ?? 16))}</div>
+    <div class="fld full"><label>Alıcılar <small class="muted">(hiçbiri seçilmezse tüm yöneticiler)</small></label><div class="wkppl">${people.map((p) => `<label class="chk"><input type="checkbox" name="rcp" value="${p.id}" ${sel.has(p.id) ? 'checked' : ''}>${esc(p.full_name || p.email)}${p.role !== 'member' ? ' <small class="muted">yönetici</small>' : ''}</label>`).join('')}</div></div>
+    <div class="fld full"><label>Sistemde kullanıcısı olmayan paydaşlar <small class="muted">(her satıra bir e-posta)</small></label><textarea name="extra" placeholder="ornek@kizilay.org.tr">${esc((s.extra_emails || []).join('\n'))}</textarea></div>
+    <p class="muted" style="font-size:12px">Şu an rapor gidecek: <b>${(st.recipients || []).length}</b> kişi${st.recipients?.length ? ` (${st.recipients.map(esc).join(', ')})` : ''}. ${last ? `Son gönderim: ${fDT(last.sent_at)}.` : 'Henüz gönderilmedi.'} Rapor haftada bir kez, seçilen gün ve saatte gider.</p>
+    <div class="form-actions"><button type="button" class="btn ghost" id="wktest">${ico('mail')}Bana Test Gönder</button><span class="sp"></span><button type="button" class="btn o" data-close>Vazgeç</button><button class="btn" type="submit">${ico('check')}Kaydet</button></div></div>`;
+  $$('[data-close]', f).forEach((b) => (b.onclick = close));
+  $('#wktest', f).onclick = async (e) => {
+    const b = e.currentTarget; b.disabled = true;
+    try { const r = await wkFn({ mode: 'test' }); toast(`Test raporu ${r.to} adresine gönderildi.`); } catch (err) { toast(err.message, true); }
+    b.disabled = false;
+  };
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const p = { enabled: $('[name=enabled]', f).checked, day: Number($('[name=day]', f).value), hour: Number($('[name=hour]', f).value), recipients: $$('[name=rcp]:checked', f).map((x) => x.value), extra_emails: $('[name=extra]', f).value.split(/[\n,;]+/).map((x) => x.trim()).filter(Boolean) };
+    const { error } = await sb.rpc('set_weekly_settings', { p });
+    if (error) return toast(trErr(error), true);
+    toast(p.enabled ? `Kaydedildi. Rapor her ${DAYS[p.day].toLocaleLowerCase('tr')} ${String(p.hour).padStart(2, '0')}:00'de gönderilecek.` : 'Kaydedildi. Otomatik gönderim kapalı.'); close();
+  };
+}
+async function wkPreview(ws) {
+  const { f } = modal(`${mHead('mail', 'E-posta Önizleme')}<div id="wkpv" class="muted">Hazırlanıyor…</div>`, 780);
+  try {
+    const r = await wkFn({ mode: 'preview', week: ws });
+    $('#wkpv', f).outerHTML = `<p class="muted" style="margin:0 0 8px;font-size:12.5px">Konu: <b>${esc(r.subject)}</b></p><iframe class="wkif" sandbox="allow-popups allow-popups-to-escape-sandbox" title="Önizleme"></iframe>`;
+    $('.wkif', f).srcdoc = r.html;
+  } catch (e) { $('#wkpv', f).textContent = e.message; }
+}
+async function viewWeekly(main, q) {
+  await loadItems();
+  const st = JSON.parse(sessionStorage.getItem('ssy_wk') || '{}');
+  const F = { ws: wkMon(q.get('w') ? q.get('w') + 'T12:00:00' : new Date()), rag: '', mine: !!st.mine };
+  const thisW = wkMon(new Date());
+  let R;
+  const load = async () => { const { data, error } = await sb.rpc('weekly_report', { p_week: F.ws }); if (error) throw error; R = data; };
+  const draw = () => {
+    sessionStorage.setItem('ssy_wk', JSON.stringify({ mine: F.mine }));
+    const ps = R.projects || [], open = ps.filter((p) => p.status !== 'tamamlandi');
+    const c = { kirmizi: 0, sari: 0, yesil: 0 }; open.forEach((p) => c[wkRag(p)]++);
+    const upd = open.filter((p) => p.manual?.rag).length, doneW = ps.length - open.length;
+    const list = ps.filter((p) => (!F.rag || (p.status !== 'tamamlandi' && wkRag(p) === F.rag)) && (!F.mine || p.owner_id === S.me.id))
+      .sort((a, b) => (a.status === 'tamamlandi') - (b.status === 'tamamlandi') || RAG_ORD[wkRag(a)] - RAG_ORD[wkRag(b)] || String(a.code).localeCompare(String(b.code)));
+    const worse = open.filter((p) => p.prev_rag && RAG_ORD[wkRag(p)] < RAG_ORD[p.prev_rag]).length;
+    main.innerHTML = `<div class="ph"><div><h1>Haftalık Durum Raporu</h1><p>Projelerin paydaşlara giden haftalık durumu. Sistem gecikme, blokaj, risk ve aksiyonlardan yeşil / sarı / kırmızı önerir; proje sorumlusu durumu onaylayıp kısa özet ekler.</p></div><span class="sp"></span>
+      <button class="btn o noprint" id="wkpv">${ico('eye')}E-posta Önizleme</button><button class="btn o noprint" id="wkpr">${ico('doc')}Yazdır / PDF</button>
+      ${isManager() ? `<button class="btn o noprint" id="wkset">${ico('gear')}Ayarlar</button><button class="btn noprint" id="wksend">${ico('mail')}Şimdi Gönder</button>` : ''}</div>
+      <div class="filters noprint"><div class="seg"><a id="wkprev" title="Önceki hafta">‹</a><a class="on wkcur">${fD(R.week_start)} – ${fD(R.week_end)}</a><a id="wknext" title="Sonraki hafta" class="${F.ws >= thisW ? 'dis' : ''}">›</a></div>${F.ws !== thisW ? '<a class="btn sm o" id="wkthis">Bu hafta</a>' : '<small class="muted">Bu hafta</small>'}
+        <span class="sp"></span><div class="seg" id="wkrag">${[['', 'Tümü'], ['kirmizi', 'Kırmızı'], ['sari', 'Sarı'], ['yesil', 'Yeşil']].map(([k, l]) => `<a data-k="${k}" class="${F.rag === k ? 'on' : ''}">${l}</a>`).join('')}</div>
+        <label class="chk"><input type="checkbox" id="wkmine" ${F.mine ? 'checked' : ''}>Yalnız benim projelerim</label></div>
+      <div class="kpis">${kpiH('', c.kirmizi ? 'r' : 'g', 'warn', 'Kırmızı', c.kirmizi, `<small>${worse ? `<span class="late">${worse} proje geçen haftaya göre kötüleşti</span>` : 'Müdahale gereken proje'}</small>`)}${kpiH('', c.sari ? 'y' : 'g', 'clock', 'Sarı', c.sari, '<small>Dikkat gereken proje</small>')}${kpiH('', 'g', 'check', 'Yeşil', c.yesil, `<small>${doneW ? doneW + ' proje bu hafta tamamlandı' : 'Yolunda giden proje'}</small>`)}${kpiH('', upd === open.length ? 'g' : 'b', 'edit', 'Güncellenen', `${upd}/${open.length}`, `<small>${upd < open.length ? `${open.length - upd} proje sorumlusu henüz durum girmedi` : 'Tüm projeler güncel'}</small>`)}</div>
+      <div class="wkg">${list.map((p) => wkCard(p, F.ws)).join('') || `<div class="card empty">${ps.length ? 'Bu filtreye uyan proje yok.' : 'Bu hafta raporlanacak proje yok.'}</div>`}</div>
+      <p class="muted" style="font-size:11.5px;margin-top:10px">Otomatik durum kuralı — <b>Kırmızı:</b> proje blokajda, bitiş tarihi geçmiş, kritik risk (skor ≥15) ya da 3+ geciken aksiyon. <b>Sarı:</b> bitişe 14 günden az kalıp ilerleme %80'in altında, 1–2 geciken aksiyon, yüksek risk, alt işte gecikme/blokaj ya da dış taraf bekleniyor. İlerleme: alt işlerin (yoksa aksiyonların) tamamlanma oranı.</p>`;
+    const go = (w) => { location.hash = '#/haftalik' + (w === thisW ? '' : '?w=' + w); };
+    $('#wkprev').onclick = () => go(wkAdd(F.ws, -7));
+    $('#wknext').onclick = () => F.ws < thisW && go(wkAdd(F.ws, 7));
+    $('#wkthis') && ($('#wkthis').onclick = () => go(thisW));
+    $$('#wkrag a').forEach((a) => (a.onclick = () => { F.rag = a.dataset.k; draw(); }));
+    $('#wkmine').onchange = (e) => { F.mine = e.target.checked; draw(); };
+    $$('[data-wku]').forEach((b) => (b.onclick = () => wkForm(ps.find((p) => p.id === b.dataset.wku), F.ws, async () => { await load(); draw(); })));
+    $('#wkpv').onclick = () => wkPreview(F.ws);
+    $('#wkpr').onclick = () => window.print();
+    $('#wkset') && ($('#wkset').onclick = wkSettings);
+    $('#wksend') && ($('#wksend').onclick = async (e) => {
+      let st; try { st = await wkFn({ mode: 'status' }); } catch (err) { return toast(err.message, true); }
+      if (!st.configured) return toast('E-posta gönderici henüz ayarlanmadı.', true);
+      if (!st.recipients?.length) return toast('Alıcı yok. Ayarlar’dan alıcı seçin.', true);
+      if (open.length && upd < open.length && !confirm(`${open.length - upd} proje bu hafta henüz güncellenmedi; bu projeler otomatik durumla gönderilecek. Devam edilsin mi?`)) return;
+      if (!confirm(`${fD(R.week_start)} – ${fD(R.week_end)} haftasının raporu ${st.recipients.length} kişiye gönderilsin mi?\n\n${st.recipients.join(', ')}`)) return;
+      const b = e.currentTarget; b.disabled = true;
+      try { const r = await wkFn({ mode: 'send', week: F.ws }); toast(`Rapor ${r.sent} kişiye gönderildi${r.failed ? `, ${r.failed} gönderilemedi` : ''}.`, !!r.failed); } catch (err) { toast(err.message, true); }
+      b.disabled = false;
+    });
+  };
+  try { await load(); } catch (e) { main.innerHTML = `<div class="card empty">${esc(trErr(e))}</div>`; return; }
+  draw();
 }
 
 // ---------------------------------------------------------------- BÜTÇE TAKİBİ

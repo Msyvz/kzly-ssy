@@ -23,3 +23,10 @@ npm install
 node build.mjs
 cp dist/Kzly_SSY.html docs/index.html
 ```
+
+## Veritabanı değişiklikleri
+
+`supabase/migrations/` klasörü, Supabase'de (Kzly_SSY) uygulanmış tüm veritabanı değişikliklerini sırasıyla içerir
+(dosya adı: `<tarih-saat>_<ad>.sql`). Yeni bir boş Supabase projesine bu dosyalar sırayla çalıştırılarak aynı yapı kurulabilir.
+`sql/` klasöründeki eski dosyalar ilk sürümlerden kalmadır; güncel ve eksiksiz liste `supabase/migrations/` klasörüdür.
+Şifreler ve gizli anahtarlar bu dosyalarda yer almaz (Supabase Vault ve Edge Function sırlarında tutulur).

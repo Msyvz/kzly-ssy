@@ -111,6 +111,9 @@ const daysSince = (v) => (v ? Math.max(0, Math.floor((today() - dt(new Date(v).t
 const money = (v, c = 'TRY') => (v == null || v === '' ? '—' : Number(v).toLocaleString('tr-TR', { minimumFractionDigits: 0, maximumFractionDigits: 2 }) + (c === 'TRY' ? ' ₺' : ' ' + c));
 const initials = (s) => (s || '?').split(/[\s@.]+/).filter(Boolean).slice(0, 2).map((x) => x[0].toLocaleUpperCase('tr-TR')).join('');
 const isLate = (w) => OPEN(w) && w.due_date && dt(w.due_date) < today();
+// süre hesapları: başlangıç tarihi (boşsa açılış tarihi) → bitiş tarihi (boşsa tamamlanma tarihi)
+const wStart = (w) => w.start_date || isoD(new Date(w.created_at));
+const wEnd = (w) => (w.status === 'tamamlandi' ? w.due_date || (w.completed_at ? isoD(new Date(w.completed_at)) : null) : null);
 const opts = (map, sel, empty) => (empty != null ? `<option value="">${esc(empty)}</option>` : '') + Object.entries(map).map(([k, v]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${esc(v)}</option>`).join('');
 
 function toast(msg, bad) {
@@ -284,7 +287,7 @@ function renderSide() {
   const h = location.hash || '#/';
   const blocked = (S.items || []).filter((w) => OPEN(w) && w.is_blocked && PLAN_TYPES.includes(w.item_type)).length;
   const ctrN = (S.contracts || []).filter(ctrNeed).length;
-  const mineN = myOpenActions().filter((a) => a.action_type === 'onay' || actLate(a) || (a.due_date && dt(a.due_date) <= today())).length;
+  const mineN = myOpenActions().filter((a) => a.action_type === 'onay' || actLate(a) || (a.due_date && dt(a.due_date) <= today())).length + (S.actions || []).filter((a) => kcCanDecide(a)).length;
   const vis = MENU.filter((m) => (m[3] !== 'admin' || isAdmin()) && (m[3] !== 'mgr' || isManager()));
   const isOn = (m) => m[2] === '#/' ? h === '#/' || h === '' || h.startsWith('#/?') : m[2] === '#/tedarikciler' ? h.startsWith('#/tedarikci') : h === m[2] || (m[2] === '#/kayitlar' && h.startsWith('#/kayitlar') && !/tur=(cr|talep|hepsi)/.test(h)) || (h.startsWith(m[2]) && m[2] !== '#/kayitlar' && !(m[2] === '#/raporlar' && h.startsWith('#/raporlar?r=kpi')));
   const badge = (m) => m[3] === 'mine' && mineN ? `<span class="n" title="Bugün / gecikmiş aksiyon ve bekleyen onay">${mineN}</span>` : m[3] === 'blocked' && blocked ? `<span class="n" title="Tıkalı kayıt">${blocked}</span>` : m[3] === 'ctr' && ctrN ? `<span class="n" title="30 gün içinde fesih / yenileme kararı gereken sözleşme">${ctrN}</span>` : '';
@@ -444,7 +447,7 @@ function homePlans(box, items) {
   const blocked = open.filter((w) => w.is_blocked).sort((a, b) => new Date(a.blocked_since) - new Date(b.blocked_since));
   const late = open.filter(isLate);
   const m0 = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
-  const doneM = items.filter((w) => w.status === 'tamamlandi' && w.completed_at && new Date(w.completed_at) >= m0);
+  const doneM = items.filter((w) => w.status === 'tamamlandi' && wEnd(w) && dt(wEnd(w)) >= m0);
   const onTime = doneM.filter((w) => !w.due_date || new Date(new Date(w.completed_at).toDateString()) <= dt(w.due_date)).length;
   const newWeek = items.filter((w) => new Date(w.created_at) >= new Date(Date.now() - 7 * 864e5)).length;
   const loadBy = (arr) => { const m = {}; arr.forEach((w) => (m[w.owner_id] = (m[w.owner_id] || 0) + 1)); return Object.entries(m).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([id, n]) => [pname(id), n]); };
@@ -1234,6 +1237,71 @@ function buildHistory(w, notes, audit, docs = []) {
 // ---------------------------------------------------------------- AKSİYONLAR (ortak)
 const itemById = (id) => (S.items || []).find((w) => w.id === id);
 const canManageAct = (a) => isManager() || a.assignee_id === S.me.id || a.created_by === S.me.id || (a.work_item_id && itemById(a.work_item_id) && canEdit(itemById(a.work_item_id))) || (a.risk_id && (S.risks || []).some((r) => r.id === a.risk_id && canEditRisk(r)));
+
+// ---- aksiyon kapatma: kapanış notu zorunlu, kısmi kapanış onaya gider
+const kcPending = (a) => a.close_status === 'onay_bekliyor';
+const kcCanDecide = (a) => kcPending(a) && (a.close_approver_id === S.me.id || isManager()) && (a.close_requested_by !== S.me.id || (isAdmin() && (!a.close_approver_id || a.close_approver_id === S.me.id)));
+const kcApprover = (a) => { const me = S.me.id; if (a.created_by && a.created_by !== me) return a.created_by; const w = a.work_item_id && itemById(a.work_item_id); if (w && w.owner_id && w.owner_id !== me) return w.owner_id; const r = a.risk_id && (S.risks || []).find((x) => x.id === a.risk_id); if (r && r.owner_id && r.owner_id !== me) return r.owner_id; return null; };
+const kcCtl = (a, done) => (kcPending(a) ? `<span class="cbx-wait" title="Kısmi kapanış onay bekliyor">${ico('clock')}</span>` : `<input type="checkbox" class="cbx" data-done="${a.id}" ${done ? 'checked' : ''} title="${done ? 'Yeniden aç' : 'Kapat (kapanış notu istenir)'}">`);
+function kcInfo(a) {
+  if (a.action_type === 'onay') return '';
+  if (kcPending(a)) return `<small class="kc wait">${ico('clock')}<span><b>Kısmi kapanış onay bekliyor</b> · %${a.completion_pct} tamamlandı · Onaylayacak: ${esc(a.close_approver_id ? pname(a.close_approver_id) : 'Yöneticiler')}<br>Not: ${esc(a.close_note || '')}<br>Kalan iş: ${esc(a.remaining_note || '')}</span></small>`;
+  if (a.status === 'acik' && a.close_status === 'reddedildi') return `<small class="kc rej">${ico('x')}<span><b>Kısmi kapanış reddedildi</b> (${esc(pname(a.close_decided_by))}): ${esc(a.close_decision_note || '')}</span></small>`;
+  if (a.status === 'tamamlandi' && a.close_note) return `<small class="kc ok">${ico('check')}<span><b>${a.close_type === 'kismi' ? `Kısmen kapandı (%${a.completion_pct})` : 'Kapanış notu'}:</b> ${esc(a.close_note)}${a.close_type === 'kismi' ? `<br>Kalan iş: ${esc(a.remaining_note || '')} · Onaylayan: ${esc(pname(a.close_decided_by))}${a.followup_id ? ' · kalan iş için yeni aksiyon açıldı' : ''}` : ''}</span></small>`;
+  return '';
+}
+const kcBtns = (a) => (kcCanDecide(a) ? `<span class="acts2"><button class="btn sm" data-kok="${a.id}">${ico('check')}Kapanışı Onayla</button><button class="btn sm o" data-krej="${a.id}">Reddet</button></span>` : '');
+function closeForm(a, after) {
+  const apr = kcApprover(a);
+  const { f, close } = modal(`${mHead('check', `${esc(a.ref_code || 'AKS')} · Aksiyonu Kapat`)}
+    <p style="margin:-4px 0 12px"><b>${esc(a.title)}</b><br><small class="muted">Atanan: ${esc(pname(a.assignee_id))}${a.due_date ? ' · Son tarih ' + fD(a.due_date) : ''}</small></p>
+    <div class="kcopt"><label><input type="radio" name="ct" value="tam" checked><span><b>Tamamen tamamlandı</b><small>Aksiyon kapanır.</small></span></label>
+      <label><input type="radio" name="ct" value="kismi"><span><b>Kısmen tamamlandı</b><small>Onaya gider: ${esc(apr ? pname(apr) : 'yöneticiler')}. Onaylanana kadar aksiyon açık kalır.</small></span></label></div>
+    <div class="fld full" style="margin-top:12px"><label>Kapanış notu *</label><textarea name="note" placeholder="Ne yapıldı, sonuç ne oldu? Ör. Tedarikçiyle test planı netleşti, 15 Ocak'ta UAT başlıyor."></textarea></div>
+    <div id="kcp" class="grid2" style="display:none;margin-top:10px">
+      <div class="fld"><label>Tamamlanma oranı (%) *</label><input name="pct" type="number" min="1" max="99" step="1" value="50"></div><div class="fld"></div>
+      <div class="fld full"><label>Kalan iş *</label><textarea name="rem" placeholder="Tamamlanmayan kısım ne? Ör. 2 lokasyonda kurulum kaldı."></textarea></div>
+    </div>
+    <div class="form-actions"><span class="sp"></span><button type="button" class="btn o" data-close>Vazgeç</button><button class="btn" type="submit">${ico('check')}<span id="kcb">Kapat</span></button></div>`, 560);
+  const sync = () => { const k = f.ct.value === 'kismi'; $('#kcp', f).style.display = k ? '' : 'none'; $('#kcb', f).textContent = k ? 'Onaya Gönder' : 'Kapat'; };
+  $$('input[name=ct]', f).forEach((r) => (r.onchange = sync));
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const k = f.ct.value, note = f.note.value.trim();
+    if (note.length < 3) return toast('Kapanış notu zorunlu: ne yapıldığını ve sonucu yazın.', true);
+    const pct = Number(f.pct.value), rem = f.rem.value.trim();
+    if (k === 'kismi' && !(pct >= 1 && pct <= 99)) return toast('Tamamlanma oranı 1–99 arasında olmalı.', true);
+    if (k === 'kismi' && rem.length < 3) return toast('Kalan işi yazın.', true);
+    const btn = $('button[type=submit]', f); btn.disabled = true;
+    const { error } = await sb.rpc('close_action', { p_id: a.id, p_type: k, p_note: note, p_pct: k === 'kismi' ? pct : null, p_remaining: k === 'kismi' ? rem : null });
+    btn.disabled = false;
+    if (error) return toast(trErr(error), true);
+    toast(k === 'kismi' ? `Kısmi kapanış ${apr ? pname(apr) : 'yöneticilerin'} onayına gönderildi.` : `${a.ref_code || 'Aksiyon'} kapatıldı.`);
+    close(); after && after();
+  };
+  f.note.focus();
+}
+function decideForm(a, after) {
+  const n7 = new Date(); n7.setDate(n7.getDate() + 7);
+  const { f, close } = modal(`${mHead('shield', `${esc(a.ref_code || 'AKS')} · Kısmi Kapanış Onayı`)}
+    <p style="margin:-4px 0 10px"><b>${esc(a.title)}</b><br><small class="muted">${esc(pname(a.close_requested_by))} · ${fDT(a.close_requested_at)} · <b>%${a.completion_pct}</b> tamamlandı</small></p>
+    <div class="rscore"><b>Kapanış notu:</b> ${esc(a.close_note || '')}<br><b>Kalan iş:</b> ${esc(a.remaining_note || '')}</div>
+    <div class="fld full" style="margin-top:12px"><label>Karar notu <small class="muted">(reddederken zorunlu)</small></label><textarea name="note"></textarea></div>
+    <label class="chk" style="margin-top:8px"><input type="checkbox" name="fu" checked> Kalan iş için ${esc(pname(a.assignee_id))} kişisine yeni aksiyon aç</label>
+    <div class="fld" id="fud" style="margin-top:8px;max-width:240px"><label>Yeni aksiyonun son tarihi</label><input type="date" name="due" value="${isoD(n7)}"></div>
+    <div class="form-actions"><button type="button" class="btn ghost" id="krj">${ico('x')}Reddet</button><span class="sp"></span><button type="button" class="btn o" data-close>Vazgeç</button><button class="btn" type="submit">${ico('check')}Onayla ve Kapat</button></div>`, 560);
+  f.fu.onchange = () => ($('#fud', f).style.display = f.fu.checked ? '' : 'none');
+  const go = async (ok) => {
+    const note = f.note.value.trim();
+    if (!ok && note.length < 3) return toast('Reddederken gerekçe yazın.', true);
+    const { data, error } = await sb.rpc('decide_action_close', { p_id: a.id, p_ok: ok, p_note: note || null, p_followup: ok && f.fu.checked, p_followup_due: ok && f.fu.checked ? f.due.value || null : null });
+    if (error) return toast(trErr(error), true);
+    toast(ok ? `Kısmi kapanış onaylandı${data?.followup ? ', kalan iş için yeni aksiyon açıldı' : ''}.` : 'Kısmi kapanış reddedildi; aksiyon açık kaldı.');
+    close(); after && after();
+  };
+  $('#krj', f).onclick = () => go(false);
+  f.onsubmit = (e) => { e.preventDefault(); go(true); };
+}
 function actRow(a, o = {}) {
   const w = a.work_item_id ? itemById(a.work_item_id) : null;
   const done = a.status !== 'acik';
@@ -1243,7 +1311,7 @@ function actRow(a, o = {}) {
   const ctl = a.action_type === 'onay'
     ? (done ? `<span class="tag ${a.approval_result === 'onaylandi' ? 't-tamamlandi' : a.approval_result === 'reddedildi' ? 't-devam' : 't-iptal'}">${a.approval_result === 'onaylandi' ? 'Onaylandı' : a.approval_result === 'reddedildi' ? 'Reddedildi' : 'İptal'}</span>`
       : mineA || isManager() ? `<span class="acts2"><button class="btn sm" data-apr="onaylandi" data-id="${a.id}">${ico('check')}Onayla</button><button class="btn sm o" data-apr="reddedildi" data-id="${a.id}">Reddet</button></span>` : '<span class="tag t-bekliyor">Onay bekliyor</span>')
-    : canManageAct(a) ? `<input type="checkbox" class="cbx" data-done="${a.id}" ${done ? 'checked' : ''} title="${done ? 'Yeniden aç' : 'Tamamlandı olarak işaretle'}">` : '';
+    : canManageAct(a) ? kcCtl(a, done) : kcPending(a) ? kcCtl(a, done) : '';
   return `<div class="act ${done ? 'done' : ''}">
     ${a.action_type === 'onay' ? '' : ctl}
     <div class="ab">
@@ -1253,7 +1321,7 @@ function actRow(a, o = {}) {
       ${done ? `Kapandı ${fD(a.completed_at)}` : a.due_date ? `<span class="${late ? 'late' : isToday ? 'today' : ''}">Son tarih ${fD(a.due_date)}${late ? ` (${daysSince(a.due_date)} gün gecikti)` : isToday ? ' (bugün)' : ''}</span>` : 'Son tarih yok'}</small>
       ${a.depends_on ? (() => { const d = S.actions.find((x) => x.id === a.depends_on); return d ? `<small class="dep ${d.status === 'acik' ? 'wait' : ''}">${ico('right')}${d.status === 'acik' ? 'Önce bitmesi bekleniyor' : 'Bağlı olduğu aksiyon bitti'}: ${(d.ref_code || 'AKS')} ${esc(d.title)} · ${esc(pname(d.assignee_id))}</small>` : ''; })() : ''}
       ${(() => { const nx = S.actions.filter((x) => x.depends_on === a.id && x.status === 'acik'); return nx.length && a.status === 'acik' ? `<small class="dep">${ico('users')}Bunu bekleyen: ${nx.map((x) => `${(x.ref_code || 'AKS')} (${esc(pname(x.assignee_id))})`).join(', ')}</small>` : ''; })()}
-      ${a.description ? `<p>${esc(a.description)}</p>` : ''}${a.result_note ? `<p><b>Karar notu:</b> ${esc(a.result_note)}</p>` : ''}
+      ${a.description ? `<p>${esc(a.description)}</p>` : ''}${a.result_note ? `<p><b>Karar notu:</b> ${esc(a.result_note)}</p>` : ''}${kcInfo(a)}${kcBtns(a)}
     </div>
     ${a.action_type === 'onay' ? ctl : ''}
     ${canManageAct(a) ? `<button class="iconbtn" data-edit="${a.id}" title="Düzenle (kişi, son tarih, durum)">${ico('edit')}</button>` : ''}
@@ -1262,9 +1330,22 @@ function actRow(a, o = {}) {
 function bindActs(root, after) {
   $$('[data-edit]', root).forEach((b) => (b.onclick = (e) => { e.stopPropagation(); const a = S.actions.find((x) => x.id === b.dataset.edit); if (a) actionForm(a, after); }));
   $$('[data-done]', root).forEach((c) => (c.onchange = async () => {
-    const { error } = await sb.from('actions').update({ status: c.checked ? 'tamamlandi' : 'acik' }).eq('id', c.dataset.done);
-    if (error) { c.checked = !c.checked; return toast(trErr(error), true); }
-    toast(c.checked ? 'Aksiyon tamamlandı.' : 'Aksiyon yeniden açıldı.'); after();
+    const a = S.actions.find((x) => x.id === c.dataset.done);
+    if (c.checked) { c.checked = false; if (a) closeForm(a, after); return; }
+    if (!confirm(`${a?.ref_code || 'Aksiyon'} yeniden açılsın mı?${a?.close_note ? '\n\nKapanış notu temizlenir (geçmişte iz kalır).' : ''}`)) { c.checked = true; return; }
+    const { error } = await sb.from('actions').update({ status: 'acik' }).eq('id', c.dataset.done);
+    if (error) { c.checked = true; return toast(trErr(error), true); }
+    toast('Aksiyon yeniden açıldı.'); after();
+  }));
+  $$('[data-kok]', root).forEach((b) => (b.onclick = (e) => { e.stopPropagation(); const a = S.actions.find((x) => x.id === b.dataset.kok); if (a) decideForm(a, after); }));
+  $$('[data-krej]', root).forEach((b) => (b.onclick = async (e) => {
+    e.stopPropagation();
+    const note = prompt('Kısmi kapanışı reddetme gerekçesi:');
+    if (note === null) return;
+    if (note.trim().length < 3) return toast('Reddederken gerekçe yazın.', true);
+    const { error } = await sb.rpc('decide_action_close', { p_id: b.dataset.krej, p_ok: false, p_note: note.trim() });
+    if (error) return toast(trErr(error), true);
+    toast('Kısmi kapanış reddedildi; aksiyon açık kaldı.'); after();
   }));
   $$('[data-apr]', root).forEach((b) => (b.onclick = async () => {
     const ok = b.dataset.apr === 'onaylandi';
@@ -1284,17 +1365,17 @@ function actTable(list, f) {
     const isToday = !done && a.due_date && dt(a.due_date).getTime() === today().getTime();
     const mineA = a.assignee_id === S.me.id;
     const d = a.depends_on && S.actions.find((x) => x.id === a.depends_on);
-    const ctl = a.action_type === 'onay' ? '' : canManageAct(a) ? `<input type="checkbox" class="cbx" data-done="${a.id}" ${done ? 'checked' : ''} title="${done ? 'Yeniden aç' : 'Tamamlandı olarak işaretle'}">` : '';
+    const ctl = a.action_type === 'onay' ? '' : canManageAct(a) || kcPending(a) ? kcCtl(a, done) : '';
     const stt = a.action_type === 'onay'
       ? (a.approval_result ? `<span class="tag ${a.approval_result === 'onaylandi' ? 't-tamamlandi' : 't-devam'}">${a.approval_result === 'onaylandi' ? 'Onaylandı' : 'Reddedildi'}</span>`
         : a.status === 'iptal' ? '<span class="tag t-iptal">İptal</span>'
         : mineA || isManager() ? `<span class="acts2"><button class="btn sm" data-apr="onaylandi" data-id="${a.id}">${ico('check')}Onayla</button><button class="btn sm o" data-apr="reddedildi" data-id="${a.id}">Reddet</button></span>` : '<span class="tag t-bekliyor">Onay bekliyor</span>')
-      : `<span class="tag ${DUR[a.status][1]}">${DUR[a.status][0]}</span>`;
+      : kcPending(a) ? `<span class="tag t-bekliyor" title="Kısmi kapanış onay bekliyor">Kısmi · onayda</span>${kcBtns(a)}` : `<span class="tag ${DUR[a.status][1]}">${DUR[a.status][0]}${a.status === 'tamamlandi' && a.close_type === 'kismi' ? ` (%${a.completion_pct})` : ''}</span>`;
     return `<tr class="${done ? 'adone' : ''}">
       <td>${ctl}</td>
       <td class="mono">${esc(a.ref_code || 'AKS')}</td>
       <td><span class="atype a-${a.action_type}">${ico(ACT_ICON[a.action_type])}${ACT_T[a.action_type]}</span></td>
-      <td class="aname"><b>${esc(a.title)}</b>${a.description ? `<small>${esc(a.description)}</small>` : ''}${d ? `<small class="dep ${d.status === 'acik' ? 'wait' : ''}">${ico('right')}${d.status === 'acik' ? 'Önce bitmesi bekleniyor' : 'Bağlı olduğu aksiyon bitti'}: ${esc(d.ref_code || 'AKS')}</small>` : ''}${a.result_note ? `<small><b>Karar notu:</b> ${esc(a.result_note)}</small>` : ''}</td>
+      <td class="aname"><b>${esc(a.title)}</b>${a.description ? `<small>${esc(a.description)}</small>` : ''}${d ? `<small class="dep ${d.status === 'acik' ? 'wait' : ''}">${ico('right')}${d.status === 'acik' ? 'Önce bitmesi bekleniyor' : 'Bağlı olduğu aksiyon bitti'}: ${esc(d.ref_code || 'AKS')}</small>` : ''}${a.result_note ? `<small><b>Karar notu:</b> ${esc(a.result_note)}</small>` : ''}${kcInfo(a)}</td>
       <td>${w ? `<a class="code" href="#/kayit/${w.item_no}">${rc(w)}</a><small class="rsub" title="${esc(w.title)}">${esc(w.title)}</small>` : a.risk_id ? '' : '<span class="muted">Kişisel</span>'}${a.risk_id ? (() => { const r = (S.risks || []).find((x) => x.id === a.risk_id); return r ? `<small class="rsub"><a class="rlink" href="#/riskler?r=${esc(r.ref_code)}" title="${esc(r.title)}">${ico('shield')}${esc(r.ref_code)}</a> önlem aksiyonu</small>` : ''; })() : ''}</td>
       <td class="nw">${esc(pname(a.assignee_id))}</td>
       <td class="nw muted">${a.created_by !== a.assignee_id ? esc(pname(a.created_by)) : '—'}</td>
@@ -1324,7 +1405,7 @@ function actionForm(defaults = {}, after) {
       <div class="fld full" id="asgf"></div>
       <div class="fld full" id="depf"></div>
       ${fTa('description', 'Açıklama', defaults.description || '', { ph: 'İsteğe bağlı' })}
-      ${ed && defaults.action_type !== 'onay' ? fSel('status', 'Durum', { acik: 'Açık', tamamlandi: 'Tamamlandı', iptal: 'İptal' }, defaults.status) : ''}
+      ${ed && defaults.action_type !== 'onay' ? fSel('status', 'Durum', defaults.status === 'tamamlandi' ? { tamamlandi: 'Tamamlandı', acik: 'Açık (yeniden aç)', iptal: 'İptal' } : { acik: kcPending(defaults) ? 'Açık (kısmi kapanış onayda)' : 'Açık', iptal: 'İptal' }, defaults.status) + (defaults.status === 'acik' ? '<div class="fld"><label>&nbsp;</label><small class="muted" style="padding-top:8px">Kapatmak için listedeki kutucuğu kullanın; kapanış notu istenir.</small></div>' : '') : ''}
       ${ed && defaults.action_type === 'onay' && !defaults.approval_result ? fSel('status', 'Durum', { acik: 'Açık (onay bekliyor)', iptal: 'İptal' }, defaults.status) : ''}
     </div>
     <p class="muted" id="ahint" style="font-size:12px;margin-top:8px"></p>
@@ -1433,7 +1514,7 @@ async function viewMine(main) {
   }
   const me = S.me.id, t0 = today(), in7 = new Date(+t0 + 7 * 864e5);
   const mine = myOpenActions();
-  const approvals = mine.filter((a) => a.action_type === 'onay');
+  const approvals = mine.filter((a) => a.action_type === 'onay').concat(S.actions.filter((a) => kcCanDecide(a)));
   const todo = mine.filter((a) => a.action_type !== 'onay');
   const myItems = S.items.filter((w) => OPEN(w) && (w.owner_id === me || (w.work_assignees || []).some((x) => x.user_id === me)));
   const dueSoon = myItems.filter((w) => w.due_date && dt(w.due_date) <= in7).sort((a, b) => dt(a.due_date) - dt(b.due_date));
@@ -3701,9 +3782,9 @@ const REP_FN = {
     $('#ro').onchange = (e) => { st.o = e.target.value; draw(); };
     const all = S.items.filter((w) => (!st.k || kindOf(w) === st.k) && (!st.o || w.owner_id === st.o));
     const open = all.filter(OPEN), late = open.filter(isLate), blocked = open.filter((w) => w.is_blocked);
-    const created = all.filter((w) => inR(w.created_at, r)), done = all.filter((w) => w.status === 'tamamlandi' && inR(w.completed_at, r));
+    const created = all.filter((w) => inR(wStart(w), r)), done = all.filter((w) => w.status === 'tamamlandi' && inR(wEnd(w), r));
     const doneDue = done.filter((w) => w.due_date), onTime = doneDue.filter((w) => isoD(new Date(w.completed_at)) <= w.due_date);
-    const lead = done.map((w) => dayDiff(w.start_date || w.created_at, w.completed_at)).filter((x) => x >= 0);
+    const lead = done.map((w) => dayDiff(wStart(w), wEnd(w))).filter((x) => x >= 0);
     const soon = open.filter((w) => w.due_date && dt(w.due_date) >= t && dt(w.due_date) <= new Date(t.getTime() + 30 * 864e5)).sort((a, b) => (a.due_date < b.due_date ? -1 : 1));
     const ms = repMonths(r);
     const kinds = ['plan', 'cr', 'talep'].filter((k) => !st.k || k === st.k);
@@ -3720,7 +3801,7 @@ const REP_FN = {
         ${repKpi('r', 'lock', 'Tıkalı', blocked.length, blocked.length ? `<span class="dn">ort. ${nTR(blocked.reduce((a, w) => a + daysSince(w.blocked_since), 0) / blocked.length)} gündür</span>` : '<span class="up">tıkalı kayıt yok</span>')}
       </div>
       <div class="rgrid">
-        ${repSec('Aylara Göre Açılan ve Tamamlanan Kayıtlar', colChart(ms.map((m) => ({ label: m.label, full: m.a.toLocaleDateString('tr-TR', { month: 'long', year: 'numeric' }), vals: [all.filter((w) => inM(w.created_at, m)).length, all.filter((w) => w.status === 'tamamlandi' && inM(w.completed_at, m)).length] })), [{ name: 'Açılan', color: SER[0] }, { name: 'Tamamlanan', color: SER[1] }], { title: 'Aylara göre açılan ve tamamlanan' }), { icon: 'chart', cls: 'wide' })}
+        ${repSec('Aylara Göre Açılan ve Tamamlanan Kayıtlar', colChart(ms.map((m) => ({ label: m.label, full: m.a.toLocaleDateString('tr-TR', { month: 'long', year: 'numeric' }), vals: [all.filter((w) => inM(wStart(w), m)).length, all.filter((w) => w.status === 'tamamlandi' && inM(wEnd(w), m)).length] })), [{ name: 'Açılan', color: SER[0] }, { name: 'Tamamlanan', color: SER[1] }], { title: 'Aylara göre açılan ve tamamlanan' }), { icon: 'chart', cls: 'wide' })}
         ${repSec('Durum Dağılımı', sbars(kinds.map((k) => ({ label: KIND_L[k], href: k === 'plan' ? '#/kayitlar' : `#/kayitlar?tur=${k}`, p: Object.fromEntries(Object.keys(STATUS).map((s) => [s, all.filter((w) => kindOf(w) === k && w.status === s).length])) })), stK), { icon: 'list' })}
         ${repSec('Açık Kayıtlar: Kimi Bekliyoruz?', hbars(waitRows, { empty: 'Açık kayıtlarda bekleme bilgisi yok.' }), { icon: 'clock' })}
         ${repSec('Sorumluya Göre Açık Kayıtlar', hbars(ownRows.map((x) => ({ ...x, tip: `${x.label}: ${x.v} açık kayıt${x.l ? `, ${x.l} geciken` : ''}` })), { empty: 'Açık kayıt yok.' }), { icon: 'users' })}
@@ -3828,13 +3909,13 @@ const REP_FN = {
     const [crR, prR] = await Promise.all([sb.from('change_requests').select('*'), sb.from('procurement_requests').select('*')]);
     if (crR.error) throw crR.error;
     const crs = (crR.data || []).map((c) => ({ ...c, w: itemById(c.work_item_id) })).filter((c) => c.w);
-    const crStart = (c) => c.w.start_date || c.w.created_at; // talebin iş başlangıç tarihi (sisteme giriş değil)
+    const crStart = (c) => wStart(c.w);
     const prs = (prR.data || []).map((p) => ({ ...p, w: itemById(p.work_item_id) })).filter((p) => p.w);
     const inP = crs.filter((c) => inR(crStart(c), r)), prIn = prs.filter((p) => inR(p.w.created_at, r));
     const approved = inP.filter((c) => c.approval_result === 'onaylandi' || ['onaylandi', 'gelistirme', 'uat', 'canli', 'kapandi'].includes(c.stage));
     const rejected = inP.filter((c) => c.stage === 'reddedildi' || c.approval_result === 'reddedildi');
     const live = crs.filter((c) => c.live_date && inR(c.live_date, r));
-    const leads = live.map((c) => dayDiff(crStart(c), c.live_date)).filter((x) => x >= 0);
+    const leads = live.map((c) => dayDiff(crStart(c), c.w.due_date || c.live_date)).filter((x) => x >= 0);
     const openCr = crs.filter((c) => OPEN(c.w) && !['canli', 'kapandi', 'reddedildi'].includes(c.stage));
     const ms = repMonths(r);
     const grp = (list, f, map) => { const m = {}; list.forEach((x) => { const k = f(x) || '—'; m[k] = (m[k] || 0) + 1; }); return Object.entries(m).map(([k, v]) => ({ label: map ? map[k] || (k === '—' ? 'Belirtilmemiş' : k) : k === '—' ? 'Belirtilmemiş' : k, v })).sort((a, b) => b.v - a.v); };
@@ -3873,8 +3954,9 @@ const REP_FN = {
     const all = (crR.data || []).map((c) => ({ ...c, w: itemById(c.work_item_id) })).filter((c) => c.w && c.stage !== 'reddedildi');
     const crs = all.filter((c) => !st.dep || c.department === st.dep);
     // iş tarihleri: kayıtların sisteme giriş tarihi değil, talebin gerçek başlangıç / onay / canlı tarihleri
-    const sD = (c) => c.w.start_date || isoD(new Date(c.w.created_at));
-    const eD = (c) => c.live_date || (c.w.status === 'tamamlandi' && c.w.completed_at ? isoD(new Date(c.w.completed_at)) : null);
+    const sD = (c) => wStart(c.w);
+    const eD = (c) => c.w.due_date || c.live_date || (c.w.status === 'tamamlandi' && c.w.completed_at ? isoD(new Date(c.w.completed_at)) : null); // bitiş tarihi
+    const actD = (c) => c.live_date || (c.w.completed_at ? isoD(new Date(c.w.completed_at)) : null); // gerçekleşen (canlı) tarih
     const isDone = (c) => !!eD(c) && (['canli', 'kapandi'].includes(c.stage) || c.w.status === 'tamamlandi');
     const avg = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
     const days = (a, b) => (a && b ? dayDiff(a, b) : null);
@@ -3883,7 +3965,7 @@ const REP_FN = {
       const cyc = done.map((c) => days(sD(c), eD(c))).filter((x) => x != null && x >= 0);
       const apr = crs.filter((c) => c.approval_date && inR(c.approval_date, R)).map((c) => days(sD(c), c.approval_date)).filter((x) => x != null && x >= 0);
       const bld = done.filter((c) => c.approval_date).map((c) => days(c.approval_date, eD(c))).filter((x) => x != null && x >= 0);
-      const wd = done.filter((c) => c.w.due_date), ot = wd.filter((c) => eD(c) <= c.w.due_date);
+      const wd = done.filter((c) => c.w.due_date && actD(c)), ot = wd.filter((c) => actD(c) <= c.w.due_date);
       const A = (S.actions || []).filter((a) => a.status === 'tamamlandi' && a.due_date && inR(a.completed_at, R)), aot = A.filter((a) => isoD(new Date(a.completed_at)) <= a.due_date);
       return { inN: crs.filter((c) => inR(sD(c), R)).length, doneN: done.length, cycle: avg(cyc), cycN: cyc.length, approve: avg(apr), aprN: apr.length, build: avg(bld), bldN: bld.length, ontime: wd.length ? (ot.length / wd.length) * 100 : null, otN: wd.length, act_ontime: A.length ? (aot.length / A.length) * 100 : null, aN: A.length };
     };
@@ -3898,10 +3980,10 @@ const REP_FN = {
     const rag = (v, tgt, low) => { if (v == null || tgt == null) return ['—', 'k0']; const ok = low ? v <= tgt : v >= tgt; if (ok) return ['Hedefte', 'k1']; const near = low ? v <= tgt * 1.2 : v >= tgt * 0.8; return near ? ['Hedefe yakın', 'k2'] : ['Hedefin dışında', 'k3']; };
     const trend = (v, p, low) => { if (v == null || p == null || Math.abs(v - p) < 0.05) return '<span class="muted">—</span>'; const better = low ? v < p : v > p; return `<span class="${better ? 'up' : 'dn'}">${v > p ? '▲' : '▼'} ${better ? 'iyileşti' : 'kötüleşti'}</span>`; };
     const K = [
-      { k: 'cycle', g: 'Talep', n: 'Talep çevrim süresi', d: 'Talebin başlangıcından canlıya alınmasına kadar geçen ortalama süre', v: C.cycle, p: P.cycle, u: 'g', low: true, nn: C.cycN },
+      { k: 'cycle', g: 'Talep', n: 'Talep çevrim süresi', d: 'Başlangıç tarihinden bitiş tarihine ortalama süre', v: C.cycle, p: P.cycle, u: 'g', low: true, nn: C.cycN },
       { k: 'approve', g: 'Talep', n: 'Onay süresi', d: 'Talep başlangıcından onay tarihine ortalama süre', v: C.approve, p: P.approve, u: 'g', low: true, nn: C.aprN },
-      { k: 'build', g: 'Talep', n: 'Uygulama süresi', d: 'Onaydan canlıya alınmaya ortalama süre', v: C.build, p: P.build, u: 'g', low: true, nn: C.bldN },
-      { k: 'ontime', g: 'Talep', n: 'Zamanında teslim oranı', d: 'Bitiş tarihinde ya da öncesinde canlıya alınan taleplerin oranı', v: C.ontime, p: P.ontime, u: '%', nn: C.otN },
+      { k: 'build', g: 'Talep', n: 'Uygulama süresi', d: 'Onay tarihinden bitiş tarihine ortalama süre', v: C.build, p: P.build, u: 'g', low: true, nn: C.bldN },
+      { k: 'ontime', g: 'Talep', n: 'Zamanında teslim oranı', d: 'Canlıya alınma tarihi bitiş tarihini geçmeyen taleplerin oranı', v: C.ontime, p: P.ontime, u: '%', nn: C.otN },
       { k: 'age', g: 'Talep', n: 'Açık talep yaşı', d: 'Hâlâ açık taleplerin ortalama bekleme süresi (bugün itibarıyla)', v: age, p: null, u: 'g', low: true, nn: openCr.length, now: true },
       { k: 'act_ontime', g: 'Aksiyon', n: 'Aksiyon zamanında kapanma', d: 'Dönemde kapanan aksiyonlardan son tarihinde kapananların oranı', v: C.act_ontime, p: P.act_ontime, u: '%', nn: C.aN },
       { k: 'act_late', g: 'Aksiyon', n: 'Geciken aksiyon oranı', d: 'Açık aksiyonlardan son tarihi geçmiş olanların oranı (bugün itibarıyla)', v: oa.length ? (la.length / oa.length) * 100 : null, p: null, u: '%', low: true, nn: oa.length, now: true },
@@ -3913,12 +3995,12 @@ const REP_FN = {
     const ms = repMonths(r);
     const mLbl = (m) => m.a.toLocaleDateString('tr-TR', { month: 'long', year: 'numeric' });
     const mCyc = ms.map((m) => { const d = crs.filter((c) => isDone(c) && inM(eD(c), m)), x = d.map((c) => days(sD(c), eD(c))).filter((v) => v != null && v >= 0); return { label: m.label, full: mLbl(m), vals: [x.length ? Math.round(avg(x)) : 0], tip: `${mLbl(m)}\n${x.length ? `Ort. çevrim: ${nTR(avg(x), 1)} gün (${x.length} talep)` : 'Tamamlanan talep yok'}\nHedef: ≤ ${T.cycle} gün` }; });
-    const mOt = ms.map((m) => { const d = crs.filter((c) => isDone(c) && c.w.due_date && inM(eD(c), m)), o = d.filter((c) => eD(c) <= c.w.due_date); const A = (S.actions || []).filter((a) => a.status === 'tamamlandi' && a.due_date && inM(a.completed_at, m)), ao = A.filter((a) => isoD(new Date(a.completed_at)) <= a.due_date);
+    const mOt = ms.map((m) => { const d = crs.filter((c) => isDone(c) && c.w.due_date && actD(c) && inM(eD(c), m)), o = d.filter((c) => actD(c) <= c.w.due_date); const A = (S.actions || []).filter((a) => a.status === 'tamamlandi' && a.due_date && inM(a.completed_at, m)), ao = A.filter((a) => isoD(new Date(a.completed_at)) <= a.due_date);
       return { label: m.label, full: mLbl(m), vals: [d.length ? Math.round((o.length / d.length) * 100) : 0, A.length ? Math.round((ao.length / A.length) * 100) : 0], tip: `${mLbl(m)}\nTalep zamanında teslim: ${d.length ? '%' + pct(o.length, d.length) + ` (${o.length}/${d.length})` : 'veri yok'}\nAksiyon zamanında kapanma: ${A.length ? '%' + pct(ao.length, A.length) + ` (${ao.length}/${A.length})` : 'veri yok'}` }; });
     const mFlow = ms.map((m) => ({ label: m.label, full: mLbl(m), vals: [crs.filter((c) => inM(sD(c), m)).length, crs.filter((c) => isDone(c) && inM(eD(c), m)).length] }));
     // birim kırılımı
     const byDep = {}; all.forEach((c) => { const k = c.department || 'Belirtilmemiş'; (byDep[k] ||= []).push(c); });
-    const depRows = Object.entries(byDep).map(([k, L]) => { const inP = L.filter((c) => inR(sD(c), r)), d = L.filter((c) => isDone(c) && inR(eD(c), r)), cy = d.map((c) => days(sD(c), eD(c))).filter((x) => x != null && x >= 0), wd = d.filter((c) => c.w.due_date), o = wd.filter((c) => eD(c) <= c.w.due_date), op = L.filter((c) => !isDone(c) && OPEN(c.w));
+    const depRows = Object.entries(byDep).map(([k, L]) => { const inP = L.filter((c) => inR(sD(c), r)), d = L.filter((c) => isDone(c) && inR(eD(c), r)), cy = d.map((c) => days(sD(c), eD(c))).filter((x) => x != null && x >= 0), wd = d.filter((c) => c.w.due_date && actD(c)), o = wd.filter((c) => actD(c) <= c.w.due_date), op = L.filter((c) => !isDone(c) && OPEN(c.w));
       return { k, inN: inP.length, doneN: d.length, cyc: avg(cy), ot: wd.length ? (o.length / wd.length) * 100 : null, open: op.length, age: avg(op.map((c) => daysSince(sD(c)))) }; }).filter((x) => x.inN || x.doneN || x.open).sort((a, b) => b.inN - a.inN || b.open - a.open);
     // türe göre süreler
     const kinds = Object.keys(REQ_KIND).concat(['_']).map((k) => { const L = crs.filter((c) => (c.request_kind || '_') === k && isDone(c) && inR(eD(c), r)); return { k, l: REQ_KIND[k] || 'Belirtilmemiş', n: L.length, apr: avg(L.filter((c) => c.approval_date).map((c) => days(sD(c), c.approval_date)).filter((x) => x >= 0)), bld: avg(L.filter((c) => c.approval_date).map((c) => days(c.approval_date, eD(c))).filter((x) => x >= 0)), cyc: avg(L.map((c) => days(sD(c), eD(c))).filter((x) => x >= 0)) }; }).filter((x) => x.n);
@@ -3932,7 +4014,7 @@ const REP_FN = {
         ${repKpi(rag(C.cycle, T.cycle, true)[1] === 'k3' ? 'r' : 'g', 'clock', 'Ort. Çevrim Süresi', fx(C.cycle, 'g'), `<small>hedef ≤ ${T.cycle} gün · ${C.cycN} talep</small>`)}
         ${repKpi(rag(C.ontime, T.ontime)[1] === 'k3' ? 'r' : 'g', 'check', 'Zamanında Teslim', fx(C.ontime, '%'), `<small>hedef ≥ %${T.ontime} · ${C.otN} talep</small>`)}
       </div>
-      ${repSec('KPI Karnesi', `<div class="tw"><table class="rtab kpit"><thead><tr><th>Alan</th><th>Gösterge</th><th class="r">Dönem</th><th class="r">Hedef</th><th>Durum</th><th class="r">Önceki Dönem</th><th>Eğilim</th><th class="r">Veri</th></tr></thead><tbody>${K.map((x) => `<tr><td class="muted">${x.g}</td><td><b>${x.n}</b><br><small class="muted">${x.d}</small></td><td class="r nw"><b>${fx(x.v, x.u)}</b></td><td class="r nw">${x.low ? '≤ ' : '≥ '}${fx(T[x.k], x.u)}</td><td><span class="kst ${x.s[1]}">${x.s[0]}</span></td><td class="r nw">${x.now ? '<small class="muted">anlık</small>' : fx(x.p, x.u)}</td><td class="nw">${x.now ? '' : trend(x.v, x.p, x.low)}</td><td class="r muted">${x.nn}</td></tr>`).join('')}</tbody></table></div><p class="muted" style="font-size:12px;margin:8px 0 0">Süreler kayıtların sisteme giriliş tarihinden değil, talebin <b>başlangıç</b>, <b>onay</b> ve <b>canlıya alınma</b> tarihlerinden hesaplanır. “Hedefe yakın”: hedefin %20 yakınında. “Veri”: hesaplamaya giren kayıt sayısı; az veriyle hesaplanan değerleri temkinli yorumlayın.</p>`, { icon: 'check', right: mgr ? `<button class="btn sm o noprint" id="kpitg">${ico('edit')}Hedefleri Düzenle</button>` : '' })}
+      ${repSec('KPI Karnesi', `<div class="tw"><table class="rtab kpit"><thead><tr><th>Alan</th><th>Gösterge</th><th class="r">Dönem</th><th class="r">Hedef</th><th>Durum</th><th class="r">Önceki Dönem</th><th>Eğilim</th><th class="r">Veri</th></tr></thead><tbody>${K.map((x) => `<tr><td class="muted">${x.g}</td><td><b>${x.n}</b><br><small class="muted">${x.d}</small></td><td class="r nw"><b>${fx(x.v, x.u)}</b></td><td class="r nw">${x.low ? '≤ ' : '≥ '}${fx(T[x.k], x.u)}</td><td><span class="kst ${x.s[1]}">${x.s[0]}</span></td><td class="r nw">${x.now ? '<small class="muted">anlık</small>' : fx(x.p, x.u)}</td><td class="nw">${x.now ? '' : trend(x.v, x.p, x.low)}</td><td class="r muted">${x.nn}</td></tr>`).join('')}</tbody></table></div><p class="muted" style="font-size:12px;margin:8px 0 0">Süreler kaydın <b>başlangıç</b> ve <b>bitiş</b> tarihlerinden hesaplanır (başlangıç girilmemişse kaydın açılış tarihi, bitiş girilmemişse tamamlanma tarihi kullanılır). Onay süresi başlangıçtan onay tarihine kadardır. “Hedefe yakın”: hedefin %20 yakınında. “Veri”: hesaplamaya giren kayıt sayısı; az veriyle hesaplanan değerleri temkinli yorumlayın.</p>`, { icon: 'check', right: mgr ? `<button class="btn sm o noprint" id="kpitg">${ico('edit')}Hedefleri Düzenle</button>` : '' })}
       <div class="rgrid">
         ${repSec('Aylık Ortalama Çevrim Süresi (gün)', colChart(mCyc, [{ name: 'Ort. çevrim süresi', color: SER[0] }], { title: 'Aylık ortalama çevrim süresi', avg: T.cycle, avgLabel: 'hedef', h: 200 }), { icon: 'clock' })}
         ${repSec('Aylık Zamanında Teslim / Kapanma (%)', colChart(mOt, [{ name: 'Talep zamanında teslim %', color: SER[0] }, { name: 'Aksiyon zamanında kapanma %', color: SER[1] }], { title: 'Zamanında oranlar', h: 200 }), { icon: 'check' })}

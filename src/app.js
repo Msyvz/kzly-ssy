@@ -133,6 +133,8 @@ function trErr(e) {
   if (/violates foreign key.*vendor/i.test(m)) return 'Bu tedarikçiye bağlı kayıtlar var.';
   if (/cost_centers_code_uq/.test(m)) return 'Bu kodla kayıtlı bir masraf yeri zaten var.';
   if (/cost_projects_code_uq/.test(m)) return 'Bu numarayla kayıtlı bir PYI proje zaten var.';
+  if (/cost_center_dist_receiver_id_fkey/.test(m)) return 'Bu masraf yeri bir sanal merkezin dağıtım anahtarında alıcı. Silmek yerine pasif yapın ya da önce anahtardan çıkarın.';
+  if (/itf_route_to_cc_id_fkey/.test(m)) return 'Bu masraf yeri bir IT faturası yönlendirme kuralında hedef. Önce kuralı silin.';
   if (/cost_allocations_cost_center_id_fkey/.test(m)) return 'Bu masraf yeri dağılımlarda kullanılıyor; silmek yerine pasif yapın.';
   if (/cost_allocations_cost_project_id_fkey/.test(m)) return 'Bu PYI proje dağılımlarda kullanılıyor; silmek yerine pasif yapın.';
   if (/cost_center_projects_pkey/.test(m)) return 'Bu PYI zaten bu masraf yerine bağlı.';
@@ -2294,6 +2296,9 @@ async function overrideAlloc(kind, id, title, amount, inheritedParts, after) {
 }
 
 // kayıt detayındaki “Maliyet ve Masraf Merkezi” kartı
+// sanal merkeze atanan bedelin raporlarda nereye dağıldığını göster
+const virtHint = (id) => { const c = ccById(id); if (!c?.is_virtual) return ''; const k = ccDistOf(id), t = k.reduce((a, x) => a + Number(x.weight), 0);
+  return `<br><small class="muted vhint"><span class="tag vtag">Sanal</span> ${k.length && t ? 'Raporlarda dağıtılır: ' + k.slice(0, 4).map((x) => `${esc(ccById(x.receiver_id)?.code || '?')} %${(Math.round((x.weight / t) * 1000) / 10).toLocaleString('tr-TR')}`).join(', ') + (k.length > 4 ? ` +${k.length - 4} merkez` : '') : 'Dağıtım anahtarı tanımlı değil'}</small>`; };
 async function costCard(box, w, edit) {
   if (!S.ccReady) await loadCC();
   const ids = subtreeIds(w.id);
@@ -2317,7 +2322,7 @@ async function costCard(box, w, edit) {
   }
   if (!box.isConnected) return;
   const alH = al.rows.length
-    ? `<table class="ctab"><tbody>${[...al.rows].sort((a, b) => b.percent - a.percent).map((r) => `<tr><td>${allocTxt(r)}</td><td class="r"><b>%${Number(r.percent).toLocaleString('tr-TR')}</b></td></tr>`).join('')}</tbody></table>
+    ? `<table class="ctab"><tbody>${[...al.rows].sort((a, b) => b.percent - a.percent).map((r) => `<tr><td>${allocTxt(r)}${virtHint(r.cost_center_id)}</td><td class="r"><b>%${Number(r.percent).toLocaleString('tr-TR')}</b></td></tr>`).join('')}</tbody></table>
        <small class="muted">${own ? 'Bu kayda tanımlı.' : `Üst kayıttan devralındı: <a class="code" href="#/kayit/${al.from.item_no}">${rc(al.from)}</a> ${esc(al.from.title)}`}${ids.length > 1 ? ' Kendi dağılımı olmayan alt kayıtlar da bunu kullanır.' : ''}</small>`
     : sug ? `<div class="ccwarn sugw">${ico('warn')}<span>${sug.to.id === w.id ? 'Bu kayıtta' : `Bağlı olduğu <a class="code" href="#/kayit/${sug.to.item_no}">${rc(sug.to)}</a> kaydında`} masraf yeri tanımlı değil; ancak bağlı <b>${esc(sug.prod.name)}</b> ürününde/lisansında dağılım var: ${[...sug.rows].sort((a, b) => b.percent - a.percent).map((r) => `${allocTxt(r, true)} %${Number(r.percent).toLocaleString('tr-TR')}`).join(', ')}.
         ${isManager() || canEdit(sug.to) ? `<br><button type="button" class="btn sm" id="ccsug" style="margin-top:8px">${ico('check')}Bu dağılımı ${esc(rc(sug.to))} ${sug.to.id === w.id ? 'kaydına' : 'kaydına uygula (alt kayıtlar da kullanır)'}${sug.to.id === w.id ? ' uygula' : ''}</button>` : ''}</span></div>`
@@ -2406,7 +2411,7 @@ function ccForm(c = {}, after) {
   const drawV = () => {
     const on = $('#ccv', f).checked, box = $('#ccvb', f);
     if (!on) { box.innerHTML = ''; return; }
-    const ccOpt = (sel) => (S.ccs || []).filter((x) => recvOk(x) && (x.id === sel || !dist.some((d) => d.receiver_id === x.id))).map((x) => `<option value="${x.id}" ${x.id === sel ? 'selected' : ''}>${esc(ccName(x))}</option>`).join('');
+    const ccOpt = (sel) => (S.ccs || []).filter((x) => x.id === sel || (recvOk(x) && !dist.some((d) => d.receiver_id === x.id))).map((x) => `<option value="${x.id}" ${x.id === sel ? 'selected' : ''}>${esc(ccName(x))}${x.is_active === false ? ' (pasif)' : ''}</option>`).join('');
     box.innerHTML = `<div class="vrow"><label>Dağıtım esası</label><select id="vbas">${opts(DBASIS, basis)}</select>
         ${basis === 'kisi' ? `<button type="button" class="btn sm o" id="vhc">${ico('users')}IT kişi listesinden getir</button>` : ''}<button type="button" class="btn sm o" id="veq">Eşit dağıt</button></div>
       <div class="vrow vgrp"><label>Toplu ekle</label><select id="vgt">${Object.entries(VGRP).map(([k, v]) => `<option value="${k}" ${k === vgt ? 'selected' : ''}>${v[0]}</option>`).join('')}</select>
@@ -2685,7 +2690,7 @@ async function viewCosts(main) {
       const src = {}; mine.forEach((r) => { const k = r.src === 'it' ? 'it' + r.cost_date : r.kind + (r.source_id || '') + (r.item_id || '') + r.label; (src[k] ||= { r, a: 0 }).a += Number(r.allocated_try || 0); });
       const srcL = Object.values(src).sort((a, b) => b.a - a.a);
       return `<tr class="cgh" data-o="dg${v.id}"><td><span class="tw-car">${op ? '▾' : '▸'}</span>${esc(ccName(v))} <span class="tag vtag">${DBASIS[v.dist_basis] || ''}</span></td><td></td><td class="r">%100</td>${c4(sum4(mine))}</tr>`
-        + (op ? recv.map((id) => { const k = keys.find((x) => x.receiver_id === id); return `<tr class="csubr"><td style="padding-left:34px">→ ${esc(ccL(id))}</td><td class="r nw">${k ? Number(k.weight).toLocaleString('tr-TR') + ' ' + DBASIS_S[v.dist_basis] : '<small class="muted">anahtardan çıkarıldı</small>'}</td><td class="r nw">${k && tw ? '%' + (Math.round((k.weight / tw) * 10000) / 100).toLocaleString('tr-TR') : '—'}</td>${c4(sum4(mine.filter((r) => r.cost_center_id === id)))}</tr>`; }).join('')
+        + (op ? recv.map((id) => { const k = keys.find((x) => x.receiver_id === id); return `<tr class="csubr"><td style="padding-left:34px">→ ${esc(ccL(id))}${ccById(id)?.is_active === false ? ' <span class="tag t-iptal" title="Pasif masraf yeri hâlâ alıcı; anahtarı güncelleyin">pasif</span>' : ''}</td><td class="r nw">${k ? Number(k.weight).toLocaleString('tr-TR') + ' ' + DBASIS_S[v.dist_basis] : '<small class="muted">anahtardan çıkarıldı</small>'}</td><td class="r nw">${k && tw ? '%' + (Math.round((k.weight / tw) * 10000) / 100).toLocaleString('tr-TR') : '—'}</td>${c4(sum4(mine.filter((r) => r.cost_center_id === id)))}</tr>`; }).join('')
           + (srcL.length ? `<tr class="csubr dgsrc" data-o="dgs${v.id}"><td colspan="8" style="padding-left:34px"><span class="tw-car">${so ? '▾' : '▸'}</span><b>Dağıtılan kaynak kalemler (${srcL.length})</b></td></tr>` + (so ? `<tr class="csubr"><td colspan="8" style="padding:4px 12px 10px 52px"><table class="ctab dgin"><thead><tr><th>Kayıt</th><th>Kalem</th><th>Aşama</th><th>Tarih</th><th class="r">Dağıtılan tutar</th></tr></thead><tbody>${srcL.map(({ r, a }) => { const it = itemById(r.item_id); return `<tr><td>${it ? `<a class="code" href="#/kayit/${it.item_no}">${rc(it)}</a> ${esc(it.title)}` : r.src === 'it' ? 'IT Faturası' : '—'}</td><td>${esc(r.label || '')}</td><td>${r.src === 'it' ? 'IT faturası' : CPH[r.phase] || ''}</td><td class="nw">${fD(r.cost_date)}</td><td class="r">${mny(a)}</td></tr>`; }).join('')}</tbody></table></td></tr>` : '') : `<tr class="csubr"><td colspan="8" style="padding-left:34px" class="muted">Bu filtrelerde bu merkeze bağlı bedel yok.</td></tr>`)
           : '');
     }).join('');

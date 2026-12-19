@@ -901,3 +901,14 @@ html[data-theme=dark] #rtip{background:#2A3050}
 
 .vlive{flex-basis:100%;font-weight:500;font-size:12.5px}
 .vgl{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}.vgl .chip{background:rgba(124,92,255,.1);border-color:rgba(124,92,255,.3)}
+
+@media (max-width:760px){
+  .vtab thead{display:none}
+  .vtab tr{display:grid;grid-template-columns:1fr auto 28px;align-items:center;gap:4px 8px;padding:6px 0;border-bottom:1px solid var(--line)}
+  .vtab td{padding:0!important;border:0!important}
+  .vtab td:first-child{grid-column:1/-1}
+  .vtab td[data-pc]{justify-self:start}
+  .vtab td:nth-child(2){grid-column:1;justify-self:start}
+  .vtab input{width:110px}
+}
+.vcc .chk input{margin-right:2px}

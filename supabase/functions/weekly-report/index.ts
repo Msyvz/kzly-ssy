@@ -56,11 +56,11 @@ const ST: Record<string, string> = { bekliyor: 'Beklemede', yapilacak: 'Yapılac
 function missingH(M: P) {
   const gs: P[] = (M || []).filter((g: P) => g.n > 0);
   const n = gs.reduce((a: number, g: P) => a + Number(g.n), 0);
-  if (!n) return `<tr><td style="padding:10px 22px 6px;font:13px Arial,sans-serif;color:#1E8E4E"><b>Eksik bilgi yok.</b> Bitiş tarihi, proje ekibi, bütçe ve masraf yeri bilgileri tamam.</td></tr>`;
+  if (!n) return `<tr><td style="padding:10px 22px 6px;font:13px Arial,sans-serif;color:#1E8E4E"><b>Eksik bilgi yok.</b> Bitiş tarihi, proje ekibi, bütçe, masraf yeri ve sözleşme bilgileri tamam.</td></tr>`;
   const ex = (g: P, x: P) => (x.extra ? (g.k === 'cc' ? tl(Number(x.extra)) : esc(x.extra)) : '');
   const grp = (g: P) => `<tr><td style="padding:10px 12px;background:#FFF8E6;border-radius:8px;font:13px Arial,sans-serif;color:#1A1F2B">
       <b style="color:#9A6A00">${esc(g.t)}</b> <span style="background:#fff;color:#9A6A00;border-radius:10px;padding:1px 8px;font:700 11px Arial,sans-serif">${g.n}</span>
-      ${(g.items || []).map((x: P) => `<div style="margin-top:4px;font-size:12px"><a href="${esc(APP_URL)}#/kayit/${esc(x.no)}" style="color:#C8102E;text-decoration:none;font-weight:700">${esc(x.code)}</a> ${esc(x.title)}${ex(g, x) ? ` <span style="color:#8A91A0">· ${ex(g, x)}</span>` : ''}</div>`).join('')}
+      ${(g.items || []).map((x: P) => `<div style="margin-top:4px;font-size:12px"><a href="${esc(APP_URL)}${esc(x.href || (x.no ? '#/kayit/' + x.no : '#/'))}" style="color:#C8102E;text-decoration:none;font-weight:700">${esc(x.code)}</a> ${esc(x.title)}${ex(g, x) ? ` <span style="color:#8A91A0">· ${ex(g, x)}</span>` : ''}</div>`).join('')}
       ${g.n > (g.items || []).length ? `<div style="margin-top:4px;font-size:12px;color:#8A91A0">ve ${g.n - (g.items || []).length} kayıt daha</div>` : ''}
     </td></tr><tr><td style="height:6px"></td></tr>`;
   return `<tr><td style="padding:12px 22px 4px">

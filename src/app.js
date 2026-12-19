@@ -150,6 +150,9 @@ function trErr(e) {
   if (/contracts_amount_chk/.test(m)) return 'Bedel negatif olamaz.';
   if (/row-level security|permission denied/i.test(m)) return 'Bu işlem için yetkiniz yok.';
   if (/Invalid login/i.test(m)) return 'E-posta veya şifre hatalı.';
+  if (/should be different/i.test(m)) return 'Yeni şifre eskisinden farklı olmalı.';
+  if (/Password should be at least|weak password/i.test(m)) return 'Şifre çok zayıf: en az 8 karakter, harf ve rakam içermeli.';
+  if (/reauthentication|session.*missing|Auth session missing/i.test(m)) return 'Oturum süresi doldu. Çıkış yapıp yeniden girin.';
   if (/Email not confirmed/i.test(m)) return 'E-posta adresi henüz onaylanmamış. Yöneticinize başvurun.';
   if (/Failed to fetch|NetworkError/i.test(m)) return 'Sunucuya ulaşılamadı. İnternet bağlantınızı kontrol edin.';
   return m;
@@ -250,7 +253,7 @@ function shell() {
       <div class="user" id="user"><span class="av">${esc(initials(me.full_name || me.email))}</span>
         <div><b>${esc(me.full_name || me.email)}</b><small>${ROLES[me.role] || 'Ekip Üyesi'}</small></div>
         <span class="chev">${ico('down')}</span>
-        <div class="umenu" id="umenu"><div style="padding:8px 10px;font-size:12px" class="muted">${esc(me.email)}</div><a id="mailt">${ico('mail')}<span id="mailL">${mailLbl()}</span></a><a id="theme">${ico('moon')}<span id="themeL">${isDark() ? 'Açık Tema' : 'Karanlık Tema'}</span></a><a id="logout">${ico('out')}Çıkış Yap</a></div>
+        <div class="umenu" id="umenu"><div style="padding:8px 10px;font-size:12px" class="muted">${esc(me.email)}</div><a id="mailt">${ico('mail')}<span id="mailL">${mailLbl()}</span></a><a id="theme">${ico('moon')}<span id="themeL">${isDark() ? 'Açık Tema' : 'Karanlık Tema'}</span></a><a id="pwch">${ico('lock')}Şifremi Değiştir</a><a id="logout">${ico('out')}Çıkış Yap</a></div>
       </div>
     </header>
     <nav class="side" id="side"></nav>
@@ -282,6 +285,7 @@ function shell() {
   $('#mailt').onclick = (e) => { e.stopPropagation(); toggleDigest(); };
   $('#theme').onclick = (e) => { e.stopPropagation(); setTheme(isDark() ? 'light' : 'dark'); $('#themeL').textContent = isDark() ? 'Açık Tema' : 'Karanlık Tema'; const m = $('#main'); if (m) renderCharts(m); };
   $('#logout').onclick = async () => { await sb.auth.signOut(); location.hash = '#/'; boot(); };
+  $('#pwch').onclick = (e) => { e.stopPropagation(); $('#umenu').classList.remove('open'); pwChangeForm(); };
 }
 
 const lsJ = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) || d; } catch (e) { return d; } };
@@ -476,14 +480,21 @@ function missingChecks(costRows) {
   }
   return G.filter((g) => g.rows.length);
 }
-function missingCard(el, costRows) {
+async function missingCard(el, costRows) {
   if (!el || !el.isConnected) return;
   const G = missingChecks(costRows);
+  // sözleşme ve ürün kontrolleri sunucudan (yönetim)
+  if (isManager()) {
+    const { data } = await sb.rpc('missing_info', { p_limit: 50 }).then((r) => r, () => ({ data: null }));
+    const IC = { ctr: 'doc', prod: 'key' }, D = { ctr: 'Bitiş tarihi ya da ihbar süresi girilmeyen sözleşmeler için yenileme / fesih uyarısı üretilemez.', prod: 'Ürün veya lisans bir sözleşmeye bağlı değil; yenileme ve bakım takibi sözleşmeden yapılır.' };
+    (data || []).filter((g) => IC[g.k]).forEach((g) => G.push({ k: g.k, ico: IC[g.k], t: g.t, d: D[g.k], rows: (g.items || []).map((x) => ({ href: x.href || (x.no ? `#/kayit/${x.no}` : '#/sozlesmeler'), code: x.code, title: x.title, extra: x.extra })) }));
+    if (!el.isConnected) return;
+  }
   const n = G.reduce((a, g) => a + g.rows.length, 0);
-  const row = (x) => `<a class="mii" href="#/kayit/${x.w.item_no}"><span class="code">${esc(rc(x.w))}</span><span class="mit">${x.a ? `<b>${esc(x.a.title)}</b><small>${esc(x.w.title)}</small>` : esc(x.w.title)}</span>${x.extra ? `<small class="muted">${esc(x.extra)}</small>` : ''}</a>`;
+  const row = (x) => `<a class="mii" href="${x.href || `#/kayit/${x.w.item_no}`}"><span class="code">${esc(x.code || rc(x.w))}</span><span class="mit">${x.a ? `<b>${esc(x.a.title)}</b><small>${esc(x.w.title)}</small>` : esc(x.title || x.w.title)}</span>${x.extra ? `<small class="muted">${esc(x.extra)}</small>` : ''}</a>`;
   el.innerHTML = `<div class="ch">${ico('warn')}Eksik Bilgiler ${n ? `<span class="tag t-bekliyor" style="margin-left:6px">${n}</span>` : ''}<span class="muted" style="font-weight:500;font-size:12px;margin-left:6px">· ${isManager() ? 'tüm kayıtlar' : 'sorumlu olduğunuz kayıtlar'}</span></div>
     ${n ? `<div class="mig">${G.map((g) => `<details class="mig1"><summary><span class="ic">${ico(g.ico)}</span><span class="mgt"><b>${g.t}</b><small>${g.d}</small></span><span class="mgn">${g.rows.length}</span></summary><div class="mil">${g.rows.map(row).join('')}</div></details>`).join('')}</div>`
-      : `<div class="alert ok">${ico('check')}<div><b>Eksik bilgi yok</b><small>Bitiş tarihi, proje ekibi, bütçe ve masraf yeri bilgileri tamam.</small></div></div>`}`;
+      : `<div class="alert ok">${ico('check')}<div><b>Eksik bilgi yok</b><small>Bitiş tarihi, proje ekibi, bütçe, masraf yeri ve sözleşme bilgileri tamam.</small></div></div>`}`;
   el.style.display = '';
 }
 function homePlans(box, items) {
@@ -5556,11 +5567,12 @@ async function viewUsers(main) {
   ${S.profiles.map((p) => `<tr data-id="${p.id}" style="cursor:default"><td><input class="fn" value="${esc(p.full_name || '')}" placeholder="Ad Soyad" style="border:1px solid var(--line);border-radius:7px;padding:6px 8px;width:100%"></td><td>${esc(p.email)}</td>${hasPhone ? `<td><input class="ph2" value="${esc(p.phone || '')}" placeholder="Telefon" style="border:1px solid var(--line);border-radius:7px;padding:6px 8px;width:140px"></td>` : ''}
     <td><select class="rl" style="border:1px solid var(--line);border-radius:7px;padding:6px" ${p.id === S.me.id ? 'disabled title="Kendi rolünüzü değiştiremezsiniz"' : ''}>${opts(ROLES, p.role)}</select></td>
     <td><label class="chk"><input type="checkbox" class="ac" ${p.is_active ? 'checked' : ''} ${p.id === S.me.id ? 'disabled' : ''}>${p.is_active ? 'Aktif' : '<span class="late">Onay bekliyor</span>'}</label></td>
-    <td>${fD(p.created_at)}</td><td><button class="btn sm o sv">Kaydet</button></td></tr>`).join('')}
+    <td>${fD(p.created_at)}${p.must_change_pw ? '<br><small class="muted">şifresini henüz belirlemedi</small>' : ''}</td><td class="nw"><button class="btn sm o sv">Kaydet</button>${p.id !== S.me.id && isAdmin() ? ` <button class="btn sm o rpw" title="Yeni geçici şifre oluştur">${ico('lock')}Şifre Sıfırla</button>` : ''}</td></tr>`).join('')}
   </tbody></table></div></div>
   `;
   $('#newP').onclick = () => personForm(() => viewUsers(main));
   $$('tr[data-id]').forEach((tr) => {
+    const rp = $('.rpw', tr); if (rp) rp.onclick = () => adminResetPw(S.profiles.find((x) => x.id === tr.dataset.id), () => viewUsers(main));
     $('.sv', tr).onclick = async () => {
       const upd = { full_name: $('.fn', tr).value.trim() || null };
       if ($('.ph2', tr)) upd.phone = $('.ph2', tr).value.trim() || null;
@@ -5589,13 +5601,105 @@ function viewLogin(msg) {
     <div class="fld"><label>Şifre</label><input name="password" type="password" autocomplete="current-password" required></div>
     ${msg ? `<div class="err">${esc(msg)}</div>` : ''}
     <button class="btn" type="submit">Giriş Yap</button>
+    <a class="lnk fgt" id="fgt" href="javascript:void 0">Şifremi unuttum</a>
   </form></div>`;
+  $('#fgt').onclick = () => viewForgot($('#lf').email.value.trim());
   $('#lf').onsubmit = async (e) => {
     e.preventDefault();
     const b = $('button', e.target); b.disabled = true; b.textContent = 'Giriş yapılıyor…';
     const { error } = await sb.auth.signInWithPassword({ email: e.target.email.value.trim(), password: e.target.password.value });
     if (error) return viewLogin(trErr(error));
     boot();
+  };
+}
+// ---------------------------------------------------------------- ŞİFRE
+const pwErr = (a, b) => (a.length < 8 ? 'Şifre en az 8 karakter olmalı.' : !/[A-Za-zÇĞİÖŞÜçğıöşü]/.test(a) || !/\d/.test(a) ? 'Şifre en az bir harf ve bir rakam içermeli.' : a !== b ? 'Şifreler birbiriyle aynı değil.' : '');
+const pwHint = '<small class="muted" style="display:block;margin-top:4px">En az 8 karakter; en az bir harf ve bir rakam.</small>';
+function viewForgot(email) {
+  ROOT().innerHTML = `<div class="login">${loginSide()}<form class="box" id="ff">
+    <div class="lbrand">${logo('lg-c')}<span>Sistem ve Süreç Yönetimi</span></div>
+    <h2>Şifremi Unuttum</h2><p class="muted">E-posta adresinizi yazın; şifrenizi yenilemeniz için bir bağlantı gönderelim.</p>
+    <div class="fld"><label>E-posta</label><input name="email" type="email" autocomplete="username" required value="${esc(email || '')}"></div>
+    <button class="btn" type="submit">Sıfırlama Bağlantısı Gönder</button>
+    <a class="lnk fgt" id="bk" href="javascript:void 0">← Girişe dön</a>
+  </form></div>`;
+  $('#bk').onclick = () => viewLogin();
+  $('#ff').onsubmit = async (e) => {
+    e.preventDefault();
+    const em = e.target.email.value.trim(), b = $('button', e.target); b.disabled = true; b.textContent = 'Gönderiliyor…';
+    const { error } = await sb.functions.invoke('sifre', { body: { mode: 'forgot', email: em } });
+    if (error) { b.disabled = false; b.textContent = 'Sıfırlama Bağlantısı Gönder'; return toast(/Failed to send|fetch/i.test(error.message) ? 'Sunucuya ulaşılamadı. Biraz sonra yeniden deneyin.' : 'İstek gönderilemedi.', true); }
+    $('#ff').innerHTML = `<div class="lbrand">${logo('lg-c')}<span>Sistem ve Süreç Yönetimi</span></div>
+      <h2>E-postanızı kontrol edin</h2><p class="muted" style="margin-top:8px"><b>${esc(em)}</b> adresi sistemde kayıtlıysa birkaç dakika içinde bir şifre sıfırlama bağlantısı gelecek. Bağlantı 1 saat geçerlidir.</p>
+      <p class="muted" style="font-size:12.5px">E-posta gelmezse gereksiz (spam) klasörüne bakın ya da yöneticinizden şifrenizi sıfırlamasını isteyin.</p>
+      <button class="btn" type="button" id="bk2">Girişe Dön</button>`;
+    $('#bk2').onclick = () => viewLogin();
+  };
+}
+// zorunlu şifre belirleme: geçici şifreyle ilk giriş, yönetici sıfırlaması ya da e-postadaki sıfırlama bağlantısı
+function viewSetPassword(me) {
+  const rec = S.recovery;
+  ROOT().innerHTML = `<div class="login">${loginSide()}<form class="box" id="sp">
+    <div class="lbrand">${logo('lg-c')}<span>Sistem ve Süreç Yönetimi</span></div>
+    <h2>${rec ? 'Yeni Şifre Belirleyin' : 'Şifrenizi Belirleyin'}</h2>
+    <p class="muted">${rec ? 'Hesabınız için yeni bir şifre belirleyin.' : `Hoş geldiniz${me.full_name ? ', ' + esc(me.full_name.split(' ')[0]) : ''}. Size verilen geçici şifre yerine yalnızca sizin bileceğiniz bir şifre belirleyin.`}</p>
+    <div class="fld"><label>Yeni şifre</label><input name="p1" type="password" autocomplete="new-password" required>${pwHint}</div>
+    <div class="fld"><label>Yeni şifre (tekrar)</label><input name="p2" type="password" autocomplete="new-password" required></div>
+    <div class="err" id="spe" style="display:none"></div>
+    <button class="btn" type="submit">Şifremi Kaydet ve Devam Et</button>
+    <a class="lnk fgt" id="spo" href="javascript:void 0">Çıkış Yap</a>
+  </form></div>`;
+  const f = $('#sp'), err = (m) => { const x = $('#spe'); x.textContent = m; x.style.display = m ? '' : 'none'; };
+  $('#spo').onclick = async () => { S.recovery = false; await sb.auth.signOut(); boot(); };
+  f.p1.focus();
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const m = pwErr(f.p1.value, f.p2.value); if (m) return err(m);
+    const b = $('button', f); b.disabled = true; b.textContent = 'Kaydediliyor…';
+    const { error } = await sb.auth.updateUser({ password: f.p1.value });
+    if (error) { b.disabled = false; b.textContent = 'Şifremi Kaydet ve Devam Et'; return err(trErr(error)); }
+    await sb.rpc('password_changed');
+    S.recovery = false; toast('Şifreniz kaydedildi.'); boot();
+  };
+}
+function pwChangeForm() {
+  const { f, close } = modal(`${mHead('lock', 'Şifremi Değiştir')}
+    <div class="fld"><label>Mevcut şifre</label><input name="p0" type="password" autocomplete="current-password" required></div>
+    <div class="fld"><label>Yeni şifre</label><input name="p1" type="password" autocomplete="new-password" required>${pwHint}</div>
+    <div class="fld"><label>Yeni şifre (tekrar)</label><input name="p2" type="password" autocomplete="new-password" required></div>
+    <div class="form-actions"><span class="sp"></span><button type="button" class="btn o" data-close>Vazgeç</button><button class="btn" type="submit">${ico('check')}Şifreyi Değiştir</button></div>`, 440);
+  f.p0.focus();
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const m = pwErr(f.p1.value, f.p2.value); if (m) return toast(m, true);
+    if (f.p1.value === f.p0.value) return toast('Yeni şifre eskisinden farklı olmalı.', true);
+    const b = $('button[type=submit]', f); b.disabled = true;
+    const { error: e0 } = await sb.auth.signInWithPassword({ email: S.me.email, password: f.p0.value });
+    if (e0) { b.disabled = false; return toast(/Invalid login/i.test(e0.message) ? 'Mevcut şifre hatalı.' : trErr(e0), true); }
+    const { error } = await sb.auth.updateUser({ password: f.p1.value });
+    if (error) { b.disabled = false; return toast(trErr(error), true); }
+    await sb.rpc('password_changed');
+    close(); toast('Şifreniz değiştirildi.');
+  };
+}
+async function adminResetPw(p, after) {
+  const { f, close } = modal(`${mHead('lock', 'Şifre Sıfırla')}
+    <p><b>${esc(p.full_name || p.email)}</b> için yeni bir geçici şifre oluşturulacak. Mevcut şifresi hemen geçersiz olur; kişi ilk girişte kendi şifresini belirlemek zorunda kalır.</p>
+    <p class="muted" style="font-size:12.5px">Kişi kendi şifresini unuttuysa giriş ekranındaki “Şifremi unuttum” ile e-postayla da sıfırlayabilir.</p>
+    <div class="form-actions"><span class="sp"></span><button type="button" class="btn o" data-close>Vazgeç</button><button class="btn" type="submit">${ico('lock')}Geçici Şifre Oluştur</button></div>`, 460);
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const b = $('button[type=submit]', f); b.disabled = true;
+    const { data, error } = await sb.functions.invoke('sifre', { body: { mode: 'admin_reset', user: p.id } });
+    let msg = data?.error;
+    if (error) { try { msg = (await error.context.json()).error; } catch { msg = error.message; } }
+    if (msg) { b.disabled = false; return toast(msg, true); }
+    f.innerHTML = `<div class="ch">${ico('check')}Geçici şifre oluşturuldu<span class="sp"></span></div>
+      <p>Aşağıdaki bilgileri kişiye güvenli bir yoldan iletin. İlk girişte kendi şifresini belirleyecek. <b>Bu şifre bir daha gösterilmeyecek.</b></p>
+      <div class="cred"><div><label>E-posta</label><b>${esc(data.email)}</b></div><div><label>Geçici şifre</label><b>${esc(data.password)}</b></div></div>
+      <div class="form-actions"><button type="button" class="btn o" id="cp">${ico('doc')}Kopyala</button><button type="button" class="btn" id="ok">Tamam</button></div>`;
+    $('#cp', f).onclick = () => { navigator.clipboard?.writeText(`E-posta: ${data.email}\nGeçici şifre: ${data.password}`); toast('Kopyalandı.'); };
+    $('#ok', f).onclick = () => { close(); after && after(); };
   };
 }
 function viewPending() {
@@ -5609,12 +5713,20 @@ function viewPending() {
 // ---------------------------------------------------------------- başlat
 async function boot() {
   ROOT().innerHTML = `<div class="boot">${logo('lg-c')}<i class="spin"></i></div>`;
+  const rc = new URLSearchParams(location.search).get('rc');
+  if (rc) {
+    history.replaceState(null, '', location.pathname + (location.hash || ''));
+    const { error: re } = await sb.auth.verifyOtp({ token_hash: rc, type: 'recovery' });
+    if (re) return viewLogin('Şifre sıfırlama bağlantısı geçersiz ya da süresi dolmuş. “Şifremi unuttum” ile yeniden isteyin.');
+    S.recovery = true;
+  }
   const { data } = await sb.auth.getSession();
   S.session = data.session;
   if (!S.session) return viewLogin();
   const { data: me, error } = await sb.from('profiles').select('*').eq('id', S.session.user.id).maybeSingle();
   if (error) return viewLogin(trErr(error));
   if (!me || !me.is_active) return viewPending();
+  if (S.recovery || me.must_change_pw) return viewSetPassword(me);
   S.me = me;
   await loadRefs();
   shell();

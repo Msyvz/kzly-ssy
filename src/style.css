@@ -1019,3 +1019,7 @@ a.tmc{cursor:pointer}a.tmc:hover{border-color:var(--navy)}
 .mit small{color:var(--ink3);font-size:12px}
 .mii>small{flex:none;text-align:right;max-width:45%}
 @media (max-width:700px){.mii{flex-wrap:wrap;gap:4px 10px}.mii .code{min-width:0}.mii>small{max-width:none;text-align:left;width:100%}.mgt small{display:none}}
+
+/* şifre */
+.login .fgt{display:block;text-align:center;margin-top:14px;font-size:13px;color:var(--red);font-weight:600;text-decoration:none}
+.login .fgt:hover{text-decoration:underline}

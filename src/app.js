@@ -224,6 +224,7 @@ const MENU = [
   ['device', 'IT Fatura Kontrolü', '#/it-fatura', 'mgr'],
   ['grp', 'Diğer'],
   ['chart', 'Raporlar', '#/raporlar'],
+  ['gear', 'Süreç KPI', '#/raporlar?r=kpi'],
   ['users', 'Kullanıcılar', '#/kullanicilar', 'admin'],
 ];
 
@@ -285,7 +286,7 @@ function renderSide() {
   const ctrN = (S.contracts || []).filter(ctrNeed).length;
   const mineN = myOpenActions().filter((a) => a.action_type === 'onay' || actLate(a) || (a.due_date && dt(a.due_date) <= today())).length;
   const vis = MENU.filter((m) => (m[3] !== 'admin' || isAdmin()) && (m[3] !== 'mgr' || isManager()));
-  const isOn = (m) => m[2] === '#/' ? h === '#/' || h === '' || h.startsWith('#/?') : m[2] === '#/tedarikciler' ? h.startsWith('#/tedarikci') : h === m[2] || (m[2] === '#/kayitlar' && h.startsWith('#/kayitlar') && !/tur=(cr|talep|hepsi)/.test(h)) || (h.startsWith(m[2]) && m[2] !== '#/kayitlar');
+  const isOn = (m) => m[2] === '#/' ? h === '#/' || h === '' || h.startsWith('#/?') : m[2] === '#/tedarikciler' ? h.startsWith('#/tedarikci') : h === m[2] || (m[2] === '#/kayitlar' && h.startsWith('#/kayitlar') && !/tur=(cr|talep|hepsi)/.test(h)) || (h.startsWith(m[2]) && m[2] !== '#/kayitlar' && !(m[2] === '#/raporlar' && h.startsWith('#/raporlar?r=kpi')));
   const badge = (m) => m[3] === 'mine' && mineN ? `<span class="n" title="Bugün / gecikmiş aksiyon ve bekleyen onay">${mineN}</span>` : m[3] === 'blocked' && blocked ? `<span class="n" title="Tıkalı kayıt">${blocked}</span>` : m[3] === 'ctr' && ctrN ? `<span class="n" title="30 gün içinde fesih / yenileme kararı gereken sözleşme">${ctrN}</span>` : '';
   const favs = lsJ('ssy_favs', []), closed = lsJ('ssy_side_closed', []);
   const link = (m) => { const f = favs.includes(m[2]); return `<a href="${m[2]}" class="${isOn(m) ? 'on' : ''}">${ico(m[0])}<span class="sl">${m[1]}</span>${badge(m)}<span class="fav ${f ? 'is' : ''}" data-fav="${m[2]}" role="button" title="${f ? 'Favorilerden çıkar' : 'Favorilere ekle'}">${ico('star')}</span></a>`; };
@@ -3566,7 +3567,7 @@ async function viewDocs(main) {
 }
 
 // ---------------------------------------------------------------- RAPORLAR
-const REP_TABS = { ozet: ['chart', 'Yönetim Özeti'], proje: ['list', 'Proje Durum Raporu'], aksiyon: ['check', 'Aksiyon Performansı'], talep: ['cr', 'Talep Analizi'], sozlesme: ['doc', 'Sözleşme Takvimi'] };
+const REP_TABS = { ozet: ['chart', 'Yönetim Özeti'], proje: ['list', 'Proje Durum Raporu'], aksiyon: ['check', 'Aksiyon Performansı'], talep: ['cr', 'Talep Analizi'], sozlesme: ['doc', 'Sözleşme Takvimi'], kpi: ['gear', 'Süreç KPI'] };
 const REP_P = { ay: 'Bu Ay', '3ay': 'Son 3 Ay', yil: 'Bu Yıl', '12ay': 'Son 12 Ay', ozel: 'Özel Aralık' };
 const SER = ['#257de0', '#f47230'];
 const nTR = (v, d = 0) => Number(v || 0).toLocaleString('tr-TR', { maximumFractionDigits: d });
@@ -3614,7 +3615,7 @@ function colSvg(cats, series, o, W) {
   const svg = `<svg class="cc" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(o.title || '')}">
     ${ticks.map((t) => `<line x1="${L}" x2="${W - R}" y1="${y(t)}" y2="${y(t)}" class="gl"/><text x="${L - 6}" y="${y(t) + 4}" class="tk" text-anchor="end">${tickF(t, o.money)}</text>`).join('')}
     ${cats.map((c, i) => { const x0 = L + band * i + (band - (n * bw + (n - 1) * 2)) / 2; return `<g class="hov" data-tip="${tipA(c.tip || `${c.label}\n` + series.map((s, j) => `${s.name}: ${o.money ? money(Math.round(c.vals[j])) : nTR(c.vals[j])}`).join('\n'))}"><rect x="${L + band * i}" y="${T}" width="${band}" height="${ph}" class="hit"/>${st ? stackP(x0, c) : series.map((s, j) => `<path d="${bar(x0 + j * (bw + 2), c.vals[j])}" fill="${s.color}"/>`).join('')}</g>${(cats.length - 1 - i) % skip === 0 ? `<text x="${L + band * i + band / 2}" y="${H - 6}" class="tk" text-anchor="middle">${esc(c.label)}</text>` : ''}`; }).join('')}
-    <line x1="${L}" x2="${W - R}" y1="${T + ph}" y2="${T + ph}" class="ax"/>${o.avg ? `<line x1="${L}" x2="${W - R}" y1="${y(o.avg)}" y2="${y(o.avg)}" class="avg"/><text x="${W - R - 4}" y="${y(o.avg) - 5}" class="tk avgt" text-anchor="end">ort. ${tickF(o.avg, o.money)}</text>` : ''}</svg>`;
+    <line x1="${L}" x2="${W - R}" y1="${T + ph}" y2="${T + ph}" class="ax"/>${o.avg ? `<line x1="${L}" x2="${W - R}" y1="${y(o.avg)}" y2="${y(o.avg)}" class="avg"/><text x="${W - R - 4}" y="${y(o.avg) - 5}" class="tk avgt" text-anchor="end">${o.avgLabel || 'ort.'} ${tickF(o.avg, o.money)}</text>` : ''}</svg>`;
   return svg;
 }
 const CC = new Map(); let ccSeq = 0;
@@ -3672,8 +3673,8 @@ async function viewReports(main, q) {
   const tab = REP_TABS[q.get('r')] ? q.get('r') : 'ozet';
   const st = { p: '12ay', a: '', b: '', k: '', o: '', ...JSON.parse(sessionStorage.getItem('ssy_rep') || '{}') };
   const save = () => sessionStorage.setItem('ssy_rep', JSON.stringify(st));
-  const hasPeriod = ['ozet', 'aksiyon', 'talep'].includes(tab);
-  main.innerHTML = `<div class="ph noprint"><div><h1>Raporlar</h1><p>Yönetim özeti, proje durum raporu, aksiyon performansı, talep analizi ve sözleşme takvimi. Her rapor yazdırılabilir (PDF) ve Excel’e aktarılabilir.</p></div><span class="sp"></span><button class="btn o" id="rxls">${ico('doc')}Excel’e Aktar</button><button class="btn" id="rprint">${ico('doc')}Yazdır / PDF</button></div>
+  const hasPeriod = ['ozet', 'aksiyon', 'talep', 'kpi'].includes(tab);
+  main.innerHTML = `<div class="ph noprint"><div><h1>Raporlar</h1><p>Yönetim özeti, proje durum raporu, aksiyon performansı, talep analizi, sözleşme takvimi ve süreç KPI karnesi. Her rapor yazdırılabilir (PDF) ve Excel’e aktarılabilir.</p></div><span class="sp"></span><button class="btn o" id="rxls">${ico('doc')}Excel’e Aktar</button><button class="btn" id="rprint">${ico('doc')}Yazdır / PDF</button></div>
     <div class="ptabs rtabs noprint">${Object.entries(REP_TABS).map(([k, v]) => `<a href="#/raporlar?r=${k}" class="${k === tab ? 'on' : ''}">${ico(v[0])}${v[1]}</a>`).join('')}</div>
     <div class="filters noprint" id="rflt">${hasPeriod ? `<div class="seg" id="rper">${Object.entries(REP_P).map(([k, v]) => `<a data-p="${k}" class="${st.p === k ? 'on' : ''}">${v}</a>`).join('')}</div><span id="rcus" ${st.p === 'ozel' ? '' : 'style="display:none"'} class="dl"><input type="date" id="ra" value="${esc(st.a)}"> – <input type="date" id="rb" value="${esc(st.b)}"></span>` : ''}<span id="rx"></span></div>
     <div class="rep" id="rep">${skel(4, true)}</div>`;
@@ -3827,12 +3828,13 @@ const REP_FN = {
     const [crR, prR] = await Promise.all([sb.from('change_requests').select('*'), sb.from('procurement_requests').select('*')]);
     if (crR.error) throw crR.error;
     const crs = (crR.data || []).map((c) => ({ ...c, w: itemById(c.work_item_id) })).filter((c) => c.w);
+    const crStart = (c) => c.w.start_date || c.w.created_at; // talebin iş başlangıç tarihi (sisteme giriş değil)
     const prs = (prR.data || []).map((p) => ({ ...p, w: itemById(p.work_item_id) })).filter((p) => p.w);
-    const inP = crs.filter((c) => inR(c.w.created_at, r)), prIn = prs.filter((p) => inR(p.w.created_at, r));
+    const inP = crs.filter((c) => inR(crStart(c), r)), prIn = prs.filter((p) => inR(p.w.created_at, r));
     const approved = inP.filter((c) => c.approval_result === 'onaylandi' || ['onaylandi', 'gelistirme', 'uat', 'canli', 'kapandi'].includes(c.stage));
     const rejected = inP.filter((c) => c.stage === 'reddedildi' || c.approval_result === 'reddedildi');
     const live = crs.filter((c) => c.live_date && inR(c.live_date, r));
-    const leads = live.map((c) => dayDiff(c.w.created_at, c.live_date)).filter((x) => x >= 0);
+    const leads = live.map((c) => dayDiff(crStart(c), c.live_date)).filter((x) => x >= 0);
     const openCr = crs.filter((c) => OPEN(c.w) && !['canli', 'kapandi', 'reddedildi'].includes(c.stage));
     const ms = repMonths(r);
     const grp = (list, f, map) => { const m = {}; list.forEach((x) => { const k = f(x) || '—'; m[k] = (m[k] || 0) + 1; }); return Object.entries(m).map(([k, v]) => ({ label: map ? map[k] || (k === '—' ? 'Belirtilmemiş' : k) : k === '—' ? 'Belirtilmemiş' : k, v })).sort((a, b) => b.v - a.v); };
@@ -3843,19 +3845,109 @@ const REP_FN = {
         ${repKpi('g', 'check', 'Onaylanan', approved.length, inP.length ? `<small>gelenlerin %${pct(approved.length, inP.length)}’i</small>` : '<small>talep</small>')}
         ${repKpi('r', 'x', 'Reddedilen', rejected.length, '<small>talep</small>')}
         ${repKpi('g', 'check', 'Canlıya Alınan', live.length, leads.length ? `<small>ort. ${nTR(leads.reduce((a, b) => a + b, 0) / leads.length)} günde</small>` : '<small>dönemde</small>')}
-        ${repKpi('y', 'clock', 'Açık Talep Yaşı', openCr.length ? nTR(openCr.reduce((a, c) => a + daysSince(c.w.created_at), 0) / openCr.length) + ' gün' : '—', '<small>ortalama bekleme</small>')}
+        ${repKpi('y', 'clock', 'Açık Talep Yaşı', openCr.length ? nTR(openCr.reduce((a, c) => a + daysSince(crStart(c)), 0) / openCr.length) + ' gün' : '—', '<small>ortalama bekleme</small>')}
         ${repKpi('b', 'cart', 'Satın Alma Talebi', prIn.length, prAmt ? `<small>tahmini ${moneyK(prAmt)}</small>` : '<small>dönemde</small>')}
       </div>
       <div class="rgrid">
-        ${repSec('Aylara Göre Gelen Talepler', colChart(ms.map((m) => ({ label: m.label, full: m.a.toLocaleDateString('tr-TR', { month: 'long', year: 'numeric' }), vals: [crs.filter((c) => inM(c.w.created_at, m)).length, prs.filter((p) => inM(p.w.created_at, m)).length] })), [{ name: 'Talep / İstek', color: SER[0] }, { name: 'Satın Alma', color: SER[1] }]), { icon: 'chart', cls: 'wide' })}
+        ${repSec('Aylara Göre Gelen Talepler', colChart(ms.map((m) => ({ label: m.label, full: m.a.toLocaleDateString('tr-TR', { month: 'long', year: 'numeric' }), vals: [crs.filter((c) => inM(crStart(c), m)).length, prs.filter((p) => inM(p.w.created_at, m)).length] })), [{ name: 'Talep / İstek', color: SER[0] }, { name: 'Satın Alma', color: SER[1] }]), { icon: 'chart', cls: 'wide' })}
         ${repSec('Aşamalara Göre (tüm açık ve kapalı talepler)', hbars(Object.keys(CR_STAGES).map((k) => ({ label: CR_STAGES[k], v: crs.filter((c) => c.stage === k).length, href: '#/kayitlar?tur=cr' })).filter((x) => x.v), { empty: 'Talep yok.' }), { icon: 'list' })}
         ${repSec('Departmana Göre (dönemde gelen)', hbars(grp(inP, (c) => c.department).slice(0, 12), { empty: 'Dönemde talep yok.' }), { icon: 'users' })}
         ${repSec('Talep Türüne Göre', hbars(grp(inP, (c) => c.request_kind, REQ_KIND), { empty: 'Dönemde talep yok.' }), { icon: 'cr' })}
         ${repSec('Kategoriye Göre', hbars(grp(inP, (c) => c.category, CR_CAT), { empty: 'Dönemde talep yok.' }), { icon: 'filter' })}
       </div>
-      ${repSec(`En Uzun Bekleyen Açık Talepler <span class="cnt">${openCr.length}</span>`, miniTab([['Talep', (c) => itemLink(c.w)], ['Talep Eden', (c) => esc([c.requester_name, c.department].filter(Boolean).join(' · ') || '—')], ['Aşama', (c) => esc(CR_STAGES[c.stage] || c.stage)], ['Sorumlu', (c) => esc(pname(c.w.owner_id))], ['Açılış', (c) => fD(c.w.created_at), 'nw'], ['Bekleme', (c) => `<b class="${daysSince(c.w.created_at) > 30 ? 'late' : ''}">${daysSince(c.w.created_at)} gün</b>`, 'r nw']], openCr.sort((a, b) => (a.w.created_at < b.w.created_at ? -1 : 1)).slice(0, 25), 'Açık talep yok.'), { icon: 'clock' })}
+      ${repSec(`En Uzun Bekleyen Açık Talepler <span class="cnt">${openCr.length}</span>`, miniTab([['Talep', (c) => itemLink(c.w)], ['Talep Eden', (c) => esc([c.requester_name, c.department].filter(Boolean).join(' · ') || '—')], ['Aşama', (c) => esc(CR_STAGES[c.stage] || c.stage)], ['Sorumlu', (c) => esc(pname(c.w.owner_id))], ['Açılış', (c) => fD(crStart(c)), 'nw'], ['Bekleme', (c) => `<b class="${daysSince(crStart(c)) > 30 ? 'late' : ''}">${daysSince(crStart(c))} gün</b>`, 'r nw']], openCr.sort((a, b) => (a.w.created_at < b.w.created_at ? -1 : 1)).slice(0, 25), 'Açık talep yok.'), { icon: 'clock' })}
       ${prs.length ? repSec(`Satın Alma Talepleri (dönemde) <span class="cnt">${prIn.length}</span>`, miniTab([['Talep', (p) => itemLink(p.w)], ['Tür', (p) => esc(REQ_T[p.request_type] || '—')], ['Adet', (p) => nTR(p.quantity), 'r'], ['Tahmini Tutar', (p) => (p.estimated_amount != null ? money(p.estimated_amount, p.currency) : '—'), 'r nw'], ['Onay', (p) => esc(APPROVAL[p.approval_result] || 'Bekliyor')], ['Durum', (p) => tagS(p.w.status)]], prIn, 'Dönemde satın alma talebi yok.'), { icon: 'cart' }) : ''}`;
-    ctx.xls = () => csvDl('Talep Analizi', [['Kayıt No', (c) => rc(c.w)], ['Başlık', (c) => c.w.title], ['Tür', (c) => (c._pr ? 'Satın Alma' : REQ_KIND[c.request_kind] || '')], ['Talep Eden', (c) => c.requester_name || ''], ['Departman', (c) => c.department || ''], ['Aşama / Durum', (c) => (c._pr ? STATUS[c.w.status] : CR_STAGES[c.stage] || '')], ['Kategori', (c) => CR_CAT[c.category] || ''], ['Onay', (c) => APPROVAL[c.approval_result] || ''], ['Açılış', (c) => fD(c.w.created_at)], ['Canlı Tarihi', (c) => fD(c.live_date)], ['Bekleme (gün)', (c) => (OPEN(c.w) ? daysSince(c.w.created_at) : '')], ['Sorumlu', (c) => pname(c.w.owner_id)]], [...inP, ...prIn.map((p) => ({ ...p, _pr: true }))]);
+    ctx.xls = () => csvDl('Talep Analizi', [['Kayıt No', (c) => rc(c.w)], ['Başlık', (c) => c.w.title], ['Tür', (c) => (c._pr ? 'Satın Alma' : REQ_KIND[c.request_kind] || '')], ['Talep Eden', (c) => c.requester_name || ''], ['Departman', (c) => c.department || ''], ['Aşama / Durum', (c) => (c._pr ? STATUS[c.w.status] : CR_STAGES[c.stage] || '')], ['Kategori', (c) => CR_CAT[c.category] || ''], ['Onay', (c) => APPROVAL[c.approval_result] || ''], ['Açılış', (c) => fD(crStart(c))], ['Canlı Tarihi', (c) => fD(c.live_date)], ['Bekleme (gün)', (c) => (OPEN(c.w) ? daysSince(crStart(c)) : '')], ['Sorumlu', (c) => pname(c.w.owner_id)]], [...inP, ...prIn.map((p) => ({ ...p, _pr: true }))]);
+  },
+
+  // ---- 6. Süreç KPI
+  async kpi(box, st, ctx, draw) {
+    const r = repRange(st), t = today();
+    const len = r.end - r.a, pr = { a: new Date(r.a.getTime() - len), end: r.a, b: new Date(r.a.getTime() - 864e5) };
+    const [crR, tg] = await Promise.all([sb.from('change_requests').select('*'), sb.from('app_settings').select('value').eq('key', 'kpi_targets').maybeSingle()]);
+    if (crR.error) throw crR.error;
+    const T = { cycle: 30, approve: 7, build: 21, ontime: 90, age: 30, act_ontime: 85, act_late: 10, proj_late: 10, blocked: 5, ...(tg.data?.value || {}) };
+    const deps = [...new Set((crR.data || []).map((c) => c.department).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'tr'));
+    $('#rx').innerHTML = `<select id="rdep"><option value="">Birim: Tümü</option>${deps.map((d) => `<option ${d === st.dep ? 'selected' : ''}>${esc(d)}</option>`).join('')}</select>`;
+    $('#rdep').onchange = (e) => { st.dep = e.target.value; draw(); };
+    const all = (crR.data || []).map((c) => ({ ...c, w: itemById(c.work_item_id) })).filter((c) => c.w && c.stage !== 'reddedildi');
+    const crs = all.filter((c) => !st.dep || c.department === st.dep);
+    // iş tarihleri: kayıtların sisteme giriş tarihi değil, talebin gerçek başlangıç / onay / canlı tarihleri
+    const sD = (c) => c.w.start_date || isoD(new Date(c.w.created_at));
+    const eD = (c) => c.live_date || (c.w.status === 'tamamlandi' && c.w.completed_at ? isoD(new Date(c.w.completed_at)) : null);
+    const isDone = (c) => !!eD(c) && (['canli', 'kapandi'].includes(c.stage) || c.w.status === 'tamamlandi');
+    const avg = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
+    const days = (a, b) => (a && b ? dayDiff(a, b) : null);
+    const calc = (R) => {
+      const done = crs.filter((c) => isDone(c) && inR(eD(c), R));
+      const cyc = done.map((c) => days(sD(c), eD(c))).filter((x) => x != null && x >= 0);
+      const apr = crs.filter((c) => c.approval_date && inR(c.approval_date, R)).map((c) => days(sD(c), c.approval_date)).filter((x) => x != null && x >= 0);
+      const bld = done.filter((c) => c.approval_date).map((c) => days(c.approval_date, eD(c))).filter((x) => x != null && x >= 0);
+      const wd = done.filter((c) => c.w.due_date), ot = wd.filter((c) => eD(c) <= c.w.due_date);
+      const A = (S.actions || []).filter((a) => a.status === 'tamamlandi' && a.due_date && inR(a.completed_at, R)), aot = A.filter((a) => isoD(new Date(a.completed_at)) <= a.due_date);
+      return { inN: crs.filter((c) => inR(sD(c), R)).length, doneN: done.length, cycle: avg(cyc), cycN: cyc.length, approve: avg(apr), aprN: apr.length, build: avg(bld), bldN: bld.length, ontime: wd.length ? (ot.length / wd.length) * 100 : null, otN: wd.length, act_ontime: A.length ? (aot.length / A.length) * 100 : null, aN: A.length };
+    };
+    const C = calc(r), P = calc(pr);
+    const openCr = crs.filter((c) => !isDone(c) && OPEN(c.w));
+    const age = avg(openCr.map((c) => daysSince(sD(c))));
+    const oa = (S.actions || []).filter((a) => a.status === 'acik'), la = oa.filter(actLate);
+    const pj = (S.items || []).filter((w) => PLAN_TYPES.includes(w.item_type) && OPEN(w)), pl = pj.filter((w) => w.due_date && dt(w.due_date) < t);
+    const opAll = (S.items || []).filter(OPEN), bl = opAll.filter((w) => w.is_blocked);
+    const fx = (v, u) => (v == null ? '—' : u === '%' ? '%' + nTR(v) : nTR(v, 1) + ' gün');
+    // durum: hedefe göre yeşil / sarı (%20 tolerans) / kırmızı
+    const rag = (v, tgt, low) => { if (v == null || tgt == null) return ['—', 'k0']; const ok = low ? v <= tgt : v >= tgt; if (ok) return ['Hedefte', 'k1']; const near = low ? v <= tgt * 1.2 : v >= tgt * 0.8; return near ? ['Hedefe yakın', 'k2'] : ['Hedefin dışında', 'k3']; };
+    const trend = (v, p, low) => { if (v == null || p == null || Math.abs(v - p) < 0.05) return '<span class="muted">—</span>'; const better = low ? v < p : v > p; return `<span class="${better ? 'up' : 'dn'}">${v > p ? '▲' : '▼'} ${better ? 'iyileşti' : 'kötüleşti'}</span>`; };
+    const K = [
+      { k: 'cycle', g: 'Talep', n: 'Talep çevrim süresi', d: 'Talebin başlangıcından canlıya alınmasına kadar geçen ortalama süre', v: C.cycle, p: P.cycle, u: 'g', low: true, nn: C.cycN },
+      { k: 'approve', g: 'Talep', n: 'Onay süresi', d: 'Talep başlangıcından onay tarihine ortalama süre', v: C.approve, p: P.approve, u: 'g', low: true, nn: C.aprN },
+      { k: 'build', g: 'Talep', n: 'Uygulama süresi', d: 'Onaydan canlıya alınmaya ortalama süre', v: C.build, p: P.build, u: 'g', low: true, nn: C.bldN },
+      { k: 'ontime', g: 'Talep', n: 'Zamanında teslim oranı', d: 'Bitiş tarihinde ya da öncesinde canlıya alınan taleplerin oranı', v: C.ontime, p: P.ontime, u: '%', nn: C.otN },
+      { k: 'age', g: 'Talep', n: 'Açık talep yaşı', d: 'Hâlâ açık taleplerin ortalama bekleme süresi (bugün itibarıyla)', v: age, p: null, u: 'g', low: true, nn: openCr.length, now: true },
+      { k: 'act_ontime', g: 'Aksiyon', n: 'Aksiyon zamanında kapanma', d: 'Dönemde kapanan aksiyonlardan son tarihinde kapananların oranı', v: C.act_ontime, p: P.act_ontime, u: '%', nn: C.aN },
+      { k: 'act_late', g: 'Aksiyon', n: 'Geciken aksiyon oranı', d: 'Açık aksiyonlardan son tarihi geçmiş olanların oranı (bugün itibarıyla)', v: oa.length ? (la.length / oa.length) * 100 : null, p: null, u: '%', low: true, nn: oa.length, now: true },
+      { k: 'proj_late', g: 'Proje', n: 'Geciken proje oranı', d: 'Açık projelerden bitiş tarihi geçmiş olanların oranı (bugün itibarıyla)', v: pj.length ? (pl.length / pj.length) * 100 : null, p: null, u: '%', low: true, nn: pj.length, now: true },
+      { k: 'blocked', g: 'Proje', n: 'Tıkalı kayıt oranı', d: 'Açık kayıtlardan “tıkalı” işaretli olanların oranı (bugün itibarıyla)', v: opAll.length ? (bl.length / opAll.length) * 100 : null, p: null, u: '%', low: true, nn: opAll.length, now: true },
+    ].map((x) => ({ ...x, s: rag(x.v, T[x.k], x.low) }));
+    const cnt = (c) => K.filter((x) => x.s[1] === c).length;
+    // aylık eğilim
+    const ms = repMonths(r);
+    const mLbl = (m) => m.a.toLocaleDateString('tr-TR', { month: 'long', year: 'numeric' });
+    const mCyc = ms.map((m) => { const d = crs.filter((c) => isDone(c) && inM(eD(c), m)), x = d.map((c) => days(sD(c), eD(c))).filter((v) => v != null && v >= 0); return { label: m.label, full: mLbl(m), vals: [x.length ? Math.round(avg(x)) : 0], tip: `${mLbl(m)}\n${x.length ? `Ort. çevrim: ${nTR(avg(x), 1)} gün (${x.length} talep)` : 'Tamamlanan talep yok'}\nHedef: ≤ ${T.cycle} gün` }; });
+    const mOt = ms.map((m) => { const d = crs.filter((c) => isDone(c) && c.w.due_date && inM(eD(c), m)), o = d.filter((c) => eD(c) <= c.w.due_date); const A = (S.actions || []).filter((a) => a.status === 'tamamlandi' && a.due_date && inM(a.completed_at, m)), ao = A.filter((a) => isoD(new Date(a.completed_at)) <= a.due_date);
+      return { label: m.label, full: mLbl(m), vals: [d.length ? Math.round((o.length / d.length) * 100) : 0, A.length ? Math.round((ao.length / A.length) * 100) : 0], tip: `${mLbl(m)}\nTalep zamanında teslim: ${d.length ? '%' + pct(o.length, d.length) + ` (${o.length}/${d.length})` : 'veri yok'}\nAksiyon zamanında kapanma: ${A.length ? '%' + pct(ao.length, A.length) + ` (${ao.length}/${A.length})` : 'veri yok'}` }; });
+    const mFlow = ms.map((m) => ({ label: m.label, full: mLbl(m), vals: [crs.filter((c) => inM(sD(c), m)).length, crs.filter((c) => isDone(c) && inM(eD(c), m)).length] }));
+    // birim kırılımı
+    const byDep = {}; all.forEach((c) => { const k = c.department || 'Belirtilmemiş'; (byDep[k] ||= []).push(c); });
+    const depRows = Object.entries(byDep).map(([k, L]) => { const inP = L.filter((c) => inR(sD(c), r)), d = L.filter((c) => isDone(c) && inR(eD(c), r)), cy = d.map((c) => days(sD(c), eD(c))).filter((x) => x != null && x >= 0), wd = d.filter((c) => c.w.due_date), o = wd.filter((c) => eD(c) <= c.w.due_date), op = L.filter((c) => !isDone(c) && OPEN(c.w));
+      return { k, inN: inP.length, doneN: d.length, cyc: avg(cy), ot: wd.length ? (o.length / wd.length) * 100 : null, open: op.length, age: avg(op.map((c) => daysSince(sD(c)))) }; }).filter((x) => x.inN || x.doneN || x.open).sort((a, b) => b.inN - a.inN || b.open - a.open);
+    // türe göre süreler
+    const kinds = Object.keys(REQ_KIND).concat(['_']).map((k) => { const L = crs.filter((c) => (c.request_kind || '_') === k && isDone(c) && inR(eD(c), r)); return { k, l: REQ_KIND[k] || 'Belirtilmemiş', n: L.length, apr: avg(L.filter((c) => c.approval_date).map((c) => days(sD(c), c.approval_date)).filter((x) => x >= 0)), bld: avg(L.filter((c) => c.approval_date).map((c) => days(c.approval_date, eD(c))).filter((x) => x >= 0)), cyc: avg(L.map((c) => days(sD(c), eD(c))).filter((x) => x >= 0)) }; }).filter((x) => x.n);
+    // darboğaz: açık taleplerin aşamaları
+    const stg = Object.keys(CR_STAGES).map((k) => { const L = openCr.filter((c) => c.stage === k); return { label: CR_STAGES[k], v: L.length, sub: L.length ? `ort. ${nTR(avg(L.map((c) => daysSince(sD(c)))))} gündür açık` : '', tip: `${CR_STAGES[k]}: ${L.length} açık talep${L.length ? '\nEn eski: ' + Math.max(...L.map((c) => daysSince(sD(c)))) + ' gün' : ''}` }; }).filter((x) => x.v);
+    const mgr = isManager();
+    box.innerHTML = `${repHead('Süreç KPI', `${r.label}${st.dep ? ' · ' + esc(st.dep) : ''} · önceki dönem: ${pr.a.toLocaleDateString('tr-TR')} – ${pr.b.toLocaleDateString('tr-TR')}`)}
+      <div class="kpis">
+        ${repKpi(cnt('k3') ? 'r' : cnt('k2') ? 'y' : 'g', 'chart', 'KPI Karnesi', `${cnt('k1')} / ${K.filter((x) => x.s[1] !== 'k0').length}`, `<small>hedefte · ${cnt('k2')} yakın · ${cnt('k3')} dışında</small>`)}
+        ${repKpi('b', 'cr', 'Gelen / Tamamlanan Talep', `${C.inN} / ${C.doneN}`, `<small>önceki dönem ${P.inN} / ${P.doneN}</small>`)}
+        ${repKpi(rag(C.cycle, T.cycle, true)[1] === 'k3' ? 'r' : 'g', 'clock', 'Ort. Çevrim Süresi', fx(C.cycle, 'g'), `<small>hedef ≤ ${T.cycle} gün · ${C.cycN} talep</small>`)}
+        ${repKpi(rag(C.ontime, T.ontime)[1] === 'k3' ? 'r' : 'g', 'check', 'Zamanında Teslim', fx(C.ontime, '%'), `<small>hedef ≥ %${T.ontime} · ${C.otN} talep</small>`)}
+      </div>
+      ${repSec('KPI Karnesi', `<div class="tw"><table class="rtab kpit"><thead><tr><th>Alan</th><th>Gösterge</th><th class="r">Dönem</th><th class="r">Hedef</th><th>Durum</th><th class="r">Önceki Dönem</th><th>Eğilim</th><th class="r">Veri</th></tr></thead><tbody>${K.map((x) => `<tr><td class="muted">${x.g}</td><td><b>${x.n}</b><br><small class="muted">${x.d}</small></td><td class="r nw"><b>${fx(x.v, x.u)}</b></td><td class="r nw">${x.low ? '≤ ' : '≥ '}${fx(T[x.k], x.u)}</td><td><span class="kst ${x.s[1]}">${x.s[0]}</span></td><td class="r nw">${x.now ? '<small class="muted">anlık</small>' : fx(x.p, x.u)}</td><td class="nw">${x.now ? '' : trend(x.v, x.p, x.low)}</td><td class="r muted">${x.nn}</td></tr>`).join('')}</tbody></table></div><p class="muted" style="font-size:12px;margin:8px 0 0">Süreler kayıtların sisteme giriliş tarihinden değil, talebin <b>başlangıç</b>, <b>onay</b> ve <b>canlıya alınma</b> tarihlerinden hesaplanır. “Hedefe yakın”: hedefin %20 yakınında. “Veri”: hesaplamaya giren kayıt sayısı; az veriyle hesaplanan değerleri temkinli yorumlayın.</p>`, { icon: 'check', right: mgr ? `<button class="btn sm o noprint" id="kpitg">${ico('edit')}Hedefleri Düzenle</button>` : '' })}
+      <div class="rgrid">
+        ${repSec('Aylık Ortalama Çevrim Süresi (gün)', colChart(mCyc, [{ name: 'Ort. çevrim süresi', color: SER[0] }], { title: 'Aylık ortalama çevrim süresi', avg: T.cycle, avgLabel: 'hedef', h: 200 }), { icon: 'clock' })}
+        ${repSec('Aylık Zamanında Teslim / Kapanma (%)', colChart(mOt, [{ name: 'Talep zamanında teslim %', color: SER[0] }, { name: 'Aksiyon zamanında kapanma %', color: SER[1] }], { title: 'Zamanında oranlar', h: 200 }), { icon: 'check' })}
+        ${repSec('Aylık Gelen ve Tamamlanan Talepler', colChart(mFlow, [{ name: 'Gelen (başlangıç)', color: SER[0] }, { name: 'Tamamlanan (canlı)', color: SER[1] }], { title: 'Gelen ve tamamlanan', h: 200 }), { icon: 'cr' })}
+        ${repSec(`Darboğaz: Açık Taleplerin Aşamaları <span class="cnt">${openCr.length}</span>`, hbars(stg, { empty: 'Açık talep yok.' }), { icon: 'warn' })}
+      </div>
+      ${repSec('Birim Bazında Talep Performansı', miniTab([['Birim', (x) => esc(x.k)], ['Gelen', (x) => nTR(x.inN), 'r'], ['Tamamlanan', (x) => nTR(x.doneN), 'r'], ['Ort. Çevrim', (x) => (x.cyc == null ? '—' : `<span class="${x.cyc > T.cycle ? 'late' : ''}">${nTR(x.cyc, 1)} gün</span>`), 'r nw'], ['Zamanında %', (x) => (x.ot == null ? '—' : `<span class="${x.ot < T.ontime ? 'late' : ''}">%${nTR(x.ot)}</span>`), 'r'], ['Açık', (x) => nTR(x.open), 'r'], ['Açık Talep Yaşı', (x) => (x.age == null ? '—' : nTR(x.age) + ' gün'), 'r nw']], depRows, 'Dönemde talep yok.'), { icon: 'users' })}
+      ${repSec('Talep Türüne Göre Süreler (dönemde tamamlanan)', miniTab([['Tür', (x) => esc(x.l)], ['Adet', (x) => nTR(x.n), 'r'], ['Ort. Onay', (x) => (x.apr == null ? '—' : nTR(x.apr, 1) + ' gün'), 'r nw'], ['Ort. Uygulama', (x) => (x.bld == null ? '—' : nTR(x.bld, 1) + ' gün'), 'r nw'], ['Ort. Toplam Çevrim', (x) => (x.cyc == null ? '—' : `<b>${nTR(x.cyc, 1)} gün</b>`), 'r nw']], kinds, 'Dönemde tamamlanan talep yok.'), { icon: 'cr' })}`;
+    $('#kpitg') && ($('#kpitg').onclick = () => {
+      const F = [['cycle', 'Talep çevrim süresi (en fazla, gün)'], ['approve', 'Onay süresi (en fazla, gün)'], ['build', 'Uygulama süresi (en fazla, gün)'], ['ontime', 'Zamanında teslim oranı (en az, %)'], ['age', 'Açık talep yaşı (en fazla, gün)'], ['act_ontime', 'Aksiyon zamanında kapanma (en az, %)'], ['act_late', 'Geciken aksiyon oranı (en fazla, %)'], ['proj_late', 'Geciken proje oranı (en fazla, %)'], ['blocked', 'Tıkalı kayıt oranı (en fazla, %)']];
+      const { f, close } = modal(`${mHead('edit', 'KPI Hedefleri')}<p class="muted" style="font-size:12.5px;margin:-4px 0 12px">Hedefler tüm kullanıcılar için geçerlidir ve KPI karnesindeki renkleri belirler.</p><div class="grid2">${F.map(([k, l]) => fIn(k, l, T[k], { type: 'number', step: '1' })).join('')}</div><div class="form-actions"><span class="sp"></span><button type="button" class="btn o" data-close>Vazgeç</button><button class="btn" type="submit">${ico('check')}Kaydet</button></div>`, 680);
+      f.onsubmit = async (e) => { e.preventDefault(); const v = {}; for (const [k] of F) { if (f[k].value === '') continue; const n = Number(f[k].value); if (!(n >= 0)) return toast('Hedefler 0 veya daha büyük olmalı.', true); v[k] = n; }
+        const { error } = await sb.rpc('set_kpi_targets', { p: v }); if (error) return toast(trErr(error), true); toast('KPI hedefleri kaydedildi.'); close(); draw(); };
+    });
+    ctx.xls = () => csvDl('Surec_KPI', [['Alan', (x) => x.g], ['Gösterge', (x) => x.n], ['Tanım', (x) => x.d], ['Dönem Değeri', (x) => (x.v == null ? '' : numTR(Math.round(x.v * 10) / 10))], ['Birim', (x) => (x.u === '%' ? '%' : 'gün')], ['Hedef', (x) => `${x.low ? '<=' : '>='} ${T[x.k]}`], ['Durum', (x) => x.s[0]], ['Önceki Dönem', (x) => (x.now || x.p == null ? '' : numTR(Math.round(x.p * 10) / 10))], ['Veri (kayıt)', (x) => x.nn]], K);
   },
 
   // ---- 5. Sözleşme takvimi

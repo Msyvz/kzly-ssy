@@ -939,3 +939,8 @@ html[data-theme=dark] .rk1{background:#16392A;color:#7FDCA2}html[data-theme=dark
 .rhis{font-size:12.5px}.rhis .rh{display:flex;flex-direction:column;gap:2px;padding:6px 0;border-bottom:1px dashed var(--line)}.rhis .rh span{color:var(--ink)}
 a.rlink{display:inline-flex;align-items:center;gap:3px;font-weight:600}a.rlink .i{width:12px;height:12px}
 @media (max-width:900px){.rgrid{grid-template-columns:1fr}}
+
+/* süreç kpi */
+.kpit td{vertical-align:top}.kpit small{font-size:11.5px}
+.kst{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:700;white-space:nowrap}
+.kst.k1{background:var(--green-l);color:var(--green)}.kst.k2{background:var(--amber-l);color:var(--amber-d)}.kst.k3{background:var(--red-l);color:var(--red)}.kst.k0{background:var(--soft);color:var(--mute)}

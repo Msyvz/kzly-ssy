@@ -52,6 +52,22 @@ const RAG: Record<string, { c: string; bg: string; t: string }> = {
 const ragOf = (p: P) => (p.manual?.rag || p.auto_rag) as string;
 const ST: Record<string, string> = { bekliyor: 'Beklemede', yapilacak: 'Yapılacak', devam: 'Devam ediyor', test: 'Test', tamamlandi: 'Tamamlandı', iptal: 'İptal' };
 
+// eksik bilgi bölümü (ana sayfadaki "Eksik Bilgiler" kartıyla aynı kontroller)
+function missingH(M: P) {
+  const gs: P[] = (M || []).filter((g: P) => g.n > 0);
+  const n = gs.reduce((a: number, g: P) => a + Number(g.n), 0);
+  if (!n) return `<tr><td style="padding:10px 22px 6px;font:13px Arial,sans-serif;color:#1E8E4E"><b>Eksik bilgi yok.</b> Bitiş tarihi, proje ekibi, bütçe ve masraf yeri bilgileri tamam.</td></tr>`;
+  const ex = (g: P, x: P) => (x.extra ? (g.k === 'cc' ? tl(Number(x.extra)) : esc(x.extra)) : '');
+  const grp = (g: P) => `<tr><td style="padding:10px 12px;background:#FFF8E6;border-radius:8px;font:13px Arial,sans-serif;color:#1A1F2B">
+      <b style="color:#9A6A00">${esc(g.t)}</b> <span style="background:#fff;color:#9A6A00;border-radius:10px;padding:1px 8px;font:700 11px Arial,sans-serif">${g.n}</span>
+      ${(g.items || []).map((x: P) => `<div style="margin-top:4px;font-size:12px"><a href="${esc(APP_URL)}#/kayit/${esc(x.no)}" style="color:#C8102E;text-decoration:none;font-weight:700">${esc(x.code)}</a> ${esc(x.title)}${ex(g, x) ? ` <span style="color:#8A91A0">· ${ex(g, x)}</span>` : ''}</div>`).join('')}
+      ${g.n > (g.items || []).length ? `<div style="margin-top:4px;font-size:12px;color:#8A91A0">ve ${g.n - (g.items || []).length} kayıt daha</div>` : ''}
+    </td></tr><tr><td style="height:6px"></td></tr>`;
+  return `<tr><td style="padding:12px 22px 4px">
+    <div style="font:700 14px Arial,sans-serif;color:#0B084B;margin-bottom:4px">Eksik Bilgiler <span style="font-weight:400;color:#8A91A0;font-size:12px">· toplam ${n}</span></div>
+    <div style="font:12px Arial,sans-serif;color:#5B6472;margin-bottom:8px">Raporun doğru hesaplanması için tamamlanması gereken bilgiler. Tümü uygulamada Ana Sayfa → Eksik Bilgiler kartında.</div>
+    <table width="100%" cellpadding="0" cellspacing="0">${gs.map(grp).join('')}</table></td></tr>`;
+}
 function render(R: P, name?: string | null) {
   const ps: P[] = R.projects || [];
   const cnt = { kirmizi: 0, sari: 0, yesil: 0 } as Record<string, number>;
@@ -90,11 +106,13 @@ function render(R: P, name?: string | null) {
       <table cellpadding="0" cellspacing="0" width="100%"><tr>${pill('kirmizi', cnt.kirmizi)}${pill('sari', cnt.sari)}${pill('yesil', cnt.yesil)}</tr></table>
     </td></tr>
     <tr><td style="padding:14px 22px 6px"><table width="100%" cellpadding="0" cellspacing="0">${cards || '<tr><td style="font:13px Arial,sans-serif;color:#5B6472">Bu hafta raporlanacak proje yok.</td></tr>'}</table></td></tr>
+    ${missingH(R.missing)}
     <tr><td style="padding:6px 22px 20px"><a href="${esc(APP_URL)}#/haftalik" style="background:#E01A22;color:#fff;text-decoration:none;padding:10px 18px;border-radius:8px;font:700 13px Arial,sans-serif;display:inline-block">Raporu Uygulamada Aç</a></td></tr>
     <tr><td style="padding:14px 22px;background:#F7F8FA;font:11px Arial,sans-serif;color:#8A91A0">Kırmızı: blokaj, bitiş tarihi geçmesi, bütçe aşımı, kritik risk veya 3+ geciken aksiyon. Sarı: bitişe az kalması, geciken aksiyon, yüksek risk, bütçenin %80'inin kullanılması, dış taraf beklemesi. Proje sorumlusu durumu elle de belirleyebilir.</td></tr>
   </table></body></html>`;
 }
-const text = (R: P) => (R.projects || []).map((p: P) => `[${RAG[ragOf(p)].t}] ${p.code} ${p.title}${p.manual?.summary ? ' — ' + p.manual.summary : ''}`).join('\n');
+const text = (R: P) => (R.projects || []).map((p: P) => `[${RAG[ragOf(p)].t}] ${p.code} ${p.title}${p.manual?.summary ? ' — ' + p.manual.summary : ''}`).join('\n')
+  + ((R.missing || []).length ? '\n\nEksik Bilgiler:\n' + (R.missing || []).map((g: P) => `- ${g.t}: ${g.n}`).join('\n') : '');
 const subject = (R: P) => `SSY haftalık proje durumu · ${fD(R.week_start)}–${fD(R.week_end)}`;
 
 // deno-lint-ignore no-explicit-any
@@ -106,7 +124,8 @@ async function log(user_id: string | null, kind: string, item_count: number, sta
 async function report(week?: string | null) {
   const { data, error } = await admin.rpc('weekly_report', { p_week: week || null });
   if (error) throw error;
-  return data as P;
+  const { data: mi } = await admin.rpc('missing_info', { p_limit: 5 });
+  return { ...(data as P), missing: mi || [] } as P;
 }
 async function sendAll(R: P) {
   if (!configured()) return { configured: false, sent: 0 };

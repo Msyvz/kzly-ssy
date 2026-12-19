@@ -920,3 +920,22 @@ html[data-theme=dark] #rtip{background:#2A3050}
 .bbar b{position:absolute;top:-2px;bottom:-2px;width:2px;background:#0B084B;opacity:.55}
 .btab .binp{width:130px;text-align:right}
 @media (max-width:760px){.btab .binp{width:100px}}
+
+/* risk kaydı */
+.rsc{display:inline-block;padding:2px 8px;border-radius:999px;font-weight:700;font-size:12px;white-space:nowrap}
+.rk1{background:#DCF3E4;color:#137A3A}.rk2{background:#FFF1C9;color:#8A5A00}.rk3{background:#FFDDBE;color:#A3480B}.rk4{background:#FAD4D6;color:#B5121B}
+html[data-theme=dark] .rk1{background:#16392A;color:#7FDCA2}html[data-theme=dark] .rk2{background:#3A3115;color:#F3CF6B}html[data-theme=dark] .rk3{background:#40291A;color:#FFB27A}html[data-theme=dark] .rk4{background:#45191D;color:#FF8F96}
+.rgrid{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:14px;margin-top:14px}
+.hm{display:grid;grid-template-columns:18px 1fr;grid-template-rows:1fr auto;gap:4px 6px;max-width:420px}
+.hm-y{writing-mode:vertical-rl;transform:rotate(180deg);font-size:11.5px;color:var(--mute);text-align:center;font-weight:600}
+.hm-x{grid-column:2;text-align:center;font-size:11.5px;color:var(--mute);font-weight:600}
+.hm-g{display:grid;grid-template-columns:20px repeat(5,1fr);gap:4px}
+.hm-l{display:flex;align-items:center;justify-content:center;font-size:11.5px;color:var(--mute);font-weight:600}
+.hm-c{aspect-ratio:1.5;border:2px solid transparent;border-radius:8px;font:700 15px inherit;cursor:pointer;opacity:.45;font-family:inherit}
+.hm-c.has{opacity:1}.hm-c:hover{border-color:var(--ink)}.hm-c.on{border-color:var(--navy);box-shadow:0 0 0 2px var(--navy) inset}
+.hm-k{display:flex;flex-wrap:wrap;gap:10px;margin-top:10px;font-size:11.5px;color:var(--mute)}.hm-k i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+.rtab2 tr[data-risk]{cursor:pointer}.rtab2 tr.rk-row td:first-child{box-shadow:3px 0 0 #E30A17 inset}
+.rscore{background:var(--soft);border-radius:10px;padding:10px 12px;font-size:13px}
+.rhis{font-size:12.5px}.rhis .rh{display:flex;flex-direction:column;gap:2px;padding:6px 0;border-bottom:1px dashed var(--line)}.rhis .rh span{color:var(--ink)}
+a.rlink{display:inline-flex;align-items:center;gap:3px;font-weight:600}a.rlink .i{width:12px;height:12px}
+@media (max-width:900px){.rgrid{grid-template-columns:1fr}}

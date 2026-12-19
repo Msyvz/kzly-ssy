@@ -182,7 +182,7 @@ async function loadRefs() {
   ]);
   S.profiles = p.data || []; S.companies = c.data || []; S.vendors = v.data || [];
   S.pmap = Object.fromEntries(S.profiles.map((x) => [x.id, x]));
-  const [, , , , tk] = await Promise.all([loadActions().catch(() => {}), loadContracts().catch(() => {}), loadCatalog().catch(() => {}), loadCC().catch(() => {}), sb.from('change_requests').select('ticket_no').limit(1)]);
+  const [, , , , tk] = await Promise.all([loadActions().catch(() => {}), loadContracts().catch(() => {}), loadCatalog().catch(() => {}), loadCC().catch(() => {}), sb.from('change_requests').select('ticket_no').limit(1), loadRisks().catch(() => {})]);
   S.ticketReady = !tk.error;
 }
 async function loadActions() {
@@ -207,6 +207,7 @@ const MENU = [
   ['task', 'Görevlerim', '#/gorevlerim', 'mine'],
   ['check', 'Aksiyonlar', '#/aksiyonlar'],
   ['clock', 'Zaman Planı', '#/zaman-plani'],
+  ['shield', 'Risk Kaydı', '#/riskler'],
   ['list', 'Projeler ve Planlar', '#/kayitlar', 'blocked'],
   ['cr', 'Talep ve İstekler', '#/kayitlar?tur=cr'],
   ['cart', 'Satın Alma Talepleri', '#/kayitlar?tur=talep'],
@@ -323,6 +324,7 @@ async function route() {
     else if (path === '/masraf-merkezleri') await viewCC(main);
     else if (path === '/maliyetler') await viewCosts(main);
     else if (path === '/butce') await viewBudget(main);
+    else if (path === '/riskler') await viewRisks(main, q);
     else if (path === '/kayitlar') await viewList(main, q);
     else if (path === '/gorevlerim') await viewMine(main);
     else if (path === '/aksiyonlar') await viewActions(main, q);
@@ -1000,6 +1002,7 @@ async function viewDetail(main, no) {
         <div class="ch" style="margin-top:16px">${ico('device')}Cihazlar (kalem kalem)<span class="sp"></span>${edit || isManager() ? `<button class="btn sm" id="wan">${ico('plus')}Cihaz Ekle</button>` : ''}</div>
         ${assetTable(wAssets, { item: false, empty: 'Bu projeye bağlı cihaz yok. Ör. CCTV projesinde kameraları marka, model, seri no ile tek tek ekleyin.' })}
       </div>` : ''}
+      <div class="card" style="margin-top:14px" id="riskc"></div>
       <div class="card" style="margin-top:14px" id="ctrc"></div>
       <div class="card" style="margin-top:14px" id="costc"><div class="ch">${ico('money')}Maliyet ve Masraf Merkezi</div><div class="muted">Yükleniyor…</div></div>`;
   (async () => {
@@ -1013,6 +1016,16 @@ async function viewDetail(main, no) {
     const rl = () => viewDetail(main, no);
     bindContracts(box, rl);
     $('#wcn', box) && ($('#wcn', box).onclick = () => contractForm({ work_item_id: w.id }, rl));
+  })();
+  (async () => {
+    await loadRisks().catch(() => {});
+    const box = $('#riskc'); if (!box) return;
+    const list = (S.risks || []).filter((r) => r.work_item_id === w.id).sort((a, b) => riskOpen(b) - riskOpen(a) || b.score - a.score);
+    const op = list.filter(riskOpen), cr = op.filter((r) => r.score >= 15).length;
+    box.innerHTML = `<div class="ch">${ico('shield')}Riskler ${list.length ? `<span class="muted" style="font-weight:500;font-size:12px">${op.length} açık${cr ? ` · <span class="late">${cr} kritik</span>` : ''}</span>` : ''}<span class="sp"></span>${list.length ? `<a class="btn sm o" href="#/riskler?kayit=${w.id}">Isı haritası</a>` : ''}${S.me.is_active ? `<button class="btn sm" id="wrn">${ico('plus')}Risk Ekle</button>` : ''}</div>${riskTable(list, { item: false, empty: 'Bu kayıt için tanımlı risk yok. Projeyi geciktirebilecek, bütçe aşımına yol açabilecek ya da kaliteyi düşürebilecek durumları risk olarak ekleyin.' })}`;
+    const rl = () => viewDetail(main, no);
+    bindRisks(box, rl);
+    $('#wrn', box) && ($('#wrn', box).onclick = () => riskForm({ work_item_id: w.id }, rl));
   })();
   costCard($('#costc'), w, edit).catch((e) => { console.error(e); if ($('#costc')) $('#costc').innerHTML = '<div class="muted">Maliyet bilgisi yüklenemedi.</div>'; });
 
@@ -1181,6 +1194,15 @@ function buildHistory(w, notes, audit, docs = []) {
       else ev.push({ at: a.changed_at, who, kind: 'chg', label: lbl, icon: a.table_name === 'assets' ? 'device' : 'cart', cls: a.action === 'DELETE' ? 'd-block' : a.action === 'INSERT' ? 'd-new' : 'd-chg', html: `<p>${esc(t)}</p>` });
       return;
     }
+    if (a.table_name === 'risks') {
+      const n = a.new_data || a.old_data || {}, o = a.old_data || {}, t = `${n.ref_code || 'Risk'} “${n.title}”`;
+      if (a.action === 'INSERT') ev.push({ at: a.changed_at, who, kind: 'chg', label: 'Risk eklendi', icon: 'shield', cls: 'd-new', html: `<p>${esc(t)} · skor ${n.score} (${rLvl(n.score)[0]}) · sorumlu ${esc(pname(n.owner_id))}</p>` });
+      else if (a.action === 'DELETE') ev.push({ at: a.changed_at, who, kind: 'chg', label: 'Risk silindi', icon: 'x', cls: 'd-block', html: `<p>${esc(t)}</p>` });
+      else if (n.work_item_id !== w.id) ev.push({ at: a.changed_at, who, kind: 'chg', label: 'Risk kayıttan ayrıldı', icon: 'shield', cls: 'd-chg', html: `<p>${esc(t)}</p>` });
+      else if (n.status !== o.status) ev.push({ at: a.changed_at, who, kind: 'chg', label: `Risk ${RST[n.status]?.[0].toLocaleLowerCase('tr')}`, icon: 'shield', cls: n.status === 'gerceklesti' ? 'd-block' : n.status === 'kapandi' ? 'd-solve' : 'd-chg', html: `<p>${esc(t)}</p>` });
+      else if (n.score !== o.score) ev.push({ at: a.changed_at, who, kind: 'chg', label: 'Risk skoru değişti', icon: 'shield', cls: 'd-chg', html: `<p>${esc(t)}: ${o.score} → ${n.score} (${rLvl(n.score)[0]})</p>` });
+      return;
+    }
     if (a.table_name === 'actions') {
       const n = a.new_data || a.old_data || {}, o = a.old_data || {};
       const t = `${(n.ref_code || 'AKS')} “${n.title}”`;
@@ -1210,7 +1232,7 @@ function buildHistory(w, notes, audit, docs = []) {
 
 // ---------------------------------------------------------------- AKSİYONLAR (ortak)
 const itemById = (id) => (S.items || []).find((w) => w.id === id);
-const canManageAct = (a) => isManager() || a.assignee_id === S.me.id || a.created_by === S.me.id || (a.work_item_id && itemById(a.work_item_id) && canEdit(itemById(a.work_item_id)));
+const canManageAct = (a) => isManager() || a.assignee_id === S.me.id || a.created_by === S.me.id || (a.work_item_id && itemById(a.work_item_id) && canEdit(itemById(a.work_item_id))) || (a.risk_id && (S.risks || []).some((r) => r.id === a.risk_id && canEditRisk(r)));
 function actRow(a, o = {}) {
   const w = a.work_item_id ? itemById(a.work_item_id) : null;
   const done = a.status !== 'acik';
@@ -1225,7 +1247,7 @@ function actRow(a, o = {}) {
     ${a.action_type === 'onay' ? '' : ctl}
     <div class="ab">
       <div class="at"><span class="atype a-${a.action_type}">${ico(ACT_ICON[a.action_type])}${ACT_T[a.action_type]}</span><b>${esc(a.title)}</b></div>
-      <small><span class="muted">${(a.ref_code || 'AKS')}</span> · ${o.noLink ? '' : w ? `<a class="code" href="#/kayit/${w.item_no}">${rc(w)}</a> ${esc(w.title)} · ` : a.work_item_id ? 'Bağlı kayıt · ' : 'Kişisel · '}
+      <small><span class="muted">${(a.ref_code || 'AKS')}</span> · ${a.risk_id && !o.noRisk ? (() => { const r = (S.risks || []).find((x) => x.id === a.risk_id); return r ? `<a class="rlink" href="#/riskler?r=${esc(r.ref_code)}" title="${esc(r.title)}">${ico('shield')}${esc(r.ref_code)}</a> · ` : 'Önlem aksiyonu · '; })() : ''}${o.noLink ? '' : w ? `<a class="code" href="#/kayit/${w.item_no}">${rc(w)}</a> ${esc(w.title)} · ` : a.work_item_id ? 'Bağlı kayıt · ' : 'Kişisel · '}
       ${o.showAssignee || !mineA ? `Atanan: <b>${esc(pname(a.assignee_id))}</b> · ` : ''}${a.created_by !== a.assignee_id ? `Atayan: ${esc(pname(a.created_by))} · ` : ''}
       ${done ? `Kapandı ${fD(a.completed_at)}` : a.due_date ? `<span class="${late ? 'late' : isToday ? 'today' : ''}">Son tarih ${fD(a.due_date)}${late ? ` (${daysSince(a.due_date)} gün gecikti)` : isToday ? ' (bugün)' : ''}</span>` : 'Son tarih yok'}</small>
       ${a.depends_on ? (() => { const d = S.actions.find((x) => x.id === a.depends_on); return d ? `<small class="dep ${d.status === 'acik' ? 'wait' : ''}">${ico('right')}${d.status === 'acik' ? 'Önce bitmesi bekleniyor' : 'Bağlı olduğu aksiyon bitti'}: ${(d.ref_code || 'AKS')} ${esc(d.title)} · ${esc(pname(d.assignee_id))}</small>` : ''; })() : ''}
@@ -1272,7 +1294,7 @@ function actTable(list, f) {
       <td class="mono">${esc(a.ref_code || 'AKS')}</td>
       <td><span class="atype a-${a.action_type}">${ico(ACT_ICON[a.action_type])}${ACT_T[a.action_type]}</span></td>
       <td class="aname"><b>${esc(a.title)}</b>${a.description ? `<small>${esc(a.description)}</small>` : ''}${d ? `<small class="dep ${d.status === 'acik' ? 'wait' : ''}">${ico('right')}${d.status === 'acik' ? 'Önce bitmesi bekleniyor' : 'Bağlı olduğu aksiyon bitti'}: ${esc(d.ref_code || 'AKS')}</small>` : ''}${a.result_note ? `<small><b>Karar notu:</b> ${esc(a.result_note)}</small>` : ''}</td>
-      <td>${w ? `<a class="code" href="#/kayit/${w.item_no}">${rc(w)}</a><small class="rsub" title="${esc(w.title)}">${esc(w.title)}</small>` : '<span class="muted">Kişisel</span>'}</td>
+      <td>${w ? `<a class="code" href="#/kayit/${w.item_no}">${rc(w)}</a><small class="rsub" title="${esc(w.title)}">${esc(w.title)}</small>` : a.risk_id ? '' : '<span class="muted">Kişisel</span>'}${a.risk_id ? (() => { const r = (S.risks || []).find((x) => x.id === a.risk_id); return r ? `<small class="rsub"><a class="rlink" href="#/riskler?r=${esc(r.ref_code)}" title="${esc(r.title)}">${ico('shield')}${esc(r.ref_code)}</a> önlem aksiyonu</small>` : ''; })() : ''}</td>
       <td class="nw">${esc(pname(a.assignee_id))}</td>
       <td class="nw muted">${a.created_by !== a.assignee_id ? esc(pname(a.created_by)) : '—'}</td>
       <td class="nw">${done ? `<span class="muted">Kapandı ${fD(a.completed_at)}</span>` : a.due_date ? `<span class="${late ? 'late' : isToday ? 'today' : ''}">${fD(a.due_date)}${late ? `<small>${daysSince(a.due_date)} gün gecikti</small>` : isToday ? '<small>bugün</small>' : ''}</span>` : '<span class="muted">—</span>'}</td>
@@ -1286,11 +1308,13 @@ function actionForm(defaults = {}, after) {
   if (!S.actionsReady) return toast('Aksiyon özelliği henüz veritabanında kurulmadı.', true);
   const ed = !!defaults.id;
   const openItems = (S.items || []).filter((w) => OPEN(w) || w.id === defaults.work_item_id);
-  const assignable = (wid) => { const w = wid ? itemById(wid) : null; return isManager() || (w && canEdit(w)) ? activeProfiles() : { [S.me.id]: S.me.full_name || S.me.email }; };
+  const rk = defaults.risk_id ? (S.risks || []).find((x) => x.id === defaults.risk_id) : null;
+  const assignable = (wid) => { const w = wid ? itemById(wid) : null; return isManager() || (w && canEdit(w)) || (rk && canEditRisk(rk)) ? activeProfiles() : { [S.me.id]: S.me.full_name || S.me.email }; };
   const bg = document.createElement('div');
   bg.className = 'modal-bg';
   bg.innerHTML = `<form class="modal card" id="af">
-    <div class="ch">${ico(ed ? 'edit' : 'plus')}${ed ? (defaults.ref_code || 'AKS') + ' · Aksiyonu Düzenle' : 'Yeni Aksiyon'}<span class="sp"></span><a id="afx">${ico('x')}</a></div>
+    <div class="ch">${ico(ed ? 'edit' : 'plus')}${ed ? (defaults.ref_code || 'AKS') + ' · Aksiyonu Düzenle' : rk ? 'Yeni Önlem Aksiyonu' : 'Yeni Aksiyon'}<span class="sp"></span><a id="afx">${ico('x')}</a></div>
+    ${rk ? `<p class="muted" style="font-size:12.5px;margin:-4px 0 10px">${ico('shield')} Risk: <b>${esc(rk.ref_code)}</b> · ${esc(rk.title)}</p>${ed ? '' : `<input type="hidden" name="risk_id" value="${rk.id}">`}` : ''}
     <div class="grid2">
       ${fIn('title', 'Ne yapılacak?', defaults.title || '', { req: true, full: true, ph: 'Ör. Tedarikçiden revize teklif iste' })}
       ${fSel('action_type', 'Tür', ACT_T, defaults.action_type || 'aksiyon', { dis: ed && !!defaults.approval_result })}
@@ -2724,6 +2748,202 @@ async function viewCosts(main) {
     ['Kalem Tutarı (TL)', (r) => numTR(r.amount_try)], ["Dağıtılan Tutar (TL)", (r) => numTR(r.allocated_try)], ['Dağılım Kaynağı', (r) => ASRC[r.allocation_source] || 'Tanımsız'], ['Sanal Merkezden Dağıtım', (r) => ccById(r.dist_from_cc_id)?.code || ''],
   ], rowsF());
   draw();
+}
+
+// ---------------------------------------------------------------- RİSK KAYDI
+const RCAT = { teknik: 'Teknik / Sistem', takvim: 'Takvim', maliyet: 'Maliyet / Bütçe', tedarikci: 'Tedarikçi', kaynak: 'Kaynak / Personel', guvenlik: 'Bilgi Güvenliği', uyum: 'Mevzuat / Uyum', operasyonel: 'Operasyonel', diger: 'Diğer' };
+const RRESP = { azalt: 'Azalt (önlem al)', kacin: 'Kaçın (planı değiştir)', aktar: 'Aktar (sigorta / tedarikçi)', kabul: 'Kabul et (izle)' };
+const RRESP_S = { azalt: 'Azalt', kacin: 'Kaçın', aktar: 'Aktar', kabul: 'Kabul' };
+const RST = { acik: ['Açık', 't-devam'], izleniyor: ['İzleniyor', 't-bekliyor'], gerceklesti: ['Gerçekleşti', 't-iptal'], kapandi: ['Kapandı', 't-tamamlandi'] };
+const RPROB = { 1: '1 · Çok düşük (%10 altı)', 2: '2 · Düşük (%10–30)', 3: '3 · Orta (%30–50)', 4: '4 · Yüksek (%50–70)', 5: '5 · Çok yüksek (%70 üstü)' };
+const RIMP = { 1: '1 · Çok düşük (fark edilmez)', 2: '2 · Düşük (küçük gecikme / ek maliyet)', 3: '3 · Orta (kilometre taşı veya bütçe etkilenir)', 4: '4 · Yüksek (proje hedefi tehlikede)', 5: '5 · Çok yüksek (iş durur / ciddi zarar)' };
+const rLvl = (s) => (s >= 15 ? ['Kritik', 4] : s >= 10 ? ['Yüksek', 3] : s >= 5 ? ['Orta', 2] : ['Düşük', 1]);
+const rBadge = (s, small) => { if (!s) return '<span class="muted">—</span>'; const [l, n] = rLvl(s); return `<span class="rsc rk${n}" title="Olasılık × Etki = ${s}">${s}${small ? '' : ' · ' + l}</span>`; };
+const riskOpen = (r) => ['acik', 'izleniyor'].includes(r.status);
+const riskRevLate = (r) => riskOpen(r) && r.review_date && dt(r.review_date) < today();
+const riskTgt = (r) => (r.target_probability || r.target_impact ? (r.target_probability || r.probability) * (r.target_impact || r.impact) : null);
+const riskActs = (r) => (S.actions || []).filter((a) => a.risk_id === r.id);
+const canEditRisk = (r) => isManager() || (S.me?.is_active && (r.owner_id === S.me.id || r.created_by === S.me.id || (r.work_item_id && itemById(r.work_item_id) && canEdit(itemById(r.work_item_id)))));
+const rIso = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
+async function loadRisks() {
+  const { data, error } = await sb.from('risks').select('*').order('score', { ascending: false }).order('ref_seq');
+  if (error) { S.risks = []; throw error; }
+  S.risks = data; return data;
+}
+// 5×5 ısı haritası: satırlar olasılık (5→1), sütunlar etki (1→5)
+function heatMap(list, mode, sel) {
+  const pv = (r) => (mode === 'tgt' ? r.target_probability || r.probability : r.probability), iv = (r) => (mode === 'tgt' ? r.target_impact || r.impact : r.impact);
+  const cnt = {}; list.forEach((r) => { const k = pv(r) + '-' + iv(r); cnt[k] = (cnt[k] || 0) + 1; });
+  let h = '<div class="hm"><div class="hm-y">Olasılık →</div><div class="hm-g">';
+  for (let p = 5; p >= 1; p--) {
+    h += `<div class="hm-l">${p}</div>`;
+    for (let i = 1; i <= 5; i++) { const n = cnt[p + '-' + i] || 0, on = sel && sel.p === p && sel.i === i; h += `<button type="button" class="hm-c rk${rLvl(p * i)[1]} ${n ? 'has' : ''} ${on ? 'on' : ''}" data-hp="${p}" data-hi="${i}" title="Olasılık ${p} × Etki ${i} = ${p * i} · ${n} risk">${n || ''}</button>`; }
+  }
+  h += `<div></div>${[1, 2, 3, 4, 5].map((i) => `<div class="hm-l">${i}</div>`).join('')}</div><div class="hm-x">Etki →</div></div>`;
+  return h + `<div class="hm-k">${[1, 2, 3, 4].map((n) => `<span><i class="rk${n}"></i>${['Düşük (1–4)', 'Orta (5–9)', 'Yüksek (10–14)', 'Kritik (15–25)'][n - 1]}</span>`).join('')}</div>`;
+}
+// risk tablosu (risk sayfası ve kayıt detayı)
+function riskTable(list, o = {}) {
+  if (!list.length) return `<div class="empty">${o.empty || 'Risk yok.'}</div>`;
+  return `<div class="tw"><table class="rtab2"><thead><tr><th>Risk</th><th>Skor</th><th>Hedef</th><th>Yanıt</th><th>Sorumlu</th><th>Önlemler</th><th>Gözden Geçirme</th><th>Durum</th></tr></thead><tbody>${list.map((r) => {
+    const w = r.work_item_id && itemById(r.work_item_id), ac = riskActs(r), dn = ac.filter((a) => a.status === 'tamamlandi').length, lateA = ac.filter(actLate).length, t = riskTgt(r);
+    return `<tr data-risk="${r.id}" class="${riskOpen(r) && r.score >= 15 ? 'rk-row' : ''}"><td><span class="muted code">${esc(r.ref_code)}</span> <b>${esc(r.title)}</b><br><small class="muted">${RCAT[r.category] || ''}${w && o.item !== false ? ` · <a class="code" href="#/kayit/${w.item_no}">${rc(w)}</a> ${esc(w.title)}` : ''}</small></td>
+      <td class="nw">${rBadge(r.score)}<br><small class="muted">O ${r.probability} × E ${r.impact}</small></td><td class="nw">${t ? rBadge(t, true) : '<span class="muted">—</span>'}</td><td>${RRESP_S[r.response] || ''}</td><td>${r.owner_id ? whoH(r.owner_id, true) : '<span class="late">Atanmadı</span>'}</td>
+      <td class="nw">${ac.length ? `${dn}/${ac.length} bitti${lateA ? `<br><small class="late">${lateA} gecikmiş</small>` : ''}` : riskOpen(r) && r.response !== 'kabul' ? '<small class="late">Önlem aksiyonu yok</small>' : '<span class="muted">—</span>'}</td>
+      <td class="nw ${riskRevLate(r) ? 'late' : ''}">${riskOpen(r) ? fD(r.review_date) + (riskRevLate(r) ? `<br><small>${daysSince(r.review_date)} gün gecikti</small>` : '') : '—'}</td><td><span class="tag ${RST[r.status][1]}">${RST[r.status][0]}</span></td></tr>`;
+  }).join('')}</tbody></table></div>`;
+}
+function bindRisks(box, reload) { $$('tr[data-risk]', box).forEach((tr) => (tr.onclick = (e) => { if (e.target.closest('a')) return; const r = (S.risks || []).find((x) => x.id === tr.dataset.risk); if (r) riskForm(r, reload); })); }
+
+function riskForm(r = {}, after) {
+  const ed = !!r.id, can = !ed || canEditRisk(r), dis = !can;
+  const items = (S.items || []).filter((x) => OPEN(x) || x.id === r.work_item_id);
+  const people = S.profiles.filter((p) => p.is_active || p.id === r.owner_id);
+  const n30 = new Date(); n30.setDate(n30.getDate() + 30);
+  const { f, close } = modal(`${mHead(ed ? 'shield' : 'plus', ed ? `<span class="code">${esc(r.ref_code)}</span> · ${can ? 'Riski Düzenle' : 'Risk'}` : 'Yeni Risk')}
+    <div class="grid2">
+      ${fIn('title', 'Risk', r.title, { req: true, full: true, dis, ph: 'Ör. Tedarikçi entegrasyonu canlı tarihine yetişmeyebilir' })}
+      <div class="fld"><label>Bağlı Proje / Talep</label><select name="work_item_id" ${dis ? 'disabled' : ''}><option value="">— Genel (kayda bağlı değil)</option>${items.map((x) => `<option value="${x.id}" ${x.id === r.work_item_id ? 'selected' : ''}>${esc(rc(x))} · ${esc(x.title)}</option>`).join('')}</select></div>
+      ${fSel('category', 'Kategori', RCAT, r.category || 'operasyonel', { dis })}
+      <div class="fld"><label>Sorumlu</label><select name="owner_id" ${dis ? 'disabled' : ''}><option value="">— Seçiniz</option>${people.map((p) => `<option value="${p.id}" ${p.id === (r.owner_id || (!ed ? S.me.id : '')) ? 'selected' : ''}>${esc(p.full_name || p.email)}</option>`).join('')}</select></div>
+      ${ed ? fSel('status', 'Durum', Object.fromEntries(Object.entries(RST).map(([k, v]) => [k, v[0]])), r.status, { dis }) : '<div class="fld"></div>'}
+      <div class="sub full">Değerlendirme (Olasılık × Etki)</div>
+      ${fSel('probability', 'Olasılık', RPROB, String(r.probability || 3), { dis })}
+      ${fSel('impact', 'Etki', RIMP, String(r.impact || 3), { dis })}
+      <div class="full rscore" id="rsp"></div>
+      ${fSel('target_probability', 'Önlem Sonrası Hedef Olasılık', RPROB, r.target_probability ? String(r.target_probability) : '', { dis, empty: '— Belirtilmedi' })}
+      ${fSel('target_impact', 'Önlem Sonrası Hedef Etki', RIMP, r.target_impact ? String(r.target_impact) : '', { dis, empty: '— Belirtilmedi' })}
+      <div class="sub full">Yanıt ve Takip</div>
+      ${fSel('response', 'Yanıt Stratejisi', RRESP, r.response || 'azalt', { dis })}
+      ${fIn('review_date', 'Sonraki Gözden Geçirme', r.review_date || (ed ? '' : rIso(n30)), { type: 'date', dis })}
+      ${fTa('description', 'Risk Tanımı (neden → olay → sonuç)', r.description, { dis, ph: 'Ör. Tedarikçinin ekibi küçük olduğu için (neden) entegrasyon testleri gecikebilir (olay); bu durumda canlıya geçiş 1 ay kayar (sonuç).' })}
+      ${fTa('trigger_note', 'Erken Uyarı İşareti', r.trigger_note, { dis, ph: 'Riskin gerçekleşmek üzere olduğunu gösteren işaret. Ör. Test ortamı teslimi 1 haftadan fazla gecikirse.' })}
+      ${fTa('mitigation', 'Önlem Planı', r.mitigation, { dis, ph: 'Olasılığı ya da etkiyi düşürmek için ne yapılacak? Somut adımları aşağıdan “Önlem Aksiyonu” olarak atayın.' })}
+      ${fTa('contingency', 'B Planı (gerçekleşirse ne yapılacak)', r.contingency, { dis })}
+    </div>
+    ${ed ? `<div class="sub" style="display:flex;align-items:center;gap:8px">${ico('task')}Önlem Aksiyonları<span class="sp" style="flex:1"></span>${can && S.actionsReady ? `<button type="button" class="btn sm" id="rac">${ico('plus')}Önlem Aksiyonu Ekle</button>` : ''}</div><div id="ral"></div>
+      <div class="sub">${ico('clock')} Geçmiş</div><div id="rhis" class="rhis muted">Yükleniyor…</div>` : ''}
+    <div class="form-actions">${ed && (isManager() || r.created_by === S.me.id) ? `<button type="button" class="btn ghost" id="rdel">${ico('x')}Sil</button><span class="sp"></span>` : ''}
+      ${ed && can && riskOpen(r) ? `<button type="button" class="btn o" id="rrev" title="Bugün gözden geçirildi olarak işaretle, sonraki tarihi 30 gün sonraya al">${ico('check')}Gözden Geçirildi</button>` : ''}
+      <button type="button" class="btn o" data-close>${can ? 'Vazgeç' : 'Kapat'}</button>${can ? `<button class="btn" type="submit">${ico('check')}Kaydet</button>` : ''}</div>`, 820);
+  const sc = () => {
+    const p = Number(f.probability.value), i = Number(f.impact.value), tp = Number(f.target_probability.value) || null, ti = Number(f.target_impact.value) || null;
+    const t = tp || ti ? (tp || p) * (ti || i) : null;
+    $('#rsp', f).innerHTML = `Mevcut skor: ${rBadge(p * i)}${t ? ` <span class="muted">→</span> Önlem sonrası hedef: ${rBadge(t)}` : ''}${p * i >= 15 ? '<br><small class="muted">Kritik riskte bağlı projenin sorumlusuna da bildirim gider.</small>' : ''}`;
+  };
+  ['probability', 'impact', 'target_probability', 'target_impact'].forEach((k) => f[k].addEventListener('change', sc)); sc();
+  const drawActs = () => {
+    const box = $('#ral', f); if (!box) return;
+    const ac = riskActs(r);
+    box.innerHTML = ac.length ? ac.map((a) => actRow(a, { showAssignee: true, noLink: true, noRisk: true })).join('') : `<div class="muted" style="font-size:12.5px;padding:4px 0 8px">Henüz önlem aksiyonu yok.${r.response !== 'kabul' ? ' Önlem planındaki adımları kişilere atayarak takip edin.' : ''}</div>`;
+    bindActs(box, async () => { await loadActions(); drawActs(); after && after(true); });
+  };
+  drawActs();
+  $('#rac', f) && ($('#rac', f).onclick = () => actionForm({ risk_id: r.id, work_item_id: r.work_item_id || null, action_type: 'gorev', assignee_id: r.owner_id }, async () => { await loadActions(); drawActs(); after && after(true); }));
+  if (ed) (async () => {
+    const { data } = await sb.from('audit_logs').select('action,old_data,new_data,changed_by,changed_at').eq('table_name', 'risks').eq('record_id', r.id).order('changed_at', { ascending: false }).limit(50);
+    const box = $('#rhis', f); if (!box) return;
+    const rows = (data || []).map((a) => {
+      const n = a.new_data || {}, o = a.old_data || {}, ch = [];
+      if (a.action === 'INSERT') ch.push(`Oluşturuldu · skor ${rBadge(n.score, true)}`);
+      else {
+        if (n.score !== o.score) ch.push(`Skor ${rBadge(o.score, true)} → ${rBadge(n.score, true)}`);
+        if (n.status !== o.status) ch.push(`Durum: ${RST[o.status]?.[0]} → <b>${RST[n.status]?.[0]}</b>`);
+        if (n.owner_id !== o.owner_id) ch.push(`Sorumlu: ${esc(pname(o.owner_id))} → ${esc(pname(n.owner_id))}`);
+        if (n.last_review_at !== o.last_review_at) ch.push('Gözden geçirildi');
+        else if (n.review_date !== o.review_date) ch.push(`Gözden geçirme tarihi: ${fD(n.review_date)}`);
+        if (n.response !== o.response) ch.push(`Yanıt: ${RRESP_S[n.response]}`);
+        if (!ch.length) ch.push('Bilgiler güncellendi');
+      }
+      return `<div class="rh"><small>${fDT(a.changed_at)} · ${esc(pname(a.changed_by))}</small><span>${ch.join(' · ')}</span></div>`;
+    });
+    box.innerHTML = rows.join('') || 'Kayıt yok.';
+  })();
+  $('#rrev', f) && ($('#rrev', f).onclick = async () => {
+    const d = new Date(); d.setDate(d.getDate() + 30);
+    const { error } = await sb.from('risks').update({ last_review_at: new Date().toISOString(), review_date: rIso(d) }).eq('id', r.id);
+    if (error) return toast(trErr(error), true);
+    toast(`${r.ref_code} gözden geçirildi. Sonraki tarih: ${fD(rIso(d))}`); close(); after && after();
+  });
+  $('#rdel', f) && ($('#rdel', f).onclick = async () => {
+    const ac = riskActs(r).length;
+    if (!confirm(`${r.ref_code} · “${r.title}” riski silinsin mi?${ac ? `\n\nBağlı ${ac} önlem aksiyonu silinmez, yalnızca riskle bağlantısı kalkar.` : ''}`)) return;
+    const { data, error } = await sb.from('risks').delete().eq('id', r.id).select('id');
+    if (error || !data?.length) return toast(error ? trErr(error) : 'Bu riski silme yetkiniz yok.', true);
+    toast(`${r.ref_code} silindi.`); close(); after && after();
+  });
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    if (!can) return close();
+    const t = (k) => f[k].value.trim() || null, nn = (k) => (f[k].value ? Number(f[k].value) : null);
+    const v = { title: f.title.value.trim(), work_item_id: f.work_item_id.value || null, category: f.category.value, owner_id: f.owner_id.value || null, probability: nn('probability'), impact: nn('impact'),
+      target_probability: nn('target_probability'), target_impact: nn('target_impact'), response: f.response.value, review_date: f.review_date.value || null,
+      description: t('description'), trigger_note: t('trigger_note'), mitigation: t('mitigation'), contingency: t('contingency') };
+    if (ed) v.status = f.status.value;
+    if (!v.title) return toast('Risk başlığı zorunlu.', true);
+    if (!v.owner_id) return toast('Riskin bir sorumlusu olmalı.', true);
+    const btn = $('button[type=submit]', f); btn.disabled = true;
+    const q = ed ? sb.from('risks').update(v).eq('id', r.id) : sb.from('risks').insert({ ...v, created_by: S.me.id });
+    const { data, error } = await q.select('id,ref_code').single();
+    btn.disabled = false;
+    if (error) return toast(trErr(error), true);
+    toast(ed ? `${data.ref_code} güncellendi.` : `${data.ref_code} eklendi${v.owner_id !== S.me.id ? ', ' + pname(v.owner_id) + ' kişisine bildirildi' : ''}.`);
+    close(); after && after();
+  };
+  if (!dis) f.title.focus();
+}
+
+async function viewRisks(main, q) {
+  await Promise.all([loadItems(), loadActions().catch(() => {}), loadRisks()]);
+  const st = JSON.parse(sessionStorage.getItem('ssy_rsk') || '{}');
+  const F = { d: st.d || 'acik', m: st.m || 'cur', kayit: q.get('kayit') || '', cat: '', kisi: '', lvl: '', q: '', cell: null };
+  const draw = () => {
+    sessionStorage.setItem('ssy_rsk', JSON.stringify({ d: F.d, m: F.m }));
+    const all = S.risks, open = all.filter(riskOpen);
+    const base = all.filter((r) => (F.d === 'acik' ? riskOpen(r) : F.d === 'hepsi' ? true : r.status === F.d) && (!F.kayit || r.work_item_id === F.kayit) && (!F.cat || r.category === F.cat) && (!F.kisi || r.owner_id === F.kisi) && (!F.lvl || rLvl(r.score)[1] === Number(F.lvl)));
+    const pv = (r) => (F.m === 'tgt' ? r.target_probability || r.probability : r.probability), iv = (r) => (F.m === 'tgt' ? r.target_impact || r.impact : r.impact);
+    const qq = F.q.toLocaleLowerCase('tr');
+    const list = base.filter((r) => (!F.cell || (pv(r) === F.cell.p && iv(r) === F.cell.i)) && (!qq || `${r.ref_code} ${r.title} ${r.description || ''} ${r.mitigation || ''}`.toLocaleLowerCase('tr').includes(qq)));
+    const crit = open.filter((r) => r.score >= 15).length, revL = open.filter(riskRevLate).length, noOwn = open.filter((r) => !r.owner_id).length;
+    const actL = (S.actions || []).filter((a) => a.risk_id && actLate(a) && open.some((r) => r.id === a.risk_id)).length;
+    const noAct = open.filter((r) => r.response !== 'kabul' && !riskActs(r).length).length;
+    const itemsW = [...new Set(all.map((r) => r.work_item_id).filter(Boolean))].map(itemById).filter(Boolean);
+    const owners = [...new Set(all.map((r) => r.owner_id).filter(Boolean))];
+    const top = [...open].sort((a, b) => b.score - a.score || (a.review_date || '9').localeCompare(b.review_date || '9')).slice(0, 6);
+    const avg = open.length ? open.reduce((s, r) => s + r.score, 0) / open.length : 0, avgT = open.length ? open.reduce((s, r) => s + (riskTgt(r) || r.score), 0) / open.length : 0;
+    main.innerHTML = `<div class="ph"><div><h1>Risk Kaydı</h1><p>Proje ve taleplerin riskleri: olasılık × etki değerlendirmesi, sorumlu, önlem aksiyonları ve düzenli gözden geçirme. Sorumlulara bildirim ve günlük e-posta özetiyle hatırlatma gider.</p></div><span class="sp"></span>
+      <button class="btn o" id="rexp">${ico('doc')}Excel'e Aktar</button><button class="btn" id="rnew">${ico('plus')}Yeni Risk</button></div>
+      <div class="kpis">${kpiH('', 'b', 'shield', 'Açık Risk', open.length, `<small>${all.length - open.length} kapanmış / gerçekleşmiş</small>`)}${kpiH('', crit ? 'r' : 'g', 'warn', 'Kritik Risk', crit, `<small>skor 15 ve üstü · ort. skor ${avg.toLocaleString('tr-TR', { maximumFractionDigits: 1 })}${avgT && avgT < avg ? ` → hedef ${avgT.toLocaleString('tr-TR', { maximumFractionDigits: 1 })}` : ''}</small>`)}${kpiH('', revL ? 'y' : 'g', 'clock', 'Gözden Geçirmesi Geciken', revL, `<small>${noOwn ? noOwn + ' risk sorumlusuz · ' : ''}${noAct} riskte önlem aksiyonu yok</small>`)}${kpiH('', actL ? 'r' : 'g', 'task', 'Geciken Önlem Aksiyonu', actL, `<small>${(S.actions || []).filter((a) => a.risk_id && a.status === 'acik').length} açık önlem aksiyonu</small>`)}</div>
+      <div class="rgrid">
+        <div class="card"><div class="ch">${ico('chart')}Isı Haritası<span class="sp"></span><div class="seg" id="rhm"><a data-k="cur" class="${F.m === 'cur' ? 'on' : ''}">Mevcut</a><a data-k="tgt" class="${F.m === 'tgt' ? 'on' : ''}">Önlem sonrası</a></div></div>
+          ${heatMap(base, F.m, F.cell)}<p class="muted" style="font-size:12px;margin:8px 0 0">${F.cell ? `Seçili hücre: Olasılık ${F.cell.p} × Etki ${F.cell.i}. <a id="rclr">Seçimi kaldır</a>` : 'Bir hücreye tıklayarak listeyi o risklere göre süzün. “Önlem sonrası” görünüm, hedef olasılık/etki girilmiş riskleri yeni yerinde gösterir.'}</p></div>
+        <div class="card"><div class="ch">${ico('warn')}En Yüksek Açık Riskler</div>${top.length ? `<div class="blk">${top.map((r) => { const w = r.work_item_id && itemById(r.work_item_id); return `<a class="bi" data-top="${r.id}"><div><b>${esc(r.title)}</b><br><small>${esc(r.ref_code)}${w ? ' · ' + esc(rc(w)) : ''} · ${esc(pname(r.owner_id))}${riskRevLate(r) ? ' · <span class="late">gözden geçirme gecikti</span>' : ''}</small></div>${rBadge(r.score)}</a>`; }).join('')}</div>` : '<div class="empty">Açık risk yok.</div>'}</div>
+      </div>
+      <div class="filters" style="margin-top:14px"><div class="seg" id="rds">${[['acik', 'Açık'], ['gerceklesti', 'Gerçekleşen'], ['kapandi', 'Kapanan'], ['hepsi', 'Tümü']].map(([k, l]) => `<a data-k="${k}" class="${F.d === k ? 'on' : ''}">${l}</a>`).join('')}</div>
+        <select id="rkayit"><option value="">Tüm proje / talepler</option>${itemsW.map((w) => `<option value="${w.id}" ${w.id === F.kayit ? 'selected' : ''}>${esc(rc(w))} · ${esc(w.title)}</option>`).join('')}</select>
+        <select id="rcat">${opts(RCAT, F.cat, 'Tüm kategoriler')}</select>
+        <select id="rkisi"><option value="">Tüm sorumlular</option>${owners.map((id) => `<option value="${id}" ${id === F.kisi ? 'selected' : ''}>${esc(pname(id))}</option>`).join('')}</select>
+        <select id="rlvl"><option value="">Tüm seviyeler</option>${[4, 3, 2, 1].map((n) => `<option value="${n}" ${String(n) === F.lvl ? 'selected' : ''}>${['', 'Düşük', 'Orta', 'Yüksek', 'Kritik'][n]}</option>`).join('')}</select>
+        <input id="rq" placeholder="Ara…" value="${esc(F.q)}"></div>
+      <div class="card" style="margin-top:10px" id="rlist">${riskTable(list, { empty: all.length ? 'Bu filtreye uyan risk yok.' : 'Henüz risk kaydı yok. “Yeni Risk” ile ekleyin ya da proje detayından ekleyin.' })}</div>`;
+    const re = async (keep) => { await Promise.all([loadRisks(), keep ? null : loadActions().catch(() => {})]); draw(); };
+    bindRisks($('#rlist'), re);
+    $$('[data-top]').forEach((a) => (a.onclick = () => { const r = S.risks.find((x) => x.id === a.dataset.top); r && riskForm(r, re); }));
+    $('#rnew').onclick = () => riskForm(F.kayit ? { work_item_id: F.kayit } : {}, re);
+    $$('#rhm a').forEach((a) => (a.onclick = () => { F.m = a.dataset.k; draw(); }));
+    $$('#rds a').forEach((a) => (a.onclick = () => { F.d = a.dataset.k; draw(); }));
+    $$('[data-hp]').forEach((b) => (b.onclick = () => { const c = { p: Number(b.dataset.hp), i: Number(b.dataset.hi) }; F.cell = F.cell && F.cell.p === c.p && F.cell.i === c.i ? null : c; draw(); }));
+    $('#rclr') && ($('#rclr').onclick = () => { F.cell = null; draw(); });
+    $('#rkayit').onchange = (e) => { F.kayit = e.target.value; draw(); };
+    $('#rcat').onchange = (e) => { F.cat = e.target.value; draw(); };
+    $('#rkisi').onchange = (e) => { F.kisi = e.target.value; draw(); };
+    $('#rlvl').onchange = (e) => { F.lvl = e.target.value; draw(); };
+    let tq; $('#rq').oninput = (e) => { clearTimeout(tq); tq = setTimeout(() => { F.q = e.target.value; draw(); const i = $('#rq'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 300); };
+    $('#rexp').onclick = () => csvDl('Risk_Kaydi', [['No', (r) => r.ref_code], ['Risk', (r) => r.title], ['Bağlı Kayıt', (r) => { const w = r.work_item_id && itemById(r.work_item_id); return w ? `${rc(w)} ${w.title}` : ''; }], ['Kategori', (r) => RCAT[r.category]], ['Olasılık', (r) => r.probability], ['Etki', (r) => r.impact], ['Skor', (r) => r.score], ['Seviye', (r) => rLvl(r.score)[0]], ['Hedef Skor', (r) => riskTgt(r) ?? ''], ['Yanıt', (r) => RRESP_S[r.response]], ['Sorumlu', (r) => (r.owner_id ? pname(r.owner_id) : '')], ['Durum', (r) => RST[r.status][0]], ['Gözden Geçirme', (r) => (r.review_date ? fD(r.review_date) : '')], ['Önlem Aksiyonu (biten/toplam)', (r) => { const a = riskActs(r); return a.length ? `${a.filter((x) => x.status === 'tamamlandi').length}/${a.length}` : ''; }], ['Risk Tanımı', (r) => r.description || ''], ['Erken Uyarı', (r) => r.trigger_note || ''], ['Önlem Planı', (r) => r.mitigation || ''], ['B Planı', (r) => r.contingency || '']], list);
+  };
+  draw();
+  const want = q.get('r') && S.risks.find((x) => x.ref_code === q.get('r'));
+  if (want) riskForm(want, async () => { await Promise.all([loadRisks(), loadActions().catch(() => {})]); draw(); });
 }
 
 // ---------------------------------------------------------------- BÜTÇE TAKİBİ
@@ -4310,8 +4530,8 @@ const ITF_FN = {
 
 
 // ---------------------------------------------------------------- BİLDİRİMLER (uygulama içi)
-const NK_ICO = { atama: 'task', onay: 'check', tamamlandi: 'check', not: 'edit', dokuman: 'clip', sorumlu: 'users', hatirlatma: 'clock', sozlesme: 'doc', gecikme: 'warn' };
-const NK_CLS = { atama: 'b', onay: 'y', tamamlandi: 'g', not: 'b', dokuman: 'b', sorumlu: 'b', hatirlatma: 'y', sozlesme: 'y', gecikme: 'r' };
+const NK_ICO = { risk: 'shield', atama: 'task', onay: 'check', tamamlandi: 'check', not: 'edit', dokuman: 'clip', sorumlu: 'users', hatirlatma: 'clock', sozlesme: 'doc', gecikme: 'warn' };
+const NK_CLS = { risk: 'r', atama: 'b', onay: 'y', tamamlandi: 'g', not: 'b', dokuman: 'b', sorumlu: 'b', hatirlatma: 'y', sozlesme: 'y', gecikme: 'r' };
 const ago = (ts) => { const s = (Date.now() - new Date(ts)) / 1000; if (s < 60) return 'şimdi'; if (s < 3600) return Math.floor(s / 60) + ' dk önce'; if (s < 86400) return Math.floor(s / 3600) + ' sa önce'; if (s < 7 * 86400) return Math.floor(s / 86400) + ' gün önce'; return fD(ts); };
 const nUnread = () => (S.notifs || []).filter((n) => !n.is_read).length;
 async function loadNotifs() {

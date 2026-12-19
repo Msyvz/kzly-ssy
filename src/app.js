@@ -291,6 +291,7 @@ function shell() {
 const lsJ = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) || d; } catch (e) { return d; } };
 const lsS = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
 function renderSide() {
+  if (!$('#side')) return; // oturum kapandıysa (ör. zaman aşımı) menü yok
   const h = location.hash || '#/';
   const blocked = (S.items || []).filter((w) => OPEN(w) && w.is_blocked && PLAN_TYPES.includes(w.item_type)).length;
   const ctrN = (S.contracts || []).filter(ctrNeed).length;
@@ -5609,6 +5610,7 @@ function viewLogin(msg) {
     const b = $('button', e.target); b.disabled = true; b.textContent = 'Giriş yapılıyor…';
     const { error } = await sb.auth.signInWithPassword({ email: e.target.email.value.trim(), password: e.target.password.value });
     if (error) return viewLogin(trErr(error));
+    idleTouch();
     boot();
   };
 }
@@ -5710,6 +5712,40 @@ function viewPending() {
   $('#lo').onclick = async () => { await sb.auth.signOut(); boot(); };
 }
 
+// ---------------------------------------------------------------- oturum zaman aşımı
+// 60 dk boyunca fare/klavye/dokunma olmazsa oturum kapanır. Son işlem zamanı
+// localStorage'da tutulur; böylece aynı tarayıcıdaki tüm sekmeler birlikte sayar.
+const IDLE_MIN = 60, IDLE_KEY = 'ssy_last_act';
+const IDLE_MSG = `${IDLE_MIN} dakika işlem yapılmadığı için oturumunuz güvenlik amacıyla kapatıldı. Lütfen tekrar giriş yapın.`;
+function idleTouch() { try { localStorage.setItem(IDLE_KEY, String(Date.now())); } catch { /* yok say */ } }
+function idleExpired() {
+  let t = 0;
+  try { t = Number(localStorage.getItem(IDLE_KEY) || 0); } catch { /* yok say */ }
+  return t > 0 && Date.now() - t > IDLE_MIN * 60000;
+}
+let idleTimer = 0, idleBound = false;
+function idleStart() {
+  idleTouch();
+  if (!idleBound) {
+    idleBound = true;
+    let last = 0;
+    const h = () => { const n = Date.now(); if (n - last > 15000) { last = n; if (S.me && !idleExpired()) idleTouch(); } };
+    ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart', 'scroll'].forEach((ev) => addEventListener(ev, h, { passive: true, capture: true }));
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) idleCheck(); });
+  }
+  clearInterval(idleTimer);
+  idleTimer = setInterval(idleCheck, 30000);
+}
+async function idleCheck() {
+  if (!S.me || !idleExpired()) return;
+  clearInterval(idleTimer);
+  S.me = null;
+  $$('.modal-bg').forEach((m) => m.remove());
+  await sb.auth.signOut({ scope: 'local' });
+  location.hash = '#/';
+  viewLogin(IDLE_MSG);
+}
+
 // ---------------------------------------------------------------- başlat
 async function boot() {
   ROOT().innerHTML = `<div class="boot">${logo('lg-c')}<i class="spin"></i></div>`;
@@ -5719,15 +5755,18 @@ async function boot() {
     const { error: re } = await sb.auth.verifyOtp({ token_hash: rc, type: 'recovery' });
     if (re) return viewLogin('Şifre sıfırlama bağlantısı geçersiz ya da süresi dolmuş. “Şifremi unuttum” ile yeniden isteyin.');
     S.recovery = true;
+    idleTouch();
   }
   const { data } = await sb.auth.getSession();
   S.session = data.session;
   if (!S.session) return viewLogin();
+  if (idleExpired()) { await sb.auth.signOut({ scope: 'local' }); return viewLogin(IDLE_MSG); }
   const { data: me, error } = await sb.from('profiles').select('*').eq('id', S.session.user.id).maybeSingle();
   if (error) return viewLogin(trErr(error));
   if (!me || !me.is_active) return viewPending();
   if (S.recovery || me.must_change_pw) return viewSetPassword(me);
   S.me = me;
+  idleStart();
   await loadRefs();
   shell();
   route();

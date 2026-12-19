@@ -317,6 +317,7 @@ async function route() {
   const [path, qs] = h.slice(1).split('?');
   const q = new URLSearchParams(qs || '');
   const main = $('#main');
+  if (!main) return; // uygulama iskeleti henüz çizilmedi (giriş sürüyor); iskelet çizilince route yeniden çağrılır
   $('#side')?.classList.remove('open'); $('#dbg')?.classList.remove('open');
   main.innerHTML = skel();
   window.scrollTo(0, 0);
@@ -446,6 +447,45 @@ async function homeCost(el) {
 function statusDonut(items, base) {
   return donutH(Object.keys(STATUS).filter((s) => s !== 'iptal').map((s) => [STATUS[s], items.filter((w) => w.status === s).length, STATUS_COLOR[s], `${base}${base.includes('?') ? '&' : '?'}durum=${s}`]));
 }
+// Eksik bilgi listesi: veri kalitesi kontrolleri (yönetici tümünü, diğerleri düzenleyebildiği kayıtları görür)
+function missingChecks(costRows) {
+  const mine = (w) => isManager() || canEdit(w) || w.owner_id === S.me.id;
+  const all = (S.items || []).filter((w) => !w.is_deleted);
+  const open = all.filter((w) => OPEN(w) && mine(w));
+  const roots = open.filter((w) => w.item_type === 'proje' && !w.parent_id);
+  const kids = (w) => all.filter((c) => c.parent_id === w.id);
+  const role = (w, r) => (w.project_team || []).some((t) => t.role === r);
+  const lnk = (w, extra) => ({ w, extra });
+  const G = [];
+  G.push({ k: 'due', ico: 'clock', t: 'Bitiş tarihi girilmemiş', d: 'Gecikme, haftalık rapor ve iş yükü hesapları bitiş tarihine dayanır.',
+    rows: open.filter((w) => !w.due_date).map((w) => lnk(w, TYPES[w.item_type])) });
+  G.push({ k: 'pm', ico: 'users', t: 'Proje ekibi eksik', d: 'Proje Kartı’nda sponsor, proje sahibi ya da proje yöneticisi atanmamış.',
+    rows: roots.map((w) => [w, [['sponsor', 'Sponsor'], ['sahip', 'Proje Sahibi'], ['yonetici', 'Proje Yöneticisi']].filter(([r]) => !role(w, r)).map((x) => x[1])]).filter(([, m]) => m.length).map(([w, m]) => lnk(w, 'Eksik: ' + m.join(', '))) });
+  G.push({ k: 'bud', ico: 'money', t: 'Proje bütçesi girilmemiş', d: 'Bütçe girilmeden harcama takibi ve aşım uyarısı yapılamaz.',
+    rows: roots.filter((w) => !(Number(w.budget_try) > 0)).map((w) => { const c = S.costMap?.[w.id] || (costRows ? costByItem(costRows)[w.id] : null); return lnk(w, c?.gerceklesen ? 'Harcanan ' + moneyK(c.gerceklesen) : ''); }) });
+  G.push({ k: 'kid', ico: 'warn', t: 'Tamamlandı ama alt kaydı açık', d: 'Üst kayıt kapatılmış, bağlı alt kayıtlar hâlâ açık görünüyor. Alt kayıtları kapatın ya da üst kaydı yeniden açın.',
+    rows: all.filter((w) => w.status === 'tamamlandi' && mine(w)).map((w) => [w, kids(w).filter(OPEN)]).filter(([, k]) => k.length).map(([w, k]) => lnk(w, k.length + ' açık alt kayıt: ' + k.slice(0, 3).map(rc).join(', '))) });
+  G.push({ k: 'empty', ico: 'folder', t: 'İçi boş proje', d: 'Alt kaydı da aksiyonu da yok; ilerleme ölçülemez.',
+    rows: roots.filter((w) => !kids(w).length && !(S.actions || []).some((a) => a.work_item_id === w.id && a.status !== 'iptal')).map((w) => lnk(w, 'Açılış ' + fD(w.created_at))) });
+  G.push({ k: 'act', ico: 'check', t: 'Son tarihi olmayan aksiyon', d: 'Son tarihsiz aksiyonlar gecikme takibine girmez.',
+    rows: (S.actions || []).filter((a) => a.status === 'acik' && !a.due_date && (isManager() || a.assignee_id === S.me.id || a.created_by === S.me.id)).map((a) => { const w = itemById(a.work_item_id); return { w, a, extra: pname(a.assignee_id) }; }).filter((x) => x.w) });
+  if (costRows) {
+    const ids = {}; costRows.filter((r) => !r.cost_center_id && Number(r.allocated_try) > 0 && r.item_id).forEach((r) => (ids[r.item_id] = (ids[r.item_id] || 0) + Number(r.allocated_try)));
+    G.push({ k: 'cc', ico: 'money', t: 'Masraf yeri tanımsız maliyet', d: 'Bu kayıtların bedelleri hiçbir masraf yerine dağıtılmamış; raporlarda “Tanımsız” görünür.',
+      rows: Object.entries(ids).map(([id, v]) => ({ w: itemById(id), extra: moneyK(v) })).filter((x) => x.w && mine(x.w)) });
+  }
+  return G.filter((g) => g.rows.length);
+}
+function missingCard(el, costRows) {
+  if (!el || !el.isConnected) return;
+  const G = missingChecks(costRows);
+  const n = G.reduce((a, g) => a + g.rows.length, 0);
+  const row = (x) => `<a class="mii" href="#/kayit/${x.w.item_no}"><span class="code">${esc(rc(x.w))}</span><span class="mit">${x.a ? `<b>${esc(x.a.title)}</b><small>${esc(x.w.title)}</small>` : esc(x.w.title)}</span>${x.extra ? `<small class="muted">${esc(x.extra)}</small>` : ''}</a>`;
+  el.innerHTML = `<div class="ch">${ico('warn')}Eksik Bilgiler ${n ? `<span class="tag t-bekliyor" style="margin-left:6px">${n}</span>` : ''}<span class="muted" style="font-weight:500;font-size:12px;margin-left:6px">· ${isManager() ? 'tüm kayıtlar' : 'sorumlu olduğunuz kayıtlar'}</span></div>
+    ${n ? `<div class="mig">${G.map((g) => `<details class="mig1"><summary><span class="ic">${ico(g.ico)}</span><span class="mgt"><b>${g.t}</b><small>${g.d}</small></span><span class="mgn">${g.rows.length}</span></summary><div class="mil">${g.rows.map(row).join('')}</div></details>`).join('')}</div>`
+      : `<div class="alert ok">${ico('check')}<div><b>Eksik bilgi yok</b><small>Bitiş tarihi, proje ekibi, bütçe ve masraf yeri bilgileri tamam.</small></div></div>`}`;
+  el.style.display = '';
+}
 function homePlans(box, items) {
   const open = items.filter(OPEN);
   const blocked = open.filter((w) => w.is_blocked).sort((a, b) => new Date(a.blocked_since) - new Date(b.blocked_since));
@@ -477,13 +517,16 @@ function homePlans(box, items) {
       <div id="lbars">${barsH(loadBy(open))}</div>
     </div>
   </div>
+  <div class="card" style="margin-top:14px;display:none" id="hmi"></div>
   <div class="card" style="margin-top:14px;display:none" id="hpc"></div>
   <div class="card" style="margin-top:14px">
     <div class="ch">${ico('list')}Son Güncellenen Projeler ve Planlar <a class="more" href="#/kayitlar">Tümünü Gör</a></div>
     ${recent.length ? tableH(recent, 'recent') : emptyH('Henüz kayıt yok', { sub: 'İlk projenizi ya da planınızı oluşturarak başlayın.', cta: `<a class="btn" href="#/yeni">${ico('plus')}İlk projeyi oluştur</a>` })}
   </div>`;
   $$('#ltabs a').forEach((a) => (a.onclick = () => { $$('#ltabs a').forEach((x) => x.classList.toggle('on', x === a)); $('#lbars').innerHTML = barsH(loadBy(a.dataset.k === 'open' ? open : late)); }));
-  loadCost(null, 'raw').then((rows) => {
+  const costP = loadCost(null, 'raw');
+  costP.catch(() => null).then((rows) => missingCard($('#hmi'), rows));
+  costP.then((rows) => {
     const el = $('#hpc'); if (!el) return;
     const h = projCostTable(costByItem(rows), { limit: 6, empty: '' }); if (!h) return;
     el.innerHTML = `<div class="ch">${ico('money')}Projelere Göre Maliyet <span class="muted" style="font-weight:500;font-size:12px">· tüm dönemler, TL</span><span class="sp"></span><a class="more" href="#/maliyetler?t=pr">Maliyet Raporu</a></div>${h}`; el.style.display = '';

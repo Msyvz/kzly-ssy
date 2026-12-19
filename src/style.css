@@ -999,3 +999,23 @@ a.tmc{cursor:pointer}a.tmc:hover{border-color:var(--navy)}
 @media (max-width:700px){.pkf{grid-template-columns:1fr 1fr}.tmr{grid-template-columns:1fr;gap:4px}.tml{padding-top:0}}
 
 .budw{margin-bottom:4px}.budw .budbtn{margin:0 0 14px}
+
+/* eksik bilgiler */
+.mig{display:grid;gap:8px}
+.mig1{border:1px solid var(--line);border-radius:12px;background:var(--card)}
+.mig1>summary{list-style:none;display:flex;align-items:center;gap:12px;padding:10px 14px;cursor:pointer}
+.mig1>summary::-webkit-details-marker{display:none}
+.mig1 .ic{width:32px;height:32px;border-radius:9px;display:grid;place-items:center;background:var(--amber-l);color:var(--amber-d);flex:none}
+.mig1 .ic svg{width:17px;height:17px}
+.mgt{flex:1;min-width:0;display:flex;flex-direction:column}
+.mgt small{color:var(--ink3);font-size:12px}
+.mgn{font-weight:700;font-size:15px;min-width:34px;text-align:center;padding:3px 8px;border-radius:99px;background:var(--soft2)}
+.mig1[open]>summary{border-bottom:1px solid var(--line)}
+.mil{max-height:320px;overflow:auto;padding:4px 6px}
+.mii{display:flex;align-items:center;gap:12px;padding:8px 10px;border-radius:8px;color:inherit;text-decoration:none}
+.mii:hover{background:var(--soft)}
+.mii .code{flex:none;min-width:110px}
+.mit{flex:1;min-width:0;display:flex;flex-direction:column}
+.mit small{color:var(--ink3);font-size:12px}
+.mii>small{flex:none;text-align:right;max-width:45%}
+@media (max-width:700px){.mii{flex-wrap:wrap;gap:4px 10px}.mii .code{min-width:0}.mii>small{max-width:none;text-align:left;width:100%}.mgt small{display:none}}

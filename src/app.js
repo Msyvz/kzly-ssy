@@ -235,6 +235,7 @@ const MENU = [
   ['chart', 'Raporlar', '#/raporlar'],
   ['gear', 'Süreç KPI', '#/raporlar?r=kpi'],
   ['users', 'Kullanıcılar', '#/kullanicilar', 'admin'],
+  ['folder', 'Silinen Kayıtlar', '#/silinenler', 'admin'],
 ];
 
 const isDark = () => document.documentElement.dataset.theme === 'dark';
@@ -345,6 +346,7 @@ async function route() {
     else if (path.startsWith('/kayit/')) await viewDetail(main, Number(path.split('/')[2]));
     else if (path === '/yeni') await viewNew(main, q);
     else if (path === '/kullanicilar' && isAdmin()) await viewUsers(main);
+    else if (path === '/silinenler' && isAdmin()) await viewDeleted(main);
     else if (path === '/sozlesmeler') await viewContracts(main);
     else if (path === '/arsiv') await viewDocs(main);
     else if (path === '/raporlar') await viewReports(main, q);
@@ -1188,7 +1190,7 @@ async function viewDetail(main, no) {
     const addAsg = async (uid) => { const { error } = await sb.from('work_assignees').insert({ work_item_id: w.id, user_id: uid }); if (error) return toast(trErr(error), true); toast(pname(uid) + ' kayda atandı.'); viewDetail(main, no); };
     $('#addasg').onchange = (e) => { const v = e.target.value; e.target.value = ''; if (!v) return; if (v === '__new') return personForm(addAsg); addAsg(v); };
     $$('#asg [data-del]').forEach((b) => (b.onclick = async () => { const { error } = await sb.from('work_assignees').delete().eq('id', b.dataset.del); if (error) return toast(trErr(error), true); viewDetail(main, no); }));
-    $('#del').onclick = async () => { if (!confirm(`${rc(w)} silinsin mi? (Kayıt arşive alınır, tarihçesi korunur.)`)) return; S.dirty = false; const { error } = await sb.from('work_items').update({ is_deleted: true }).eq('id', w.id); if (error) return toast(trErr(error), true); toast('Kayıt silindi.'); location.hash = '#/kayitlar'; };
+    $('#del').onclick = async () => { if (!confirm(`${rc(w)} silinsin mi? (Kayıt arşive alınır, tarihçesi korunur. Gerekirse yönetici “Silinen Kayıtlar” ekranından geri alabilir.)`)) return; S.dirty = false; const { error } = await sb.from('work_items').update({ is_deleted: true }).eq('id', w.id); if (error) return toast(trErr(error), true); toast('Kayıt silindi.'); location.hash = '#/kayitlar'; };
   }
 }
 
@@ -5139,6 +5141,9 @@ const digestH = (d) => !d?.count ? '<div class="muted" style="padding:6px 0">Bug
   : d.sections.map((s) => `<div class="dgs"><b>${esc(s.title)} <span class="muted">(${s.rows.length})</span></b>${s.rows.map((r) => `<a class="dgr ${r.late ? 'late' : ''}" href="${esc(r.link || '#/')}"><span>${esc(r.t)}</span>${r.s ? `<small>${esc(r.s)}</small>` : ''}</a>`).join('')}</div>`).join('');
 // ---- Veri yedekleri (yalnız yönetici)
 const fmtSize = (n) => (n >= 1048576 ? (n / 1048576).toLocaleString('tr-TR', { maximumFractionDigits: 1 }) + ' MB' : Math.max(1, Math.round(n / 1024)).toLocaleString('tr-TR') + ' KB');
+const bkVer = (x) => x.verified === true ? `<span class="ok" style="color:var(--ok,#2E9E5B);font-weight:600" title="${esc(x.verify_note || '')}">✓ Doğrulandı</span>`
+  : x.verified === false ? `<small class="late" title="${esc(x.verify_note || '')}">✗ Başarısız</small> <button class="btn sm o" data-bkv="${x.id}">Tekrar dene</button>`
+  : `<button class="btn sm o" data-bkv="${x.id}" title="Dosyayı açıp deneme olarak geri yükler; canlı veriye dokunmaz">Doğrula</button>`;
 async function backupCard(box) {
   if (!box) return;
   const draw = async () => {
@@ -5150,10 +5155,10 @@ async function backupCard(box) {
       <p class="muted" style="font-size:12.5px;margin:2px 0 10px">Her <b>pazar 03:00</b>’te tüm veriler otomatik yedeklenir ve uygulamanın özel deposunda saklanır.${st.mail ? ' Yedek dosyası ayrıca yöneticilere e-posta eki olarak gönderilir.' : ''} ${last ? `Son başarılı yedek: <b>${fD(last.created_at)}</b> ${ago === 0 ? '(bugün)' : `(${ago} gün önce)`}.` : '<span class="late">Henüz başarılı yedek yok.</span>'}${ago != null && ago > 8 ? ' <span class="late">Son yedek 8 günden eski, kontrol edin.</span>' : ''}</p>
       <div class="vrow"><label class="chk" style="font-weight:500;font-size:12.5px"><input type="checkbox" id="bkmail" ${st.mail ? 'checked' : ''}>Yedeği yöneticilere e-postayla da gönder</label><span class="sp"></span>
         <label style="font-size:12.5px">Saklanacak yedek sayısı</label><select id="bkkeep" style="width:auto">${[4, 8, 12, 26, 52].map((n) => `<option value="${n}" ${n === Number(st.keep) ? 'selected' : ''}>${n} (${n === 52 ? '1 yıl' : n === 26 ? '6 ay' : n === 12 ? '3 ay' : n === 8 ? '2 ay' : '1 ay'})</option>`).join('')}</select></div>
-      ${L.length ? `<div class="tw"><table class="rtab"><thead><tr><th>Tarih</th><th>Tür</th><th class="r">Kayıt</th><th class="r">Boyut</th><th>E-posta</th><th></th></tr></thead><tbody>${L.map((x) => `<tr><td class="nw">${fDT(x.created_at)}</td><td>${x.kind === 'elle' ? 'Elle' : 'Otomatik'}</td>${x.status === 'ok'
-        ? `<td class="r">${Number(x.row_count || 0).toLocaleString('tr-TR')}</td><td class="r nw">${fmtSize(x.size_bytes || 0)}</td><td>${x.mailed ? '✓ Gönderildi' : x.error ? `<small class="late" title="${esc(x.error)}">Gönderilemedi</small>` : '<small class="muted">—</small>'}</td><td><a class="btn sm o" data-bkdl="${esc(x.path)}">${ico('doc')}İndir</a></td>`
-        : `<td colspan="4"><small class="late">Hata: ${esc(x.error || '')}</small></td>`}</tr>`).join('')}</tbody></table></div>` : ''}
-      <p class="muted" style="font-size:11.5px;margin-top:8px">Yedek, tüm tablolardaki kayıtları (talepler, aksiyonlar, maliyetler, masraf yerleri, sözleşmeler, IT faturaları…) ve doküman dosyalarının listesini içerir; kullanıcı şifreleri ve gizli anahtarlar yer almaz. Kişisel veri içerdiği için indirdiğiniz dosyayı güvenli bir yerde saklayın. Geri yükleme gerektiğinde bu dosya kullanılır.</p>`;
+      ${L.length ? `<div class="tw"><table class="rtab"><thead><tr><th>Tarih</th><th>Tür</th><th class="r">Kayıt</th><th class="r">Boyut</th><th>E-posta</th><th>Doğrulama</th><th></th></tr></thead><tbody>${L.map((x) => `<tr><td class="nw">${fDT(x.created_at)}</td><td>${x.kind === 'elle' ? 'Elle' : 'Otomatik'}</td>${x.status === 'ok'
+        ? `<td class="r">${Number(x.row_count || 0).toLocaleString('tr-TR')}</td><td class="r nw">${fmtSize(x.size_bytes || 0)}</td><td>${x.mailed ? '✓ Gönderildi' : x.error ? `<small class="late" title="${esc(x.error)}">Gönderilemedi</small>` : '<small class="muted">—</small>'}</td><td class="nw">${bkVer(x)}</td><td class="nw"><a class="btn sm o" data-bkdl="${esc(x.path)}">${ico('doc')}İndir</a></td>`
+        : `<td colspan="5"><small class="late">Hata: ${esc(x.error || '')}</small></td>`}</tr>`).join('')}</tbody></table></div>` : ''}
+      <p class="muted" style="font-size:11.5px;margin-top:8px">Yedek, tüm tablolardaki kayıtları (talepler, aksiyonlar, maliyetler, masraf yerleri, sözleşmeler, IT faturaları…) ve doküman dosyalarının listesini içerir; kullanıcı şifreleri ve gizli anahtarlar yer almaz. Kişisel veri içerdiği için indirdiğiniz dosyayı güvenli bir yerde saklayın. Her yedek alındıktan sonra otomatik <b>doğrulanır</b>: dosya açılır ve tüm kayıtlar deneme olarak geri yüklenip sayılır (canlı veriye dokunulmaz); sorun çıkarsa yöneticilere e-posta gider. Geri yükleme gerektiğinde bu dosya kullanılır.</p>`;
     $('#bkrun', box).onclick = async (e) => {
       const b = e.currentTarget; b.disabled = true; b.innerHTML = `${ico('clock')}Yedek alınıyor…`;
       try {
@@ -5165,6 +5170,13 @@ async function backupCard(box) {
     };
     const saveSet = async () => { const { error } = await sb.rpc('set_backup_settings', { p: { mail: $('#bkmail', box).checked, keep: Number($('#bkkeep', box).value) } }); if (error) return toast(trErr(error), true); toast('Yedek ayarı kaydedildi.'); draw(); };
     $('#bkmail', box).onchange = saveSet; $('#bkkeep', box).onchange = saveSet;
+    $$('[data-bkv]', box).forEach((b) => (b.onclick = async () => {
+      b.disabled = true; b.textContent = 'Doğrulanıyor…';
+      const { data, error } = await sb.functions.invoke('backup', { body: { mode: 'verify', id: b.dataset.bkv } });
+      if (error) { let m = error.message; try { const j = await error.context.json(); m = j.error || m; } catch (e) {} toast(m, true); return draw(); }
+      toast(data.ok ? 'Yedek doğrulandı: ' + data.note : 'Doğrulama başarısız: ' + data.note, !data.ok);
+      draw();
+    }));
     $$('[data-bkdl]', box).forEach((a) => (a.onclick = async () => {
       const { data, error } = await sb.storage.from('yedekler').createSignedUrl(a.dataset.bkdl, 120, { download: true });
       if (error) return toast(/not.?found|Object not found/i.test(error.message) ? 'Bu yedek saklama süresi dolduğu için silinmiş.' : trErr(error), true);
@@ -5559,6 +5571,34 @@ function personForm(after) {
 }
 
 // ---------------------------------------------------------------- KULLANICILAR
+// ---------------------------------------------------------------- SİLİNEN KAYITLAR (yönetici)
+async function viewDeleted(main) {
+  main.innerHTML = `<div class="ph"><div><h1>Silinen Kayıtlar</h1><p>Silinen projeler, görevler ve talepler kalıcı olarak yok edilmez, burada arşivde tutulur. Geri alınan kayıt numarası, aksiyonları, maliyetleri ve tarihçesiyle olduğu gibi geri gelir.</p></div></div>
+    <div class="card" style="padding:6px 10px" id="dlb"><div class="muted" style="padding:12px">Yükleniyor…</div></div>`;
+  const { data, error } = await sb.rpc('deleted_items');
+  const box = $('#dlb');
+  if (!box) return;
+  if (error) { box.innerHTML = `<div class="empty">${esc(trErr(error))}</div>`; return; }
+  const L = data || [];
+  if (!L.length) { box.innerHTML = emptyH('Silinmiş kayıt yok', { sub: 'Bir kayıt silindiğinde burada görünür ve geri alınabilir.' }); return; }
+  box.innerHTML = `<div class="tw"><table><thead><tr><th>Kod</th><th>Başlık</th><th>Tür</th><th>Durum</th><th>Silinme</th><th>Silen</th><th></th></tr></thead><tbody>
+    ${L.map((x) => `<tr style="cursor:default"><td class="nw"><b>${esc(x.ref_code || '#' + x.item_no)}</b></td>
+      <td>${esc(x.title)}${x.parent_code ? `<br><small class="muted">Üst kayıt: ${esc(x.parent_code)} · ${esc(x.parent_title || '')}${x.parent_deleted ? ' <span class="late">(o da silinmiş, birlikte geri gelir)</span>' : ''}</small>` : ''}${x.actions || x.kids ? `<br><small class="muted">${[x.actions ? x.actions + ' aksiyon' : '', x.kids ? x.kids + ' alt kayıt' : ''].filter(Boolean).join(' · ')}</small>` : ''}</td>
+      <td>${esc(TYPES[x.item_type] || x.item_type)}</td><td>${esc(STATUS[x.status] || x.status || '')}</td>
+      <td class="nw">${x.deleted_at ? fDT(x.deleted_at) : '<small class="muted">bilinmiyor</small>'}</td><td>${esc(x.deleted_by || '—')}</td>
+      <td class="nw"><button class="btn sm" data-rs="${x.id}" data-no="${x.item_no}" data-rc="${esc(x.ref_code || '')}">Geri Al</button></td></tr>`).join('')}
+    </tbody></table></div>`;
+  $$('[data-rs]', box).forEach((b) => (b.onclick = async () => {
+    if (!confirm(`${b.dataset.rc} geri alınsın mı? Kayıt listelere ve raporlara yeniden dahil olur.`)) return;
+    b.disabled = true;
+    const { data: n, error: e } = await sb.rpc('restore_item', { p_id: b.dataset.rs });
+    if (e) { b.disabled = false; return toast(trErr(e), true); }
+    toast(n > 1 ? `${b.dataset.rc} ve silinmiş üst kaydı geri alındı.` : `${b.dataset.rc} geri alındı.`);
+    await loadItems();
+    location.hash = '#/kayit/' + b.dataset.no;
+  }));
+}
+
 async function viewUsers(main) {
   await loadRefs();
   const hasPhone = S.profiles.some((p) => 'phone' in p);

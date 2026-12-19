@@ -135,6 +135,17 @@ Deno.serve(async (req) => {
     if (ck) {
       const { data: ok } = await admin.rpc('digest_key_ok', { k: ck });
       if (!ok) return json({ error: 'yetkisiz' }, 401);
+      // yönetim tarafından tek bir kullanıcıya test gönderimi (adres sunucuda profilden okunur)
+      if (body?.mode === 'test_user' && body?.user) {
+        if (!configured()) return json({ error: 'E-posta gönderici ayarlı değil.' }, 400);
+        const { data: tu } = await admin.auth.admin.getUserById(String(body.user));
+        const { data: tp } = await admin.from('profiles').select('id,full_name,is_active').eq('id', String(body.user)).single();
+        if (!tu?.user?.email || !tp?.is_active) return json({ error: 'kullanıcı bulunamadı' }, 404);
+        const R = await report(body?.week);
+        try { await transport().sendMail({ from: `"${FROM_NAME}" <${GUSER}>`, to: tu.user.email, subject: '[Test] ' + subject(R), html: render(R, tp.full_name), text: text(R) }); await log(tp.id, 'haftalik_test', (R.projects || []).length, 'ok'); }
+        catch (e) { const m = String((e as Error)?.message || e); await log(tp.id, 'haftalik_test', 0, 'hata', m); return json({ error: m }, 502); }
+        return json({ ok: true });
+      }
       if (!W.enabled) return json({ skipped: 'kapalı' });
       const t = trNow();
       if (t.dow !== Number(W.day) || t.hour < Number(W.hour)) return json({ skipped: 'zamanı değil', now: t });

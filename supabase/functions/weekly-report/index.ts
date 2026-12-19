@@ -39,6 +39,7 @@ const trNow = () => {
   const wd = p.find((x) => x.type === 'weekday')!.value;
   return { dow: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].indexOf(wd) + 1, hour: Number(p.find((x) => x.type === 'hour')!.value) % 24 };
 };
+const tl = (v: number) => (v >= 1e6 ? (v / 1e6).toLocaleString('tr-TR', { maximumFractionDigits: 1 }) + ' milyon ₺' : Math.round(v).toLocaleString('tr-TR') + ' ₺');
 const fD = (d?: string | null) => (d ? d.slice(0, 10).split('-').reverse().join('.') : '—');
 
 // deno-lint-ignore no-explicit-any
@@ -73,6 +74,7 @@ function render(R: P, name?: string | null) {
         <td align="right" style="white-space:nowrap"><span style="background:${RAG[k].bg};color:${RAG[k].c};padding:3px 9px;border-radius:10px;font:700 11px Arial,sans-serif">${p.status === 'tamamlandi' ? 'TAMAMLANDI' : RAG[k].t.toUpperCase()}</span>${trend}</td></tr></table>
       <div style="color:#5B6472;font-size:12px;margin-top:3px">${esc(p.owner || '—')} · ${esc(ST[p.status] || p.status)} · ${fD(p.start)} → ${fD(p.due)}${prog != null ? ` · İlerleme <b>%${prog}</b>` : ''}</div>
       ${prog != null ? `<div style="background:#E3E6EC;height:6px;border-radius:3px;margin-top:6px"><div style="background:${RAG[k].c};width:${Math.max(2, Math.min(100, prog))}%;height:6px;border-radius:3px"></div></div>` : ''}
+      ${(() => { const b = Number(p.budget) || 0, r = Number(p.cost?.real) || 0, pl = Number(p.cost?.plan) || 0; if (!b && !r && !pl) return ''; const pc = b ? Math.round((r / b) * 100) : null; return `<div style="color:#5B6472;font-size:12px;margin-top:6px">Harcanan <b style="color:#1A1F2B">${tl(r)}</b>${b ? ` / Bütçe <b style="color:#1A1F2B">${tl(b)}</b> <b style="color:${pc! > 100 ? '#C8102E' : pc! >= 80 ? '#C98A00' : '#1E8E4E'}">(%${pc})</b>` : ' · bütçe girilmedi'}${pl ? ` · planlanan ${tl(pl)}` : ''}</div>`; })()}
       ${m.summary ? `<div style="margin-top:8px">${nl(m.summary)}</div>` : ''}
       ${sec('Bu hafta', doneTxt)}${sec('Önümüzdeki hafta', nextTxt)}${sec('Sorun / risk', issues)}
       <div style="color:#8A91A0;font-size:11px;margin-top:6px">Açık aksiyon ${n.acts_open || 0} · geciken ${n.acts_late || 0} · bu hafta kapanan ${n.acts_closed_week || 0} · açık risk ${n.risks_open || 0}${m.rag ? '' : ' · durum otomatik hesaplandı'}</div>
@@ -89,7 +91,7 @@ function render(R: P, name?: string | null) {
     </td></tr>
     <tr><td style="padding:14px 22px 6px"><table width="100%" cellpadding="0" cellspacing="0">${cards || '<tr><td style="font:13px Arial,sans-serif;color:#5B6472">Bu hafta raporlanacak proje yok.</td></tr>'}</table></td></tr>
     <tr><td style="padding:6px 22px 20px"><a href="${esc(APP_URL)}#/haftalik" style="background:#E01A22;color:#fff;text-decoration:none;padding:10px 18px;border-radius:8px;font:700 13px Arial,sans-serif;display:inline-block">Raporu Uygulamada Aç</a></td></tr>
-    <tr><td style="padding:14px 22px;background:#F7F8FA;font:11px Arial,sans-serif;color:#8A91A0">Kırmızı: blokaj, bitiş tarihi geçmesi, kritik risk veya 3+ geciken aksiyon. Sarı: bitişe az kalması, geciken aksiyon, yüksek risk, dış taraf beklemesi. Proje sorumlusu durumu elle de belirleyebilir.</td></tr>
+    <tr><td style="padding:14px 22px;background:#F7F8FA;font:11px Arial,sans-serif;color:#8A91A0">Kırmızı: blokaj, bitiş tarihi geçmesi, bütçe aşımı, kritik risk veya 3+ geciken aksiyon. Sarı: bitişe az kalması, geciken aksiyon, yüksek risk, bütçenin %80'inin kullanılması, dış taraf beklemesi. Proje sorumlusu durumu elle de belirleyebilir.</td></tr>
   </table></body></html>`;
 }
 const text = (R: P) => (R.projects || []).map((p: P) => `[${RAG[ragOf(p)].t}] ${p.code} ${p.title}${p.manual?.summary ? ' — ' + p.manual.summary : ''}`).join('\n');

@@ -109,7 +109,7 @@ const fD = (v) => (v ? dt(v).toLocaleDateString('tr-TR') : '—');
 const fDT = (v) => (v ? dt(v).toLocaleString('tr-TR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—');
 const daysSince = (v) => (v ? Math.max(0, Math.floor((today() - dt(new Date(v).toDateString())) / 864e5)) : 0);
 const money = (v, c = 'TRY') => (v == null || v === '' ? '—' : Number(v).toLocaleString('tr-TR', { minimumFractionDigits: 0, maximumFractionDigits: 2 }) + (c === 'TRY' ? ' ₺' : ' ' + c));
-const initials = (s) => (s || '?').split(/[\s@.]+/).filter(Boolean).slice(0, 2).map((x) => x[0].toLocaleUpperCase('tr-TR')).join('');
+const initials = (s) => (String(s || '').replace(/\[[^\]]*\]/g, ' ').split(/[^\p{L}\p{N}]+/u).filter(Boolean).slice(0, 2).map((x) => x[0].toLocaleUpperCase('tr-TR')).join('') || '?');
 const isLate = (w) => OPEN(w) && w.due_date && dt(w.due_date) < today();
 // süre hesapları: başlangıç tarihi (boşsa açılış tarihi) → bitiş tarihi (boşsa tamamlanma tarihi)
 const wStart = (w) => w.start_date || isoD(new Date(w.created_at));
@@ -175,7 +175,9 @@ const depOptions = (wid, selfId, cur) => {
 };
 const isAdmin = () => S.me?.role === 'admin' && S.me?.is_active;
 const isManager = () => ['admin', 'manager'].includes(S.me?.role) && S.me?.is_active;
-const canEdit = (w) => isAdmin() || (S.me?.is_active && (w.owner_id === S.me.id || (w.work_assignees || []).some((a) => a.user_id === S.me.id)));
+const TEAM_EDIT = ['sahip', 'yonetici', 'teknik', 'uye'];
+const onTeam = (w, uid = S.me?.id) => (w.project_team || []).some((t) => t.user_id === uid);
+const canEdit = (w) => isAdmin() || (S.me?.is_active && (w.owner_id === S.me.id || (w.work_assignees || []).some((a) => a.user_id === S.me.id) || (w.project_team || []).some((t) => t.user_id === S.me.id && TEAM_EDIT.includes(t.role))));
 
 async function loadRefs() {
   const [p, c, v] = await Promise.all([
@@ -196,7 +198,7 @@ async function loadActions() {
 const myOpenActions = () => S.actions.filter((a) => a.assignee_id === S.me.id && a.status === 'acik');
 const actLate = (a) => a.status === 'acik' && a.due_date && dt(a.due_date) < today();
 async function loadItems() {
-  const { data, error } = await sb.from('work_items').select('*, work_assignees(user_id)').eq('is_deleted', false).order('item_no', { ascending: false });
+  const { data, error } = await sb.from('work_items').select('*, work_assignees(user_id), project_team(user_id,role)').eq('is_deleted', false).order('item_no', { ascending: false });
   if (error) throw error;
   S.items = data;
   return data;
@@ -327,7 +329,7 @@ async function route() {
     else if (path === '/katalog') await viewCatalog(main);
     else if (path === '/zaman-plani') await viewPlan(main, q);
     else if (path === '/masraf-merkezleri') await viewCC(main);
-    else if (path === '/maliyetler') await viewCosts(main);
+    else if (path === '/maliyetler') await viewCosts(main, q);
     else if (path === '/butce') await viewBudget(main);
     else if (path === '/riskler') await viewRisks(main, q);
     else if (path === '/haftalik') await viewWeekly(main, q);
@@ -475,11 +477,17 @@ function homePlans(box, items) {
       <div id="lbars">${barsH(loadBy(open))}</div>
     </div>
   </div>
+  <div class="card" style="margin-top:14px;display:none" id="hpc"></div>
   <div class="card" style="margin-top:14px">
     <div class="ch">${ico('list')}Son Güncellenen Projeler ve Planlar <a class="more" href="#/kayitlar">Tümünü Gör</a></div>
     ${recent.length ? tableH(recent, 'recent') : emptyH('Henüz kayıt yok', { sub: 'İlk projenizi ya da planınızı oluşturarak başlayın.', cta: `<a class="btn" href="#/yeni">${ico('plus')}İlk projeyi oluştur</a>` })}
   </div>`;
   $$('#ltabs a').forEach((a) => (a.onclick = () => { $$('#ltabs a').forEach((x) => x.classList.toggle('on', x === a)); $('#lbars').innerHTML = barsH(loadBy(a.dataset.k === 'open' ? open : late)); }));
+  loadCost(null, 'raw').then((rows) => {
+    const el = $('#hpc'); if (!el) return;
+    const h = projCostTable(costByItem(rows), { limit: 6, empty: '' }); if (!h) return;
+    el.innerHTML = `<div class="ch">${ico('money')}Projelere Göre Maliyet <span class="muted" style="font-weight:500;font-size:12px">· tüm dönemler, TL</span><span class="sp"></span><a class="more" href="#/maliyetler?t=pr">Maliyet Raporu</a></div>${h}`; el.style.display = '';
+  }).catch(() => {});
   bindRows(box);
 }
 
@@ -556,7 +564,7 @@ function homeActions(box) {
 function tableH(rows, mode) {
   const desk = mode === 'recent'
     ? `<div class="tw desk-only"><table><thead><tr><th>No</th><th>Başlık</th><th>Tür</th><th>Durum</th><th>Öncelik</th><th>Sorumlu</th><th>Bitiş</th><th>Son Güncelleme</th></tr></thead><tbody>${rows.map((w) => `<tr data-no="${w.item_no}"><td class="code">${rc(w)}</td><td>${esc(w.title)} ${lockH(w)}</td><td><span class="typ">${typL(w)}</span></td><td>${tagQ(w)}</td><td>${tagP(w.priority)}</td><td>${whoH(w.owner_id)}</td><td class="${isLate(w) ? 'late' : ''}">${fD(w.due_date)}</td><td>${fDT(w.last_update_at)}</td></tr>`).join('')}</tbody></table></div>`
-    : (() => { const t = treeOrder(rows); return `<div class="tw desk-only"><table><thead><tr><th>No</th><th>Başlık</th><th>Tür</th><th>Durum</th><th>Öncelik</th>${mode === 'cr' ? '<th>Ticket</th><th>Aşama</th>' : ''}<th>Kimi Bekliyoruz</th><th>Sorumlu</th><th>Bitiş</th>${S.actionsReady ? '<th>Aksiyonlar</th>' : ''}</tr></thead><tbody>${t.map(([w, dep, anc, nk]) => `<tr data-no="${w.item_no}" data-wid="${w.id}" ${dep ? `data-anc="${anc.join(' ')}" class="tsub ${treeVis(anc) ? '' : 'thid'}"` : ''}><td class="code" style="${dep ? `padding-left:${12 + dep * 20}px` : ''}">${rc(w)}</td><td><div class="ttl" style="padding-left:${dep * 26}px">${dep ? '<span class="sub-ar">↳</span>' : ''}<span>${esc(w.title)} ${kidBtn(w, nk)}${dep ? '' : parentH(w)}${w.next_action ? `<br><small class="muted">Sıradaki: ${esc(w.next_action)}${w.next_action_date ? ' · ' + fD(w.next_action_date) : ''}</small>` : ''}</span></div></td><td><span class="typ">${typL(w)}</span></td><td>${tagQ(w)}</td><td>${tagP(w.priority)}</td>${mode === 'cr' ? `<td>${ticketH(S.crByItem?.[w.id])}</td><td>${S.crByItem?.[w.id] ? esc(CR_STAGES[S.crByItem[w.id].stage]) : '—'}</td>` : ''}<td>${w.is_blocked && OPEN(w) ? lockH(w) : w.waiting_on !== 'yok' && OPEN(w) ? esc(WAIT[w.waiting_on]) : '—'}</td><td>${whoH(w.owner_id, true)}</td><td class="${isLate(w) ? 'late' : ''}">${fD(w.due_date)}</td>${S.actionsReady ? `<td>${actBtn(w)}</td>` : ''}</tr>`).join('')}</tbody></table></div>`; })();
+    : (() => { const t = treeOrder(rows); return `<div class="tw desk-only"><table><thead><tr><th>No</th><th>Başlık</th><th>Tür</th><th>Durum</th><th>Öncelik</th>${mode === 'cr' ? '<th>Ticket</th><th>Aşama</th>' : ''}<th>Kimi Bekliyoruz</th><th>Sorumlu</th><th>Bitiş</th>${S.costMap ? '<th class="r">Maliyet</th>' : ''}${S.actionsReady ? '<th>Aksiyonlar</th>' : ''}</tr></thead><tbody>${t.map(([w, dep, anc, nk]) => `<tr data-no="${w.item_no}" data-wid="${w.id}" ${dep ? `data-anc="${anc.join(' ')}" class="tsub ${treeVis(anc) ? '' : 'thid'}"` : ''}><td class="code" style="${dep ? `padding-left:${12 + dep * 20}px` : ''}">${rc(w)}</td><td><div class="ttl" style="padding-left:${dep * 26}px">${dep ? '<span class="sub-ar">↳</span>' : ''}<span>${esc(w.title)} ${kidBtn(w, nk)}${dep ? '' : parentH(w)}${w.next_action ? `<br><small class="muted">Sıradaki: ${esc(w.next_action)}${w.next_action_date ? ' · ' + fD(w.next_action_date) : ''}</small>` : ''}</span></div></td><td><span class="typ">${typL(w)}</span></td><td>${tagQ(w)}</td><td>${tagP(w.priority)}</td>${mode === 'cr' ? `<td>${ticketH(S.crByItem?.[w.id])}</td><td>${S.crByItem?.[w.id] ? esc(CR_STAGES[S.crByItem[w.id].stage]) : '—'}</td>` : ''}<td>${w.is_blocked && OPEN(w) ? lockH(w) : w.waiting_on !== 'yok' && OPEN(w) ? esc(WAIT[w.waiting_on]) : '—'}</td><td>${whoH(w.owner_id, true)}</td><td class="${isLate(w) ? 'late' : ''}">${fD(w.due_date)}</td>${S.costMap ? `<td class="r nw lcost">${costCell(w, S.costMap[w.id])}</td>` : ''}${S.actionsReady ? `<td>${actBtn(w)}</td>` : ''}</tr>`).join('')}</tbody></table></div>`; })();
   const mob = `<div class="mlist">${(mode === 'recent' ? rows.map((w) => [w, 0]) : treeOrder(rows)).map(([w, dep, anc = [], nk = 0]) => `<div class="mi ${dep ? 'tsub' : ''} ${treeVis(anc) ? '' : 'thid'}" data-no="${w.item_no}" data-wid="${w.id}" ${dep ? `data-anc="${anc.join(' ')}"` : ''} style="--dep:${dep}"><div class="top"><span class="code">${dep ? '↳ ' : ''}${rc(w)}</span>${tagQ(w)}</div><b>${esc(w.title)}</b>${dep ? '' : parentH(w)}${mode !== 'recent' && nk ? `<div>${kidBtn(w, nk)}</div>` : ''}<small>${w.is_blocked && OPEN(w) ? lockH(w) + ' · ' : ''}<span class="${isLate(w) ? 'late' : ''}">Bitiş ${fD(w.due_date)}</span> · ${esc(pname(w.owner_id))}</small>${mode === 'cr' && S.crByItem?.[w.id]?.ticket_no ? `<small>Ticket: ${ticketH(S.crByItem[w.id])}</small>` : ''}${mode !== 'recent' && S.actionsReady ? `<div>${actBtn(w)}</div>` : ''}</div>`).join('')}</div>`;
   return desk + mob;
 }
@@ -674,6 +682,7 @@ async function viewList(main, q) {
   const title = all ? 'Tüm Kayıtlar' : fixed ? listOf(tur)[1] : 'Projeler ve Planlar';
   const scoped = items.filter((w) => scope.includes(w.item_type));
   const owners = [...new Set(scoped.map((w) => w.owner_id))];
+  S.costMap = costByItem(await loadCost(null, 'raw').catch(() => []));
   if (tur === 'cr' && S.ticketReady) { const { data } = await sb.from('change_requests').select('work_item_id,ticket_no,ticket_url,stage,request_kind'); S.crByItem = Object.fromEntries((data || []).map((c) => [c.work_item_id, c])); }
 
   main.innerHTML = `
@@ -700,7 +709,7 @@ async function viewList(main, q) {
     (!f.sirket || w.company_id === f.sirket) &&
     (!f.proje || (f.proje === '-' ? !w.parent_id : w.parent_id === f.proje)) &&
     (!f.q || w.title.toLocaleLowerCase('tr-TR').includes(f.q.toLocaleLowerCase('tr-TR')) || rc(w).toLowerCase().includes(f.q.toLowerCase()) || (S.crByItem?.[w.id]?.ticket_no || '').toLocaleLowerCase('tr-TR').includes(f.q.toLocaleLowerCase('tr-TR'))));
-  const quick = { '': () => true, benim: (w) => w.owner_id === S.me.id || (w.work_assignees || []).some((a) => a.user_id === S.me.id), tikali: (w) => w.is_blocked && OPEN(w), geciken: isLate };
+  const quick = { '': () => true, benim: (w) => w.owner_id === S.me.id || (w.work_assignees || []).some((a) => a.user_id === S.me.id) || onTeam(w), tikali: (w) => w.is_blocked && OPEN(w), geciken: isLate };
   let shown = [];
   const draw = () => {
     const b = base();
@@ -723,7 +732,7 @@ async function viewList(main, q) {
 }
 
 function exportCsv(rows, title) {
-  const cols = [['No', (w) => rc(w)], ['Başlık', (w) => w.title], ['Tür', (w) => TYPES[w.item_type]], ['Bağlı Proje', (w) => { const p = w.parent_id && itemById(w.parent_id); return p ? `${rc(p)} · ${p.title}` : ''; }], ['Durum', (w) => STATUS[w.status]], ['Öncelik', (w) => PRIO[w.priority]], ['Sorumlu', (w) => pname(w.owner_id)], ['Tıkalı', (w) => (w.is_blocked ? 'Evet' : 'Hayır')], ['Kimi Bekliyoruz', (w) => WAIT[w.waiting_on]], ['Tıkanma Nedeni', (w) => w.blocker_note], ['Sıradaki Adım', (w) => w.next_action], ['Sıradaki Adım Tarihi', (w) => fD(w.next_action_date)], ['Başlangıç', (w) => fD(w.start_date)], ['Bitiş', (w) => fD(w.due_date)], ['Gecikti', (w) => (isLate(w) ? 'Evet' : 'Hayır')], ['Oluşturulma', (w) => fDT(w.created_at)], ['Son Güncelleme', (w) => fDT(w.last_update_at)]];
+  const cols = [['No', (w) => rc(w)], ['Başlık', (w) => w.title], ['Tür', (w) => TYPES[w.item_type]], ['Bağlı Proje', (w) => { const p = w.parent_id && itemById(w.parent_id); return p ? `${rc(p)} · ${p.title}` : ''; }], ['Durum', (w) => STATUS[w.status]], ['Öncelik', (w) => PRIO[w.priority]], ['Sorumlu', (w) => pname(w.owner_id)], ['Tıkalı', (w) => (w.is_blocked ? 'Evet' : 'Hayır')], ['Bütçe (TL)', (w) => (Number(w.budget_try) > 0 ? Number(w.budget_try) : '')], ['Harcanan (TL)', (w) => Math.round(S.costMap?.[w.id]?.gerceklesen || 0) || ''], ['Planlanan (TL)', (w) => Math.round(S.costMap?.[w.id]?.planlanan || 0) || ''], ['Kimi Bekliyoruz', (w) => WAIT[w.waiting_on]], ['Tıkanma Nedeni', (w) => w.blocker_note], ['Sıradaki Adım', (w) => w.next_action], ['Sıradaki Adım Tarihi', (w) => fD(w.next_action_date)], ['Başlangıç', (w) => fD(w.start_date)], ['Bitiş', (w) => fD(w.due_date)], ['Gecikti', (w) => (isLate(w) ? 'Evet' : 'Hayır')], ['Oluşturulma', (w) => fDT(w.created_at)], ['Son Güncelleme', (w) => fDT(w.last_update_at)]];
   const q = (v) => '"' + String(v ?? '').replace(/"/g, '""') + '"';
   const csv = '﻿' + [cols.map((c) => q(c[0])).join(';'), ...rows.map((w) => cols.map((c) => q(c[1](w))).join(';'))].join('\r\n');
   const a = document.createElement('a');
@@ -902,7 +911,7 @@ async function viewNew(main, q) {
 // ---------------------------------------------------------------- DETAY
 async function viewDetail(main, no) {
   await loadItems();
-  const { data: w, error } = await sb.from('work_items').select('*, work_assignees(id,user_id)').eq('item_no', no).maybeSingle();
+  const { data: w, error } = await sb.from('work_items').select('*, work_assignees(id,user_id), project_team(user_id,role)').eq('item_no', no).maybeSingle();
   if (error) throw error;
   if (!w) { main.innerHTML = `<div class="card empty">${code(no)} bulunamadı veya görme yetkiniz yok.</div>`; return; }
   const [crR, prR, notesR, auditR, wProds, wAssets, wDocs] = await Promise.all([
@@ -942,6 +951,7 @@ async function viewDetail(main, no) {
   <div class="det">
     <div>
       ${stepper}
+      ${w.item_type === 'proje' ? '<div class="card" style="margin-bottom:14px" id="teamc"></div>' : ''}
       ${(() => { const kids = (S.items || []).filter((c) => c.parent_id === w.id); const done = kids.filter((c) => c.status === 'tamamlandi').length;
         return kids.length || edit ? `<div class="card" style="margin-bottom:14px"><div class="ch">${ico('folder')}Alt Kayıtlar ${kids.length ? `<span class="muted" style="font-weight:500;font-size:12px">${done}/${kids.length} tamamlandı</span>` : ''}<span class="sp"></span>${edit ? `<a class="btn sm" href="#/yeni?ust=${w.id}&tur=proje">${ico('plus')}Alt Proje Ekle</a>` : ''}</div>
         ${kids.length ? `<div class="prog"><u style="width:${(done / kids.length) * 100}%"></u></div><div class="blk">${kids.map((c) => `<a class="bi" href="#/kayit/${c.item_no}"><div><b>${rc(c)} · ${esc(c.title)}</b><br><small>${TYPES[c.item_type]} · ${esc(pname(c.owner_id))} · <span class="${isLate(c) ? 'late' : ''}">Bitiş ${fD(c.due_date)}</span>${childCount(c) ? ' · ' + childCount(c) + ' alt kayıt' : ''}</small></div>${tagS(c.status)}</a>`).join('')}</div>` : '<div class="muted">Bu kayda bağlı alt proje veya görev yok.</div>'}</div>` : ''; })()}
@@ -1033,6 +1043,7 @@ async function viewDetail(main, no) {
     bindRisks(box, rl);
     $('#wrn', box) && ($('#wrn', box).onclick = () => riskForm({ work_item_id: w.id }, rl));
   })();
+  if (w.item_type === 'proje') teamCard($('#teamc'), w, edit).catch((e) => console.error(e));
   costCard($('#costc'), w, edit).catch((e) => { console.error(e); if ($('#costc')) $('#costc').innerHTML = '<div class="muted">Maliyet bilgisi yüklenemedi.</div>'; });
 
   // aksiyonlar
@@ -2337,6 +2348,30 @@ const ccDistOf = (id) => (S.ccDist || []).filter((d) => d.sender_id === id);
 const loadCost = async (f, mode) => { let q = sb.from((mode || (distOn() ? 'dist' : 'raw')) === 'dist' ? 'cost_report_dist' : 'cost_report').select('*'); if (f) q = f(q); const { data, error } = await q; if (error) throw error; return data || []; };
 const sumPh = (rows) => rows.reduce((a, r) => { a[r.phase] = (a[r.phase] || 0) + Number(r.allocated_try || 0); return a; }, { planlanan: 0, gerceklesen: 0, yillik: 0 });
 const mny = (v) => (v ? money(Math.round(v)) : '<span class="muted">—</span>');
+// kayıt maliyeti: her bedel kendi kaydına ve tüm üst kayıtlarına eklenir (proje = alt kayıtlar dahil)
+const costByItem = (rows) => { const m = {}; rows.forEach((r) => { let w = r.item_id && itemById(r.item_id), n = 0; while (w && n++ < 20) { const x = (m[w.id] ||= { planlanan: 0, gerceklesen: 0, yillik: 0 }); x[r.phase] = (x[r.phase] || 0) + Number(r.allocated_try || 0); w = itemById(w.parent_id); } }); return m; };
+const BUD_WARN = 80;
+const budPct = (w, c) => (Number(w.budget_try) > 0 ? ((c?.gerceklesen || 0) / Number(w.budget_try)) * 100 : null);
+const budCls = (p) => (p == null ? '' : p > 100 ? 'k3' : p >= BUD_WARN ? 'k2' : 'k1');
+function projCostTable(map, o = {}) {
+  const roots = (S.items || []).filter((w) => w.item_type === 'proje' && !w.parent_id && w.status !== 'iptal' && (map[w.id]?.gerceklesen || map[w.id]?.planlanan || map[w.id]?.yillik || Number(w.budget_try) > 0))
+    .sort((a, b) => (map[b.id]?.gerceklesen || 0) - (map[a.id]?.gerceklesen || 0) || (Number(b.budget_try) || 0) - (Number(a.budget_try) || 0));
+  if (!roots.length) return o.empty ?? '<div class="empty">Projelere bağlı maliyet ya da bütçe yok.</div>';
+  const L = o.limit ? roots.slice(0, o.limit) : roots;
+  const noB = roots.filter((w) => !(Number(w.budget_try) > 0) && map[w.id]?.gerceklesen).length;
+  return `<div class="tw"><table class="ctab pct"><thead><tr><th>Proje <small class="muted">(alt kayıtlar dahil)</small></th><th class="r">Bütçe</th><th class="r">Harcanan</th><th class="r">Planlanan</th><th style="min-width:130px">Bütçe Kullanımı</th></tr></thead><tbody>${L.map((w) => { const c = map[w.id] || {}, pc = budPct(w, c);
+    return `<tr><td><a class="code" href="#/kayit/${w.item_no}">${rc(w)}</a> ${esc(w.title)}${w.status === 'tamamlandi' ? ' <span class="tag t-tamamlandi">Tamamlandı</span>' : ''}</td><td class="r nw">${Number(w.budget_try) > 0 ? mny(Number(w.budget_try)) : '<span class="muted">girilmedi</span>'}</td><td class="r nw"><b>${mny(c.gerceklesen)}</b></td><td class="r nw">${mny(c.planlanan)}</td><td>${pc != null ? `<div class="pbar"><div class="prog"><u style="width:${Math.max(1, Math.min(100, pc))}%;background:var(--${pc > 100 ? 'red' : pc >= BUD_WARN ? 'amber' : 'green'})"></u></div><span class="kst ${budCls(pc)}">%${Math.round(pc)}</span></div>` : '<span class="muted">—</span>'}</td></tr>`; }).join('')}</tbody></table></div>
+    ${roots.length > L.length ? `<p class="muted" style="font-size:12px;margin:8px 0 0">İlk ${L.length} proje gösteriliyor (${roots.length} proje). <a href="#/maliyetler?t=pr">Tümü</a></p>` : ''}${noB && o.hint !== false ? `<p class="muted" style="font-size:12px;margin:6px 0 0">${noB} projede harcama var ama bütçe girilmemiş; bütçeyi proje detayındaki maliyet kartından (<b>Bütçe Gir</b>) girebilirsiniz.</p>` : ''}`;
+}
+function budBar(w, c, o = {}) {
+  const b = Number(w.budget_try) || 0, real = c?.gerceklesen || 0, plan = c?.planlanan || 0;
+  if (!b) return o.empty ?? '';
+  const p = (real / b) * 100, col = p > 100 ? 'red' : p >= BUD_WARN ? 'amber' : 'green', left = b - real;
+  return `<div class="bud"><div class="budt"><span>Harcanan <b>${moneyK(real)}</b> / Bütçe <b>${moneyK(b)}</b></span><span class="kst ${budCls(p)}">%${Math.round(p).toLocaleString('tr-TR')}</span></div>
+    <div class="prog"><u style="width:${Math.max(1, Math.min(100, p))}%;background:var(--${col})"></u></div>
+    <small class="muted">${left >= 0 ? `Kalan ${moneyK(left)}` : `<span class="late">Bütçe ${moneyK(-left)} aşıldı</span>`}${plan ? ` · Planlanan (henüz harcanmamış) ${moneyK(plan)}${real + plan > b ? ' <span class="late">— planlananla bütçe aşılıyor</span>' : ''}` : ''}${c?.yillik ? ` · Yıllık bakım ${moneyK(c.yillik)}` : ''}</small></div>`;
+}
+const costCell = (w, c) => { if (!c || !(c.gerceklesen || c.planlanan)) return Number(w.budget_try) > 0 ? `<small class="muted">Bütçe ${moneyK(Number(w.budget_try))}</small>` : '—'; const p = budPct(w, c); return `<b>${moneyK(c.gerceklesen)}</b>${c.planlanan ? `<br><small class="muted">+${moneyK(c.planlanan)} planlanan</small>` : ''}${p != null ? `<br><span class="kst ${budCls(p)}" title="Bütçe ${money(Number(w.budget_try))}">%${Math.round(p)} bütçe</span>` : ''}`; };
 const phCells = (s) => `<td class="r">${mny(s.planlanan)}</td><td class="r">${mny(s.gerceklesen)}</td><td class="r">${mny(s.yillik)}</td>`;
 const phHead = '<th class="r">Planlanan<br><small>talepler</small></th><th class="r">Gerçekleşen<br><small>satın alınan</small></th><th class="r">Yıllık Bakım<br><small>her yıl</small></th>';
 const csvDl = (name, cols, rows) => {
@@ -2409,6 +2444,90 @@ async function overrideAlloc(kind, id, title, amount, inheritedParts, after) {
 // sanal merkeze atanan bedelin raporlarda nereye dağıldığını göster
 const virtHint = (id) => { const c = ccById(id); if (!c?.is_virtual) return ''; const k = ccDistOf(id), t = k.reduce((a, x) => a + Number(x.weight), 0);
   return `<br><small class="muted vhint"><span class="tag vtag">Sanal</span> ${k.length && t ? 'Raporlarda dağıtılır: ' + k.slice(0, 4).map((x) => `${esc(ccById(x.receiver_id)?.code || '?')} %${(Math.round((x.weight / t) * 1000) / 10).toLocaleString('tr-TR')}`).join(', ') + (k.length > 4 ? ` +${k.length - 4} merkez` : '') : 'Dağıtım anahtarı tanımlı değil'}</small>`; };
+// ---------------------------------------------------------------- PROJE KARTI (ekip ve roller)
+const TROLE = {
+  sponsor: ['Sponsor', 'Projeyi destekleyen ve kaynağını onaylayan üst yönetici'],
+  sahip: ['Proje Sahibi', 'İş tarafında projeden sorumlu, kabulü veren kişi'],
+  yonetici: ['Proje Yöneticisi', 'Planlama, takip ve koordinasyon'],
+  teknik: ['Teknik Lider', 'Teknik çözüm ve mimari'],
+  is_birimi: ['İş Birimi Temsilcisi', 'Kullanıcı birimin temsilcisi, gereksinim ve test'],
+  uye: ['Ekip Üyesi', 'Projede görev alan kişi'],
+  tedarikci: ['Tedarikçi / Danışman', 'Dış firma çalışanı'],
+  paydas: ['Bilgilendirilecek Paydaş', 'Gelişmelerden haberdar edilecek kişi'],
+};
+const TKEY = ['sponsor', 'sahip', 'yonetici'];
+async function teamCard(box, w, edit) {
+  if (!box) return;
+  const { data, error } = await sb.from('project_team').select('*').eq('work_item_id', w.id).order('sort').order('created_at');
+  if (!box.isConnected) return;
+  if (error) { box.innerHTML = `<div class="ch">${ico('users')}Proje Kartı</div><div class="muted">${esc(trErr(error))}</div>`; return; }
+  const T = data || [], can = edit || isManager();
+  const reload = () => { teamCard(box, w, edit); loadItems().catch(() => {}); };
+  const who = (t) => t.user_id ? `<span class="av s">${esc(initials(pname(t.user_id)))}</span><span><b>${esc(pname(t.user_id))}</b>${t.responsibility ? `<small>${esc(t.responsibility)}</small>` : ''}</span>`
+    : `<span class="av s ext">${esc(initials(t.ext_name))}</span><span><b>${esc(t.ext_name)}</b>${t.ext_org ? ` <em>${esc(t.ext_org)}</em>` : ''}${t.responsibility || t.ext_contact ? `<small>${esc([t.responsibility, t.ext_contact].filter(Boolean).join(' · '))}</small>` : ''}</span>`;
+  const roles = Object.keys(TROLE).filter((r) => TKEY.includes(r) || T.some((t) => t.role === r));
+  const miss = TKEY.filter((r) => !T.some((t) => t.role === r));
+  box.innerHTML = `<div class="ch">${ico('users')}Proje Kartı <span class="muted" style="font-weight:500;font-size:12px">${T.length ? T.length + ' kişi' : 'ekip tanımlanmadı'}</span><span class="sp"></span>${can ? `<button class="btn sm" id="tmadd">${ico('plus')}Kişi Ekle</button>` : ''}</div>
+    <div class="pkf"><div><small>Kayıt Sorumlusu</small><b>${esc(pname(w.owner_id))}</b></div><div><small>Başlangıç → Bitiş</small><b>${fD(w.start_date)} → ${w.due_date ? fD(w.due_date) : '<span class="muted">belirlenmedi</span>'}</b></div><div><small>Bütçe</small><b>${Number(w.budget_try) > 0 ? money(Number(w.budget_try)) : '<span class="muted">girilmedi</span>'}</b></div><div><small>Öncelik / Durum</small><b>${esc(PRIO[w.priority] || '')} · ${esc(STATUS[w.status] || '')}</b></div></div>
+    <div class="tmg">${roles.map((r) => { const L = T.filter((t) => t.role === r); return `<div class="tmr"><div class="tml">${TROLE[r][0]}</div><div class="tmp">${L.map((t) => `<${can ? `a data-tm="${t.id}" title="Düzenle"` : 'span'} class="tmc">${who(t)}</${can ? 'a' : 'span'}>`).join('') || `<span class="muted">Belirlenmedi${can ? ` · <a data-tmr="${r}">ekle</a>` : ''}</span>`}</div></div>`; }).join('')}</div>
+    ${miss.length && can ? `<p class="muted" style="font-size:11.5px;margin:8px 0 0">${miss.map((r) => TROLE[r][0]).join(', ')} henüz belirlenmedi. Proje yöneticisi, sahibi, teknik lider ve ekip üyeleri bu kaydı düzenleyebilir; sponsor ve paydaşlar yalnız görür.</p>` : ''}`;
+  if (!can) return;
+  $('#tmadd', box).onclick = () => teamForm(w, {}, reload);
+  $$('[data-tmr]', box).forEach((a) => (a.onclick = () => teamForm(w, { role: a.dataset.tmr }, reload)));
+  $$('[data-tm]', box).forEach((a) => (a.onclick = () => teamForm(w, T.find((t) => t.id === a.dataset.tm), reload)));
+}
+function teamForm(w, t, after) {
+  const ed = !!t.id, ext = ed ? !t.user_id : false;
+  const people = S.profiles.filter((p) => p.is_active || p.id === t.user_id).sort((a, b) => (a.full_name || '').localeCompare(b.full_name || '', 'tr'));
+  const { f, close } = modal(`${mHead('users', ed ? 'Ekip Üyesini Düzenle' : 'Proje Ekibine Kişi Ekle')}
+    <p class="muted" style="margin:0 0 10px;font-size:12.5px"><span class="code">${esc(rc(w))}</span> · ${esc(w.title)}</p>
+    <div class="grid2">
+      <div class="fld full"><label>Rol *</label><select name="role">${Object.entries(TROLE).map(([k, v]) => `<option value="${k}" ${k === (t.role || 'uye') ? 'selected' : ''}>${v[0]} — ${v[1]}</option>`).join('')}</select></div>
+      <div class="fld full"><div class="seg" id="tmk"><a data-k="0" class="${ext ? '' : 'on'}">Sistem kullanıcısı</a><a data-k="1" class="${ext ? 'on' : ''}">Sistemde olmayan kişi</a></div></div>
+      <div class="fld full tmu" ${ext ? 'style="display:none"' : ''}><label>Kişi *</label><select name="user_id"><option value="">— Seçiniz</option>${people.map((p) => `<option value="${p.id}" ${p.id === t.user_id ? 'selected' : ''}>${esc(p.full_name || p.email)}</option>`).join('')}</select></div>
+      <div class="fld tme" ${ext ? '' : 'style="display:none"'}><label>Ad Soyad *</label><input name="ext_name" value="${esc(t.ext_name || '')}" placeholder="Ör. Ahmet Yılmaz"></div>
+      <div class="fld tme" ${ext ? '' : 'style="display:none"'}><label>Kurum / Birim</label><input name="ext_org" value="${esc(t.ext_org || '')}" placeholder="Ör. Genel Müdürlük, AXATA"></div>
+      <div class="fld full tme" ${ext ? '' : 'style="display:none"'}><label>İletişim</label><input name="ext_contact" value="${esc(t.ext_contact || '')}" placeholder="E-posta veya telefon"></div>
+      <div class="fld full"><label>Sorumluluğu</label><input name="responsibility" value="${esc(t.responsibility || '')}" placeholder="Ör. Depo süreçleri ve kullanıcı kabul testi"></div>
+    </div>
+    <div class="form-actions">${ed ? `<button type="button" class="btn ghost" id="tmdel">${ico('x')}Ekipten Çıkar</button>` : ''}<span class="sp"></span><button type="button" class="btn o" data-close>Vazgeç</button><button class="btn" type="submit">${ico('check')}Kaydet</button></div>`, 620);
+  let isExt = ext;
+  $$('#tmk a', f).forEach((a) => (a.onclick = () => { isExt = a.dataset.k === '1'; $$('#tmk a', f).forEach((x) => x.classList.toggle('on', x === a)); $$('.tmu', f).forEach((x) => (x.style.display = isExt ? 'none' : '')); $$('.tme', f).forEach((x) => (x.style.display = isExt ? '' : 'none')); }));
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const v = (n) => ($(`[name=${n}]`, f).value || '').trim() || null;
+    const row = { role: v('role'), responsibility: v('responsibility'), user_id: isExt ? null : v('user_id'), ext_name: isExt ? v('ext_name') : null, ext_org: isExt ? v('ext_org') : null, ext_contact: isExt ? v('ext_contact') : null };
+    if (!isExt && !row.user_id) return toast('Kişi seçin.', true);
+    if (isExt && !row.ext_name) return toast('Ad soyad girin.', true);
+    const q = ed ? sb.from('project_team').update(row).eq('id', t.id) : sb.from('project_team').insert({ ...row, work_item_id: w.id });
+    const { error } = await q;
+    if (error) return toast(/project_team_user_role/.test(error.message) ? 'Bu kişi bu rolle zaten ekipte.' : trErr(error), true);
+    toast(ed ? 'Ekip bilgisi güncellendi.' : `${row.user_id ? pname(row.user_id) : row.ext_name} ekibe eklendi.`); close(); after && after();
+  };
+  $('#tmdel', f) && ($('#tmdel', f).onclick = async () => {
+    if (!confirm('Bu kişi proje ekibinden çıkarılsın mı?')) return;
+    const { error } = await sb.from('project_team').delete().eq('id', t.id);
+    if (error) return toast(trErr(error), true);
+    toast('Ekipten çıkarıldı.'); close(); after && after();
+  });
+}
+
+function budgetForm(w, after) {
+  const { f, close } = modal(`${mHead('money', 'Proje Bütçesi')}
+    <p class="muted" style="margin:0 0 10px;font-size:12.5px"><span class="code">${esc(rc(w))}</span> · ${esc(w.title)}</p>
+    <div class="fld"><label>Toplam bütçe (TL)</label><input name="amt" type="number" step="0.01" min="0" value="${Number(w.budget_try) > 0 ? Number(w.budget_try) : ''}" placeholder="Ör. 5000000"></div>
+    <p class="muted" style="font-size:12px">Alt kayıtlar (talepler, satın almalar), bağlı ürün/lisanslar, cihazlar ve IT faturasından gelen gerçekleşen tutarlar bu bütçeyle karşılaştırılır. Boş bırakırsanız bütçe kaldırılır.</p>
+    <div class="form-actions"><span class="sp"></span><button type="button" class="btn o" data-close>Vazgeç</button><button class="btn" type="submit">${ico('check')}Kaydet</button></div>`, 460);
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const v = $('[name=amt]', f).value.trim(), n = v === '' ? null : Number(v);
+    if (n != null && !(n >= 0)) return toast('Geçerli bir tutar girin.', true);
+    const { data, error } = await sb.rpc('set_project_budget', { p_id: w.id, p_amount: n });
+    if (error) return toast(trErr(error), true);
+    w.budget_try = data; const it = itemById(w.id); if (it) it.budget_try = data;
+    toast(data ? `Bütçe ${money(Number(data))} olarak kaydedildi.` : 'Bütçe kaldırıldı.'); close(); after && after();
+  };
+}
 async function costCard(box, w, edit) {
   if (!S.ccReady) await loadCC();
   const ids = subtreeIds(w.id);
@@ -2445,6 +2564,7 @@ async function costCard(box, w, edit) {
   const srcs = {}; rows.forEach((r) => (srcs[r.kind + r.source_id + r.phase] ||= { ...r, parts: [] }).parts.push(r));
   const list = Object.values(srcs).sort((a, b) => (a.item_id === w.id ? 0 : 1) - (b.item_id === w.id ? 0 : 1) || String(a.cost_date || '').localeCompare(String(b.cost_date || '')));
   box.innerHTML = `<div class="ch">${ico('money')}Maliyet ve Masraf Merkezi${ids.length > 1 ? ' <span class="muted" style="font-weight:500;font-size:12px">· bu kayıt ve alt kayıtları</span>' : ''}<span class="sp"></span><a class="btn sm o" href="#/maliyetler">${ico('chart')}Maliyet Raporu</a></div>
+    ${w.item_type === 'proje' ? `<div class="budw">${budBar(w, tot, { empty: `<div class="ccwarn" style="margin-bottom:12px">${ico('money')}<span>Proje bütçesi girilmemiş. Bütçe girildiğinde harcanan tutar (alt kayıtlar, ürünler, cihazlar ve IT faturası dahil) bütçeyle karşılaştırılır; %80'i geçince ve aşılınca uyarı verilir.</span></div>` })}${can ? `<button type="button" class="btn sm o budbtn" id="budEd">${ico('money')}${Number(w.budget_try) > 0 ? 'Bütçeyi Düzenle' : 'Bütçe Gir'}</button>` : ''}</div>` : ''}
     <div class="cgrid">
       <div><div class="csub">Masraf Yeri / PYI Dağılımı ${can && own && pal.rows.length ? `<button type="button" class="btn sm o" id="ccpar" title="Bu kaydın özel dağılımını kaldırır; ${rc(pal.from)} dağılımı kullanılır">${ico('folder')}Projeden al</button>` : ''}${can ? `<button type="button" class="btn sm o" id="cced">${ico('edit')}${own ? 'Düzenle' : par && al.rows.length ? 'Farklı dağılım tanımla' : 'Dağılım Tanımla'}</button>` : ''}</div>${alH}</div>
       <div><div class="csub">Maliyet Özeti</div>${rows.length ? `<table class="ctab"><thead><tr><th>Kategori</th>${phHead}</tr></thead><tbody>${cats.map(([k, s]) => `<tr><td>${CCAT[k]}</td>${phCells(s)}</tr>`).join('')}</tbody><tfoot><tr><td><b>Toplam</b></td><td class="r"><b>${mny(tot.planlanan)}</b></td><td class="r"><b>${mny(tot.gerceklesen)}</b></td><td class="r"><b>${mny(tot.yillik)}</b></td></tr></tfoot></table>` : '<div class="muted">Henüz bedel girilmemiş.</div>'}</div>
@@ -2457,6 +2577,7 @@ async function costCard(box, w, edit) {
       const dist = r.parts.filter((p) => p.cost_center_id).map((p) => `${allocTxt(p, true)} %${Number(p.percent).toLocaleString('tr-TR')}`).join(', ');
       return `<tr>${ids.length > 1 ? `<td>${it ? `<a class="code" href="#/kayit/${it.item_no}">${rc(it)}</a>` : '—'}</td>` : ''}<td>${esc(r.label)}</td><td>${CCAT[r.category]}</td><td>${CPH[r.phase]}</td><td class="r nw">${mny(Number(r.amount_try))}</td><td>${dist ? `${dist}<br><small class="muted">${ASRC[r.allocation_source] || ''}</small>` : '<span class="ccund-t">Tanımsız</span>'}</td><td>${ed ? `<button type="button" class="iconbtn" data-ov="${r.kind}|${r.source_id}" title="Bu kalem için farklı dağılım">${ico('money')}</button>` : ''}</td></tr>`;
     }).join('')}</tbody></table></div>` : ''}`;
+  $('#budEd', box) && ($('#budEd', box).onclick = () => budgetForm(w, () => { reload(); const tc = $('#teamc'); if (tc) teamCard(tc, w, edit); }));
   $('#cced', box) && ($('#cced', box).onclick = () => allocForm({ target: 'kayit', id: w.id, title: `${rc(w)} · ${w.title}`, amount: null, rows: own ? al.rows : [], inherited: own ? [] : al.rows,
     note: own ? '' : al.from ? `Şu an üst kayıttan (${rc(al.from)}) devralınıyor. Kaydederseniz bu kayda özel dağılım oluşur.` : 'Bu kayıt ve kendi dağılımı olmayan alt kayıtları bu dağılımı kullanır.',
     clearLabel: own ? (w.parent_id ? 'Kaldır (üst kayıttan devral)' : 'Dağılımı kaldır') : '', clearConfirm: 'Bu kaydın masraf merkezi dağılımı kaldırılsın mı?', after: reload }));
@@ -2715,13 +2836,13 @@ async function viewCC(main) {
 }
 
 // ---- MALİYETLER (rapor)
-async function viewCosts(main) {
+async function viewCosts(main, q) {
   await Promise.all([loadItems(), loadCC()]);
   const [all, allD, itD] = await Promise.all([loadCost(), distOn() ? null : loadCost(null, 'dist').catch(() => []),
     isManager() ? itfAll('itf_alloc_dist', '*', (q) => q.not('dist_from_cc_id', 'is', null)).catch(() => []) : []]);
   const distRows = (allD || all).filter((r) => r.dist_from_cc_id);
   const st = JSON.parse(sessionStorage.getItem('ssy_cost') || '{}');
-  const F = { tab: st.tab || 'mm', dim: DIMS[st.dim] ? st.dim : 'my', yil: st.yil || '', cat: st.cat || '', ph: st.ph || '', shut: new Set(st.shut || []), open: new Set(st.open || []) };
+  const F = { tab: ['mm', 'pr', 'dt', 'dg'].includes(q?.get('t')) ? q.get('t') : st.tab || 'mm', dim: DIMS[st.dim] ? st.dim : 'my', yil: st.yil || '', cat: st.cat || '', ph: st.ph || '', shut: new Set(st.shut || []), open: new Set(st.open || []) };
   const save = () => sessionStorage.setItem('ssy_cost', JSON.stringify({ tab: F.tab, dim: F.dim, yil: F.yil, cat: F.cat, ph: F.ph, shut: [...F.shut], open: [...F.open] }));
   const years = [...new Set(all.map((r) => (r.cost_date || '').slice(0, 4)).filter(Boolean))].sort().reverse();
   main.innerHTML = `<div class="ph"><div><h1>Maliyetler</h1><p>Talep kalemleri, satın alınan sistemler, cihazlar ve bakım bedelleri; TL karşılığıyla; masraf yeri, mali merkez, kâr merkezi, ana çatı, PYI ve kebir kırılımlarında.</p></div><span class="sp"></span><button class="btn o" id="cexp">${ico('doc')}Excel’e Aktar</button></div>
@@ -2768,9 +2889,10 @@ async function viewCosts(main) {
         const ids = new Set(subtreeIds(id)); const mine = rows.filter((r) => ids.has(r.item_id)); if (!mine.length) return '';
         const w = itemById(id), kids = (S.items || []).filter((x) => x.parent_id === id && rows.some((r) => subtreeIds(x.id).includes(r.item_id)));
         const op = F.open.has('pr' + id);
-        return `<tr class="${dep ? 'csubr' : 'cgh'}" ${kids.length ? `data-o="pr${id}"` : ''}><td style="padding-left:${12 + dep * 18}px">${kids.length ? `<span class="tw-car">${op ? '▾' : '▸'}</span>` : '<span class="tw-car"></span>'}<a class="code" href="#/kayit/${w.item_no}">${rc(w)}</a> ${esc(w.title)}${kids.length ? ` <small class="muted">· ${kids.length} alt kayıt dahil</small>` : ''}</td>${phCells(sumPh(mine))}</tr>` + (op ? kids.sort((a, b) => (a.ref_seq || 0) - (b.ref_seq || 0)).map((k) => node(k.id, dep + 1)).join('') : '');
+        const sm = sumPh(mine), pc = !dep ? budPct(w, sm) : null;
+        return `<tr class="${dep ? 'csubr' : 'cgh'}" ${kids.length ? `data-o="pr${id}"` : ''}><td style="padding-left:${12 + dep * 18}px">${kids.length ? `<span class="tw-car">${op ? '▾' : '▸'}</span>` : '<span class="tw-car"></span>'}<a class="code" href="#/kayit/${w.item_no}">${rc(w)}</a> ${esc(w.title)}${kids.length ? ` <small class="muted">· ${kids.length} alt kayıt dahil</small>` : ''}</td>${phCells(sm)}<td class="r nw">${!dep && Number(w.budget_try) > 0 ? mny(Number(w.budget_try)) : ''}</td><td>${pc != null ? `<span class="kst ${budCls(pc)}">%${Math.round(pc)}</span>` : ''}</td></tr>` + (op ? kids.sort((a, b) => (a.ref_seq || 0) - (b.ref_seq || 0)).map((k) => node(k.id, dep + 1)).join('') : '');
       };
-      $('#cbody').innerHTML = roots.length ? `<table class="ctab crep"><thead><tr><th>Proje / Kayıt <small class="muted">(alt kayıtlar dahil)</small></th>${phHead}</tr></thead><tbody>${roots.filter((r) => r !== '-').sort((a, b) => rc(itemById(a)).localeCompare(rc(itemById(b)), 'tr', { numeric: true })).map((id) => node(id, 0)).join('')}${roots.includes('-') ? `<tr class="cgh"><td><span class="tw-car"></span><span class="muted">Projeye bağlı olmayan sistem / cihazlar</span></td>${phCells(sumPh(rows.filter((r) => !r.item_id)))}</tr>` : ''}</tbody>${tfoot}</table>` : '<div class="empty">Bu filtrelere uyan bedel yok.</div>';
+      $('#cbody').innerHTML = roots.length ? `<table class="ctab crep"><thead><tr><th>Proje / Kayıt <small class="muted">(alt kayıtlar dahil)</small></th>${phHead}<th class="r">Bütçe</th><th>Kullanım<br><small>harcanan / bütçe</small></th></tr></thead><tbody>${roots.filter((r) => r !== '-').sort((a, b) => rc(itemById(a)).localeCompare(rc(itemById(b)), 'tr', { numeric: true })).map((id) => node(id, 0)).join('')}${roots.includes('-') ? `<tr class="cgh"><td><span class="tw-car"></span><span class="muted">Projeye bağlı olmayan sistem / cihazlar</span></td>${phCells(sumPh(rows.filter((r) => !r.item_id)))}<td></td><td></td></tr>` : ''}</tbody>${tfoot.replace('</tr></tfoot>', '<td></td><td></td></tr></tfoot>')}</table>` : '<div class="empty">Bu filtrelere uyan bedel yok.</div>';
     } else if (F.tab === 'dg') {
       $('#cbody').innerHTML = distReport(F, $('#cbody'));
       $$('#cbody [data-o]').forEach((tr) => (tr.onclick = (e) => { if (e.target.closest('a')) return; const k = tr.dataset.o; F.open.has(k) ? F.open.delete(k) : F.open.add(k); draw(); }));
@@ -3055,6 +3177,7 @@ function wkCard(p, ws) {
     <div class="wkh"><a class="code" href="#/kayit/${p.no}">${esc(p.code)}</a><b>${esc(p.title)}</b><span class="sp"></span>${done ? '<span class="kst k0">Tamamlandı</span>' : ragPill(k, !m.rag)}${tr}</div>
     <div class="wkm">${esc(p.owner || '—')} · ${fD(p.start)} → ${p.due ? fD(p.due) : '<span class="muted">bitiş yok</span>'}${prog != null ? ` · İlerleme <b>%${prog}</b>` : ''}</div>
     ${prog != null ? `<div class="prog wkp"><u style="width:${Math.max(2, Math.min(100, prog))}%;background:var(--${k === 'kirmizi' ? 'red' : k === 'sari' ? 'amber' : 'green'})"></u></div>` : ''}
+    ${p.budget > 0 || p.cost?.real || p.cost?.plan ? (() => { const b = Number(p.budget) || 0, r = p.cost?.real || 0, pc = b ? (r / b) * 100 : null; return `<div class="wkm wkc">${ico('money')}Harcanan <b>${moneyK(r)}</b>${b ? ` / Bütçe <b>${moneyK(b)}</b> <span class="kst ${budCls(pc)}">%${Math.round(pc)}</span>` : ' <span class="muted">· bütçe girilmedi</span>'}${p.cost?.plan ? ` · planlanan ${moneyK(p.cost.plan)}` : ''}</div>`; })() : ''}
     ${!done && p.reasons?.length ? `<div class="wkr">${p.reasons.map((r) => `<span>${ico('warn')}${esc(r)}</span>`).join('')}</div>` : ''}
     ${m.summary ? `<p class="wksum">${esc(m.summary)}</p>` : ''}
     ${sec('Bu hafta yapılanlar', doneT, !m.done_text)}${sec('Önümüzdeki hafta', nextT, !m.next_text)}${sec('Sorun / destek ihtiyacı', issT)}
@@ -3159,7 +3282,7 @@ async function viewWeekly(main, q) {
         <label class="chk"><input type="checkbox" id="wkmine" ${F.mine ? 'checked' : ''}>Yalnız benim projelerim</label></div>
       <div class="kpis">${kpiH('', c.kirmizi ? 'r' : 'g', 'warn', 'Kırmızı', c.kirmizi, `<small>${worse ? `<span class="late">${worse} proje geçen haftaya göre kötüleşti</span>` : 'Müdahale gereken proje'}</small>`)}${kpiH('', c.sari ? 'y' : 'g', 'clock', 'Sarı', c.sari, '<small>Dikkat gereken proje</small>')}${kpiH('', 'g', 'check', 'Yeşil', c.yesil, `<small>${doneW ? doneW + ' proje bu hafta tamamlandı' : 'Yolunda giden proje'}</small>`)}${kpiH('', upd === open.length ? 'g' : 'b', 'edit', 'Güncellenen', `${upd}/${open.length}`, `<small>${upd < open.length ? `${open.length - upd} proje sorumlusu henüz durum girmedi` : 'Tüm projeler güncel'}</small>`)}</div>
       <div class="wkg">${list.map((p) => wkCard(p, F.ws)).join('') || `<div class="card empty">${ps.length ? 'Bu filtreye uyan proje yok.' : 'Bu hafta raporlanacak proje yok.'}</div>`}</div>
-      <p class="muted" style="font-size:11.5px;margin-top:10px">Otomatik durum kuralı — <b>Kırmızı:</b> proje blokajda, bitiş tarihi geçmiş, kritik risk (skor ≥15) ya da 3+ geciken aksiyon. <b>Sarı:</b> bitişe 14 günden az kalıp ilerleme %80'in altında, 1–2 geciken aksiyon, yüksek risk, alt işte gecikme/blokaj ya da dış taraf bekleniyor. İlerleme: alt işlerin (yoksa aksiyonların) tamamlanma oranı.</p>`;
+      <p class="muted" style="font-size:11.5px;margin-top:10px">Otomatik durum kuralı — <b>Kırmızı:</b> proje blokajda, bitiş tarihi geçmiş, bütçe aşılmış, kritik risk (skor ≥15) ya da 3+ geciken aksiyon. <b>Sarı:</b> bitişe 14 günden az kalıp ilerleme %80'in altında, 1–2 geciken aksiyon, bütçenin %80'i kullanılmış, yüksek risk, alt işte gecikme/blokaj ya da dış taraf bekleniyor. İlerleme: alt işlerin (yoksa aksiyonların) tamamlanma oranı.</p>`;
     const go = (w) => { location.hash = '#/haftalik' + (w === thisW ? '' : '?w=' + w); };
     $('#wkprev').onclick = () => go(wkAdd(F.ws, -7));
     $('#wknext').onclick = () => F.ws < thisW && go(wkAdd(F.ws, 7));
@@ -5186,6 +5309,7 @@ async function viewDash(main) {
       ${repSec(`${Y} Aylık Maliyet`, colChart(mgr ? monthly : monthly.map((m) => ({ ...m, vals: [m.vals[1]] })), mgr ? [{ name: 'IT Faturası', color: SER[0] }, { name: 'Proje ve Talepler (gerçekleşen)', color: SER[1] }] : [{ name: 'Proje ve Talepler (gerçekleşen)', color: SER[0] }], { money: true, stack: true, avg: mHas.length > 1 ? mAvg : 0, h: 240, head: [[`${Y} toplamı`, moneyK(mVals.reduce((a, v) => a + v, 0))], [`Aylık ortalama (${mHas.length} ay)`, mHas.length ? moneyK(mAvg) : '—'], ['En yüksek ay', mHas.length ? `${monthly[mMaxI].full} · ${moneyK(mVals[mMaxI])}` : '—']] }), { icon: 'chart', cls: 'wide' })}
       ${mgr ? repSec(`${Y} IT Maliyeti · Masraf Yeri (ilk 10)`, hbars(ccRows, { money: true, empty: 'Masraf yerine dağıtılmış maliyet yok.' }) + (unalloc > 1 ? `<p class="muted" style="font-size:12px;margin:8px 0 0">Dağıtılamayan: ${money(Math.round(unalloc))} · <a href="#/it-fatura?t=dagilim">ayrıntı</a></p>` : ''), { icon: 'folder' }) : ''}
       ${mgr ? repSec(`IT Faturası · Hizmet Grubu${lastP ? ' (' + perL(lastP.period) + ')' : ''}`, hbars(Object.entries(grp).sort((a, b) => b[1] - a[1]).map(([k, v]) => ({ label: k, v })), { money: true, empty: 'Henüz fatura yüklenmedi.' }), { icon: 'device' }) : ''}
+      ${repSec('Projelere Göre Maliyet', projCostTable(costByItem(cost), { limit: 8 }), { icon: 'folder' })}
       ${repSec('Maliyet Özeti', `<div class="rsum dsum"><div><small>Planlanan (${Y})</small><b>${moneyK(planY)}</b></div><div><small>Gerçekleşen (${Y})</small><b>${moneyK(realT)}</b></div><div><small>Yıllık bakım</small><b>${moneyK(maint)}</b></div>${mgr ? `<div><small>IT faturası (${Y})</small><b>${moneyK(itfYear)}</b><em>${yPers.length} ay</em></div><div><small>Tahmini yıllık IT faturası</small><b>${yPers.length ? moneyK((itfYear / yPers.length) * 12) : '—'}</b><em><a href="#/it-fatura?t=butce">bütçe tahmini →</a></em></div>` : ''}</div>`, { icon: 'money', cls: 'wide' })}
     </div>
     <div class="rgrid dgrp" data-g="portfoy">

@@ -974,3 +974,28 @@ a.rlink{display:inline-flex;align-items:center;gap:3px;font-weight:600}a.rlink .
 .seg a.dis{opacity:.35;pointer-events:none}.seg .wkcur{pointer-events:none}
 @media (max-width:700px){.wkg{grid-template-columns:minmax(0,1fr)}.wkrad{grid-template-columns:1fr}}
 @media print{.wkg{display:block}.wk{margin-bottom:10px}}
+
+/* Proje kartı ve proje bütçesi */
+.pkf{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-bottom:12px}
+.pkf>div{background:var(--soft);border:1px solid var(--line);border-radius:10px;padding:8px 10px;min-width:0}
+.pkf small{display:block;color:var(--mute);font-size:11px}.pkf b{font-size:13px}
+.tmg{display:grid;gap:2px}
+.tmr{display:grid;grid-template-columns:170px minmax(0,1fr);gap:10px;align-items:start;padding:8px 0;border-top:1px solid var(--line)}
+.tmr:first-child{border-top:0}
+.tml{font-size:12px;font-weight:700;color:var(--navy);padding-top:6px}
+.tmp{display:flex;flex-wrap:wrap;gap:6px}
+.tmc{display:inline-flex;align-items:center;gap:8px;padding:5px 10px 5px 5px;border:1px solid var(--line);border-radius:999px;background:var(--card);color:var(--ink);text-decoration:none;max-width:100%}
+a.tmc{cursor:pointer}a.tmc:hover{border-color:var(--navy)}
+.tmc>span:last-child{display:flex;flex-direction:column;min-width:0;line-height:1.25}
+.tmc b{font-size:12.5px}.tmc em{font-style:normal;color:var(--mute);font-size:11.5px}.tmc small{color:var(--mute);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.av.ext{background:var(--soft2);color:var(--ink3)}
+.tmp a[data-tmr]{cursor:pointer}
+.bud{background:var(--soft);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:12px}
+.budt{display:flex;align-items:center;gap:8px;justify-content:space-between;font-size:13px;margin-bottom:6px}
+.bud .prog{margin:0 0 6px}
+.pbar{display:flex;align-items:center;gap:8px}.pbar .prog{flex:1;margin:0}
+.lcost .kst{font-size:11px;padding:1px 7px;margin-top:2px}
+.wkc{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.wkc svg{width:14px;height:14px}
+@media (max-width:700px){.pkf{grid-template-columns:1fr 1fr}.tmr{grid-template-columns:1fr;gap:4px}.tml{padding-top:0}}
+
+.budw{margin-bottom:4px}.budw .budbtn{margin:0 0 14px}

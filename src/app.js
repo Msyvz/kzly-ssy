@@ -23,6 +23,9 @@ const APPROVAL = { onaylandi: 'Onaylandı', reddedildi: 'Reddedildi' };
 const ACT_T = { aksiyon: 'Aksiyon', gorev: 'Görev', onay: 'Onay', takip: 'Takip' };
 const ACT_ICON = { aksiyon: 'check', gorev: 'task', onay: 'shield', takip: 'eye' };
 const ROLES = { admin: 'Yönetici', ssgy: 'SSGY Ekibi', sirket: 'Şirket Kullanıcısı', kisi: 'Kişi (girişsiz)', manager: 'SSGY Ekibi (eski: Birim Müdürü)', member: 'Ekip Üyesi (eski)' };
+const USE_TERMS = { '': 'Süresiz', m1: '1 ay', m3: '3 ay', m6: '6 ay', m12: '1 yıl', tarih: 'Tarih seçeceğim' };
+const termEnd = (m) => { const d = new Date(); d.setMonth(d.getMonth() + Number(String(m).replace('m', ''))); return isoD(d); };
+const expInfo = (p) => { if (!p.expires_at) return '<small class="muted">Süresiz</small>'; const n = Math.round((dt(p.expires_at) - today()) / 864e5); return n < 0 ? '<small class="late">Süresi doldu</small>' : `<small class="${n <= 7 ? 'late' : 'muted'}">${n === 0 ? 'Bugün son gün' : n + ' gün kaldı'}</small>`; };
 const ROLE_NEW = { admin: 'Yönetici', ssgy: 'SSGY Ekibi', sirket: 'Şirket Kullanıcısı', kisi: 'Kişi (girişsiz)' };
 const PLAN_TYPES = ['proje', 'gorev', 'surec'];
 const CUR = { TRY: 'TL (₺)', USD: 'USD ($)', EUR: 'EUR (€)', GBP: 'GBP (£)' };
@@ -151,6 +154,7 @@ function trErr(e) {
   if (/contracts_amount_chk/.test(m)) return 'Bedel negatif olamaz.';
   if (/row-level security|permission denied/i.test(m)) return 'Bu işlem için yetkiniz yok.';
   if (/Invalid login/i.test(m)) return 'E-posta veya şifre hatalı.';
+  if (/banned/i.test(m)) return 'Bu hesap sisteme girişe kapalıdır. Yöneticinize başvurun.';
   if (/should be different/i.test(m)) return 'Yeni şifre eskisinden farklı olmalı.';
   if (/Password should be at least|weak password/i.test(m)) return 'Şifre çok zayıf: en az 8 karakter, harf ve rakam içermeli.';
   if (/reauthentication|session.*missing|Auth session missing/i.test(m)) return 'Oturum süresi doldu. Çıkış yapıp yeniden girin.';
@@ -5595,6 +5599,8 @@ function personForm(after, def = {}) {
       <div class="fld full" id="pfco"><label>Şirket</label><select name="company_id"><option value="">— Seçiniz</option>${(S.companies || []).map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></div>
       ${fIn('email', 'E-posta', '', { full: true, type: 'email', ph: 'ornek@kurum.com' })}
       ${fIn('phone', 'Telefon', '', { full: true, type: 'tel', ph: '05xx xxx xx xx' })}
+      ${fSel('sure', 'Kullanım süresi', USE_TERMS, '', { full: true })}
+      <div class="fld full" id="pfex" style="display:none"><label>Kullanım bitiş tarihi *</label><input type="date" name="expires_at" min="${isoD(new Date())}"></div>
     </div>
     <p class="muted" style="font-size:12px;margin-top:10px" id="pfh"></p>
     <div class="form-actions"><button type="button" class="btn o" id="pfc">Vazgeç</button><button class="btn" type="submit">${ico('check')}Kişiyi Ekle</button></div>
@@ -5608,11 +5614,12 @@ function personForm(after, def = {}) {
     admin: '<b>Yönetici:</b> her şeye erişir; silme, kullanıcılar ve ayarlar dahil. Geçici şifre size bir kez gösterilir.' };
   const sync = () => { const r = f.role.value; $('#pfco', f).style.display = r === 'sirket' ? '' : 'none'; f.email.required = r !== 'kisi'; f.email.previousElementSibling.textContent = r === 'kisi' ? 'E-posta (isteğe bağlı)' : 'E-posta *'; $('#pfh', f).innerHTML = HINT[r] || ''; };
   f.role.onchange = sync; sync();
+  f.sure.onchange = () => { const v = f.sure.value; $('#pfex', f).style.display = v ? '' : 'none'; f.expires_at.required = !!v; if (v && v !== 'tarih') f.expires_at.value = termEnd(v); };
   f.full_name.focus();
   f.onsubmit = async (e) => {
     e.preventDefault();
     const btn = $('button[type=submit]', f); btn.disabled = true; btn.textContent = 'Ekleniyor…';
-    const body = { full_name: f.full_name.value.trim(), email: f.email.value.trim(), phone: f.phone.value.trim(), role: f.role.value, company_id: f.company_id.value || null };
+    const body = { full_name: f.full_name.value.trim(), email: f.email.value.trim(), phone: f.phone.value.trim(), role: f.role.value, company_id: f.company_id.value || null, expires_at: f.sure.value ? f.expires_at.value || null : null };
     if (body.role === 'sirket' && !body.company_id) { btn.disabled = false; btn.innerHTML = `${ico('check')}Kişiyi Ekle`; return toast('Şirket kullanıcısı için şirket seçin.', true); }
     const { data, error } = await sb.functions.invoke('kisi-ekle', { body });
     let msg = data?.error;
@@ -5663,21 +5670,33 @@ async function viewUsers(main) {
   const hasPhone = S.profiles.some((p) => 'phone' in p);
   main.innerHTML = `
   <div class="ph"><div><h1>Kullanıcılar</h1><p>Yönetici: her şey · SSGY Ekibi: dört şirketin tüm kayıtları · Şirket Kullanıcısı: yalnız kendi şirketinde yer aldığı projeler · Kişi: giriş yapamaz, yalnız atanabilir isim. Kendi kaydolan kişiler pasif başlar.</p></div><span class="sp"></span><button class="btn" id="newP">${ico('plus')}Yeni Kişi Ekle</button></div>
-  <div class="card" style="padding:6px 10px"><div class="tw"><table><thead><tr><th>Ad Soyad</th><th>E-posta</th>${hasPhone ? '<th>Telefon</th>' : ''}<th>Kullanıcı tipi</th><th>Şirket</th><th>Durum</th><th>Kayıt</th><th></th></tr></thead><tbody>
-  ${S.profiles.map((p) => `<tr data-id="${p.id}" style="cursor:default"><td><input class="fn" value="${esc(p.full_name || '')}" placeholder="Ad Soyad" style="border:1px solid var(--line);border-radius:7px;padding:6px 8px;width:100%"></td><td>${/@kisi\.invalid$/.test(p.email || '') ? '<span class="muted">— (girişsiz)</span>' : esc(p.email)}</td>${hasPhone ? `<td><input class="ph2" value="${esc(p.phone || '')}" placeholder="Telefon" style="border:1px solid var(--line);border-radius:7px;padding:6px 8px;width:140px"></td>` : ''}
+  <div class="card" style="padding:6px 10px"><div class="tw"><table><thead><tr><th>Ad Soyad</th><th>E-posta</th>${hasPhone ? '<th>Telefon</th>' : ''}<th>Kullanıcı tipi</th><th>Şirket</th><th>Kullanım süresi</th><th>Durum</th><th></th></tr></thead><tbody>
+  ${S.profiles.map((p) => `<tr data-id="${p.id}" style="cursor:default"><td><input class="fn" value="${esc(p.full_name || '')}" placeholder="Ad Soyad" style="border:1px solid var(--line);border-radius:7px;padding:6px 8px;width:100%;min-width:160px"><br><small class="muted">Kayıt ${fD(p.created_at)}${p.must_change_pw ? ' · şifresini henüz belirlemedi' : ''}</small></td><td>${/@kisi\.invalid$/.test(p.email || '') ? '<span class="muted">— (girişsiz)</span>' : esc(p.email)}</td>${hasPhone ? `<td><input class="ph2" value="${esc(p.phone || '')}" placeholder="Telefon" style="border:1px solid var(--line);border-radius:7px;padding:6px 8px;width:125px"></td>` : ''}
     <td><select class="rl" style="border:1px solid var(--line);border-radius:7px;padding:6px" ${p.id === S.me.id ? 'disabled title="Kendi rolünüzü değiştiremezsiniz"' : ''}>${opts(ROLE_NEW[p.role] ? ROLE_NEW : { ...ROLE_NEW, [p.role]: ROLES[p.role] || p.role }, p.role)}</select></td>
     <td><select class="co" style="border:1px solid var(--line);border-radius:7px;padding:6px;${p.role === 'sirket' ? '' : 'display:none'}"><option value="">— Seçiniz</option>${(S.companies || []).map((c) => `<option value="${c.id}" ${c.id === p.company_id ? 'selected' : ''}>${esc(c.short_name || c.name)}</option>`).join('')}</select>${p.role === 'sirket' ? '' : '<span class="muted coa">Tüm şirketler</span>'}</td>
-    <td><label class="chk"><input type="checkbox" class="ac" ${p.is_active ? 'checked' : ''} ${p.id === S.me.id ? 'disabled' : ''}>${p.is_active ? 'Aktif' : '<span class="late">Onay bekliyor</span>'}</label></td>
-    <td>${fD(p.created_at)}${p.must_change_pw ? '<br><small class="muted">şifresini henüz belirlemedi</small>' : ''}</td><td class="nw"><button class="btn sm o sv">Kaydet</button>${p.id !== S.me.id && isAdmin() && p.role !== 'kisi' ? ` <button class="btn sm o rpw" title="Yeni geçici şifre oluştur">${ico('lock')}Şifre Sıfırla</button>` : ''}</td></tr>`).join('')}
+    <td class="nw">${p.id === S.me.id ? '<small class="muted">Süresiz</small>' : `<select class="exs" style="border:1px solid var(--line);border-radius:7px;padding:6px"><option value="">Süresiz</option><option value="t" ${p.expires_at ? 'selected' : ''}>Bitiş tarihi</option></select> <input type="date" class="exd" value="${p.expires_at || ''}" style="border:1px solid var(--line);border-radius:7px;padding:5px;${p.expires_at ? '' : 'display:none'}">${p.expires_at ? '<br>' + expInfo(p) : ''}`}</td>
+    <td><label class="chk"><input type="checkbox" class="ac" ${p.is_active ? 'checked' : ''} ${p.id === S.me.id ? 'disabled' : ''}>${p.is_active ? 'Aktif' : p.expires_at && dt(p.expires_at) < today() ? '<span class="late">Pasif (süre doldu)</span>' : '<span class="late">Pasif</span>'}</label></td>
+<td class="nw"><button class="btn sm o sv">Kaydet</button>${p.id !== S.me.id && isAdmin() && p.role !== 'kisi' ? ` <button class="btn sm o rpw" title="Şifre sıfırla: yeni geçici şifre oluştur">${ico('lock')}Şifre</button>` : ''}${p.id !== S.me.id ? ` <button class="btn sm ghost udel" title="Hesabı kalıcı olarak sil">${ico('x')}Sil</button>` : ''}</td></tr>`).join('')}
   </tbody></table></div></div>
   `;
   $('#newP').onclick = () => personForm(() => viewUsers(main), { role: 'sirket' });
   $$('tr[data-id]').forEach((tr) => {
+    const exs = $('.exs', tr);
+    if (exs) exs.onchange = () => { $('.exd', tr).style.display = exs.value ? '' : 'none'; if (exs.value && !$('.exd', tr).value) $('.exd', tr).value = termEnd(3); };
+    const ud = $('.udel', tr);
+    if (ud) ud.onclick = async () => {
+      const pr = S.profiles.find((x) => x.id === tr.dataset.id);
+      if (!confirm(`${pr.full_name || pr.email} kalıcı olarak silinsin mi? Bu işlem geri alınamaz.\n\nSistemde kaydı, aksiyonu veya notu olan kişiler silinmez; onları pasife alın.`)) return;
+      const { data, error } = await sb.rpc('delete_user', { p_id: tr.dataset.id });
+      if (error) return toast(trErr(error), true);
+      toast(`${data.deleted} silindi.`); viewUsers(main);
+    };
     $('.rl', tr).onchange = () => { const sir = $('.rl', tr).value === 'sirket'; $('.co', tr).style.display = sir ? '' : 'none'; const a = $('.coa', tr); if (a) a.style.display = sir ? 'none' : ''; };
     const rp = $('.rpw', tr); if (rp) rp.onclick = () => adminResetPw(S.profiles.find((x) => x.id === tr.dataset.id), () => viewUsers(main));
     $('.sv', tr).onclick = async () => {
       const upd = { full_name: $('.fn', tr).value.trim() || null };
       if ($('.ph2', tr)) upd.phone = $('.ph2', tr).value.trim() || null;
+      if (exs) { upd.expires_at = exs.value ? $('.exd', tr).value || null : null; if (exs.value && !upd.expires_at) return toast('Bitiş tarihini seçin ya da “Süresiz” yapın.', true); }
       if (!$('.rl', tr).disabled) upd.role = $('.rl', tr).value;
       upd.company_id = upd.role === 'sirket' || (!upd.role && $('.co', tr).style.display !== 'none') ? $('.co', tr).value || null : null;
       if (upd.role === 'sirket' && !upd.company_id) return toast('Şirket kullanıcısı için şirket seçin.', true);
@@ -5808,9 +5827,11 @@ async function adminResetPw(p, after) {
     $('#ok', f).onclick = () => { close(); after && after(); };
   };
 }
-function viewPending() {
+function viewPending(me) {
+  const exp = me?.expires_at && dt(me.expires_at) < today();
   ROOT().innerHTML = `<div class="login">${loginSide()}<div class="box"><div class="lbrand">${logo('lg-c')}<span>Sistem ve Süreç Geliştirme Yönetimi</span></div>
-  <h2>Hesabınız onay bekliyor</h2><p class="muted" style="margin-top:8px">Hesabınız oluşturuldu ancak henüz bir yönetici tarafından aktif edilmedi. Aktif edildikten sonra bu sayfayı yenileyin.</p>
+  ${exp ? `<h2>Kullanım süreniz doldu</h2><p class="muted" style="margin-top:8px">Hesabınızın kullanım süresi ${fD(me.expires_at)} tarihinde sona erdi ve hesabınız pasife alındı. Süre uzatımı için yöneticinize başvurun.</p>`
+    : `<h2>Hesabınız aktif değil</h2><p class="muted" style="margin-top:8px">Hesabınız henüz onaylanmadı ya da bir yönetici tarafından pasife alındı. Erişim için yöneticinize başvurun; aktif edildikten sonra bu sayfayı yenileyin.</p>`}
   <button class="btn" id="rf">Yenile</button><button class="btn o" id="lo" style="margin-top:8px">Çıkış Yap</button></div></div>`;
   $('#rf').onclick = boot;
   $('#lo').onclick = async () => { await sb.auth.signOut(); boot(); };
@@ -5867,7 +5888,7 @@ async function boot() {
   if (idleExpired()) { await sb.auth.signOut({ scope: 'local' }); return viewLogin(IDLE_MSG); }
   const { data: me, error } = await sb.from('profiles').select('*').eq('id', S.session.user.id).maybeSingle();
   if (error) return viewLogin(trErr(error));
-  if (!me || !me.is_active) return viewPending();
+  if (!me || !me.is_active || (me.expires_at && dt(me.expires_at) < today())) return viewPending(me);
   if (S.recovery || me.must_change_pw) return viewSetPassword(me);
   S.me = me;
   idleStart();

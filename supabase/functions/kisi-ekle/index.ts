@@ -45,6 +45,10 @@ Deno.serve(async (req) => {
     // rol gönderilmezse (eski ekran) önceki davranış: ekip üyesi
     const role = ['admin', 'ssgy', 'sirket', 'kisi'].includes(body.role) ? body.role : 'member';
     const company_id = role === 'sirket' ? String(body.company_id ?? '') : null;
+    // kullanım bitiş tarihi: boş = süresiz
+    const expires_at = body.expires_at ? String(body.expires_at) : null;
+    if (expires_at && (!/^\d{4}-\d{2}-\d{2}$/.test(expires_at) || expires_at < new Date().toISOString().slice(0, 10)))
+      return json({ error: 'Kullanım bitiş tarihi bugünden önce olamaz.' }, 400);
     if (full_name.length < 3) return json({ error: 'Ad soyad girin.' }, 400);
     if (role === 'sirket') {
       const { data: co } = await admin.from('companies').select('id').eq('id', company_id).maybeSingle();
@@ -66,7 +70,7 @@ Deno.serve(async (req) => {
     }
     // 4) profili tamamla ve aktif et
     const { error: e2 } = await admin.from('profiles')
-      .update({ full_name, phone, is_active: true, role, company_id, email_digest: role !== 'kisi' }).eq('id', data.user.id);
+      .update({ full_name, phone, is_active: true, role, company_id, expires_at, email_digest: role !== 'kisi' }).eq('id', data.user.id);
     if (e2) return json({ error: 'Kişi açıldı ama profil güncellenemedi: ' + e2.message, id: data.user.id, password }, 500);
 
     // kişi giriş yapamaz: şifre gösterilmez (veritabanı kuralı hesabı girişe kapatır)

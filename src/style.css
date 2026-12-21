@@ -1088,3 +1088,5 @@ html[data-theme=dark] .cp-logo .klogo.lg-c,html[data-theme=dark] .cm-l .klogo.lg
 html[data-theme=dark] .gp-logo .klogo.lg-c{color:#fff}
 @media (max-width:1200px){.gp-cards{grid-template-columns:repeat(2,1fr)}}
 @media (max-width:640px){.gp-cards{grid-template-columns:1fr}}
+.hero .gp-ppt{position:absolute;right:22px;bottom:18px;z-index:2}
+@media (max-width:820px){.hero .gp-ppt{position:static;margin-top:12px}}

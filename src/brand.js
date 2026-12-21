@@ -16,5 +16,5 @@ export const IMG = { crescent, heroPhoto, docs: svgUrl(docsSvg), search: svgUrl(
 export const logo = (cls = 'lg-c') => LOGO_SVG.replace('<svg ', `<svg class="klogo ${cls}" `);
 
 // grup şirketlerinin logoları (ref_prefix ile): SSY = Lojistik
-const CO_LOGOS = { SSY: LOGO_SVG, ICE: LOGO_ICE, BAR: LOGO_BAR, KSU: LOGO_KSU };
+export const CO_LOGOS = { SSY: LOGO_SVG, ICE: LOGO_ICE, BAR: LOGO_BAR, KSU: LOGO_KSU };
 export const coLogo = (prefix, cls = 'lg-c') => (CO_LOGOS[prefix] || LOGO_SVG).replace('<svg ', `<svg class="klogo co-${String(prefix || 'SSY').toLowerCase()} ${cls}" `);

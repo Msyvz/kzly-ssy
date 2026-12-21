@@ -1,7 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { parseMail } from './mail.js';
 import { readXlsx, xlDate } from './xlsx.js';
-import { logo, coLogo, IMG } from './brand.js';
+import { logo, coLogo, CO_LOGOS, IMG } from './brand.js';
 
 // ---------------------------------------------------------------- ayarlar
 const SUPABASE_URL = 'https://wjuzgxgezhzplmzbywtm.supabase.co';
@@ -5944,8 +5944,7 @@ async function idleCheck() {
 }
 
 // ---------------------------------------------------------------- DENGE GRUBU PANELİ (dört şirket yan yana; seçili şirketten bağımsız)
-async function viewGroup(main) {
-  main.innerHTML = skel(6);
+async function groupData() {
   const mgr = isManager(), Y = new Date().getFullYear(), t = today();
   const all = (q) => q.then((r) => r.data || [], () => []);
   const [wi, ac, rk, cost, pers, ctr, wr] = await Promise.all([
@@ -5984,6 +5983,55 @@ async function viewGroup(main) {
     };
   };
   const cos = S.companies, T = M(null), per = Object.fromEntries(cos.map((c) => [c.id, M(c.id)]));
+  return { mgr, Y, t, wi, ac, rk, cost, pers, ctr, wr, cos, T, per };
+}
+// kurul sunumu verisi: başlıklar ve "öne çıkanlar" o günkü verilerden yazılır
+const moneyS = (v) => (v >= 1e6 ? (v / 1e6).toLocaleString('tr-TR', { maximumFractionDigits: 1 }) + ' mn ₺' : v >= 1e3 ? Math.round(v / 1e3).toLocaleString('tr-TR') + ' bin ₺' : Math.round(v).toLocaleString('tr-TR') + ' ₺');
+function kurulData(G) {
+  const { mgr, Y, t, cos, T, per, wr, pers } = G;
+  const rT = T.rag, proj = T.proj;
+  const lastIt = mgr ? pers.slice().sort((a, b) => String(b.period).localeCompare(String(a.period)))[0] : null;
+  const ragOrd = { kirmizi: 0, sari: 1, yesil: 2 };
+  const open = wr.filter((p) => p.status !== 'tamamlandi').sort((a, b) => ragOrd[wkRag(a)] - ragOrd[wkRag(b)] || String(a.code).localeCompare(String(b.code)));
+  const att = open.filter((p) => wkRag(p) !== 'yesil');
+  const short = (s, n = 34) => (s.length > n ? s.slice(0, n - 1).trim() + '…' : s);
+  const bullets = [];
+  cos.forEach((c) => { const m = per[c.id]; if (!m.proj) return; const bad = m.rag.kirmizi + m.rag.sari; bullets.push(bad ? `${coShort(c)}: ${m.proj} projeden ${[m.rag.kirmizi ? m.rag.kirmizi + ' kırmızı' : '', m.rag.sari ? m.rag.sari + ' sarı' : ''].filter(Boolean).join(', ')}` + ` (${att.filter((p) => p.company_id === c.id).slice(0, 2).map((p) => p.code).join(', ')}${att.filter((p) => p.company_id === c.id).length > 2 ? '…' : ''})` : `${coShort(c)}: ${m.proj} projenin tümü yolunda`); });
+  bullets.push(T.aLate ? `${T.aLate} geciken aksiyon var` : 'Geciken aksiyon yok');
+  if (T.blocked) bullets.push(`${T.blocked} iş tıkalı, karar ya da destek bekliyor`);
+  if (T.rCrit) bullets.push(`${T.rCrit} kritik risk açık`);
+  const none = cos.filter((c) => !per[c.id].proj).map(coShort);
+  if (none.length) bullets.push(`${none.join(', ').replace(/, ([^,]*)$/, ' ve $1')}: proje kaydı henüz yok`);
+  return {
+    date: t.toLocaleDateString('tr-TR'), month: t.toLocaleDateString('tr-TR', { month: 'long', year: 'numeric' }), year: Y,
+    companies: cos.map((c) => ({ name: c.name, short: coShort(c), svg: CO_LOGOS[c.ref_prefix], rag: [per[c.id].rag.kirmizi, per[c.id].rag.sari, per[c.id].rag.yesil] })),
+    title2: proj ? `Grup özeti: ${proj} açık projenin ${rT.yesil} tanesi yolunda` : 'Grup özeti',
+    stats: [
+      [String(proj), 'Açık proje', `${rT.kirmizi} kırmızı · ${rT.sari} sarı · ${rT.yesil} yeşil`, false],
+      [`${T.late} / ${T.aLate}`, 'Geciken iş / aksiyon', `${T.aOpen} açık aksiyon`, T.late + T.aLate > 0],
+      [String(T.done), `${Y}'da tamamlanan iş`, 'proje, talep ve görev', false],
+      [moneyS(T.real), `Maliyet ${Y}`, lastIt ? `IT faturası ${moneyS(Number(lastIt.invoice_total || 0))} (${dt(lastIt.period).toLocaleDateString('tr-TR', { month: 'long' })})` : 'proje ve talep maliyetleri', false],
+    ],
+    bullets: bullets.slice(0, 5),
+    title3: !open.length ? 'Proje durumu' : !att.length ? 'Proje durumu: tüm projeler yolunda' : att.length === 1 ? `Proje durumu: dikkat gerektiren tek proje ${att[0].code}` : `Proje durumu: ${att.length} proje dikkat gerektiriyor`,
+    projects: open.map((p) => [wkRag(p), p.code || '', short(p.title.replace(/\(\s+/g, '(').replace(/\s+\)/g, ')'), 64), coShort(coById(p.company_id)), STATUS[p.status] || p.status, p.progress != null ? '%' + p.progress : '—', p.due ? fD(p.due) : '—', short((p.reasons || [])[0] || '', 46)]),
+  };
+}
+async function kurulDownload(btn) {
+  const old = btn.innerHTML; btn.disabled = true; btn.innerHTML = `<i class="spin"></i>Hazırlanıyor…`;
+  try {
+    const G = await groupData();
+    const { kurulPptx } = await import('./kurul.js');
+    const blob = await kurulPptx(kurulData(G));
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `Denge_Grubu_Kurul_Raporu_${isoD(G.t)}.pptx`;
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    toast('Kurul sunumu indirildi');
+  } catch (e) { console.error(e); toast('Sunum hazırlanamadı: ' + trErr(e), true); }
+  btn.disabled = false; btn.innerHTML = old;
+}
+async function viewGroup(main) {
+  main.innerHTML = skel(6);
+  const { mgr, Y, t, wr, ctr, cos, T, per } = await groupData();
   const ragBar = (g) => { const n = g.kirmizi + g.sari + g.yesil; return n ? `<div class="gp-rag" title="Kırmızı ${g.kirmizi} · Sarı ${g.sari} · Yeşil ${g.yesil}">${['kirmizi', 'sari', 'yesil'].map((k) => (g[k] ? `<span class="r-${k}" style="flex:${g[k]}">${g[k]}</span>` : '')).join('')}</div>` : '<div class="gp-rag empty">Açık proje yok</div>'; };
   const bad = (v, sfx = '') => (v ? `<b class="late">${v}${sfx}</b>` : `<span class="muted">0</span>`);
   const card = (c) => {
@@ -6028,7 +6076,7 @@ async function viewGroup(main) {
   const ctrH = cn.length ? `<div class="gp-list">${cn.slice(0, 10).map(({ c, s }) => `<a class="gp-li" href="#/sozlesmeler"><span class="dot r-sari"></span><span class="gp-lt">${coTag(c.company_id)}<b>${esc(c.title || c.contract_no || 'Sözleşme')}</b><small>${esc(s.label)}${s.sub ? ' · ' + esc(s.sub) : ''}</small></span>${ico('right')}</a>`).join('')}</div>`
     : '<div class="empty" style="padding:14px">Önümüzdeki dönemde karar gerektiren sözleşme yok.</div>';
   main.innerHTML = `
-  <div class="hero"><h1>Denge Grubu <span>Paneli</span></h1>
+  <div class="hero"><h1>Denge Grubu <span>Paneli</span></h1><button type="button" class="btn gp-ppt" id="kurulBtn">${ico('doc')}Kurul Sunumu İndir</button>
     <p>Dört şirketin proje, aksiyon, risk, maliyet ve sözleşme durumu tek ekranda · ${t.toLocaleDateString('tr-TR')}. Proje durumları (kırmızı / sarı / yeşil) Haftalık Durum'daki değerlendirmeden gelir.</p>${heroArt()}</div>
   <div class="kpis">
     ${kpiH('', 'r', 'folder', 'Açık Proje (grup)', T.proj, `<span class="${T.rag.kirmizi ? 'dn' : 'up'}">${T.rag.kirmizi} kırmızı · ${T.rag.sari} sarı · ${T.rag.yesil} yeşil</span>`)}
@@ -6042,6 +6090,7 @@ async function viewGroup(main) {
     ${repSec('Dikkat Gerektiren Projeler', attH, { icon: 'warn', right: `<small class="muted">${att.length} proje</small>` })}
     ${repSec('Karar Bekleyen Sözleşmeler', ctrH, { icon: 'doc', right: `<small class="muted">${cn.length} sözleşme</small>` })}
   </div>`;
+  $('#kurulBtn').onclick = (e) => kurulDownload(e.currentTarget);
   main.querySelectorAll('[data-goco]').forEach((b) => (b.onclick = () => { S.skipHash = true; location.hash = '#/'; setCo(b.dataset.goco, { msg: coById(b.dataset.goco).name + ' seçildi' }); }));
 }
 

@@ -385,7 +385,7 @@ const whoH = (id, short) => { const n = pname(id); return `<div class="who"><spa
 const lockH = (w) => (w.is_blocked && OPEN(w) ? `<span class="lock">${ico('lock')}${esc(WAIT[w.waiting_on] || '')} · ${daysSince(w.blocked_since)} gün</span>` : '');
 
 function heroArt() {
-  return `<div class="art" aria-hidden="true"><img class="a1" src="${IMG.hero}" alt="" loading="lazy"></div>`;
+  return `<div class="art" aria-hidden="true"><img class="h-photo" src="${IMG.heroPhoto}" alt=""></div>`;
 }
 
 // ---------------------------------------------------------------- ANA SAYFA (3 ayrı pano)

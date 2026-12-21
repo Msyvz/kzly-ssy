@@ -49,7 +49,7 @@ function render(name: string, d: Digest) {
     : `<p style="font:14px Arial,sans-serif;color:#1A1F2B">Merhaba ${esc(first)},</p><p style="font:14px Arial,sans-serif;color:#5B6472">Bugün için geciken ya da yaklaşan bir işiniz yok. 🎉</p>`;
   return `<!doctype html><html><body style="margin:0;background:#EEF0F4;padding:20px 10px">
   <table width="100%" cellpadding="0" cellspacing="0" style="max-width:620px;margin:0 auto;background:#fff;border-radius:10px;overflow:hidden">
-    <tr><td style="background:#0B084B;border-bottom:3px solid #E01A22;padding:16px 22px;font:700 16px Arial,sans-serif;color:#fff">Türk Kızılay Lojistik · <span style="font-weight:400">Sistem ve Süreç Geliştirme Yönetimi</span></td></tr>
+    <tr><td style="background:#0B084B;border-bottom:3px solid #E01A22;padding:16px 22px;font:700 16px Arial,sans-serif;color:#fff">Denge Grubu · <span style="font-weight:400">Sistem ve Süreç Geliştirme Yönetimi</span></td></tr>
     <tr><td style="padding:18px 22px 4px;font:12px Arial,sans-serif;color:#8A91A0">Günlük özet · ${esc(todayTR())}</td></tr>
     <tr><td style="padding:6px 22px 20px">${body}
       <p style="margin:22px 0 0"><a href="${esc(APP_URL)}" style="background:#E01A22;color:#fff;text-decoration:none;padding:10px 18px;border-radius:8px;font:700 13px Arial,sans-serif;display:inline-block">Uygulamayı Aç</a></p></td></tr>

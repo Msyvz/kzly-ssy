@@ -3399,39 +3399,59 @@ function wkForm(p, ws, after) {
   });
 }
 async function wkSettings() {
-  const { f, close } = modal(`${mHead('gear', 'Haftalık Rapor E-postası')}<div id="wkst" class="muted">Yükleniyor…</div>`, 640);
+  const { f, close } = modal(`${mHead('gear', 'Haftalık Rapor E-postaları')}<div id="wkst" class="muted">Yükleniyor…</div>`, 720);
   let st;
   try { st = await wkFn({ mode: 'status' }); } catch (e) { $('#wkst', f).innerHTML = esc(e.message); return; }
-  const s = st.settings || {}, sel = new Set(s.recipients || []);
-  const people = S.profiles.filter((p) => p.is_active).sort((a, b) => (a.full_name || '').localeCompare(b.full_name || '', 'tr'));
+  const s = st.settings || {}, sc = st.scopes || [];
+  const people = S.profiles.filter((p) => p.is_active && p.role !== 'kisi').sort((a, b) => (a.full_name || '').localeCompare(b.full_name || '', 'tr'));
   const DAYS = { 1: 'Pazartesi', 2: 'Salı', 3: 'Çarşamba', 4: 'Perşembe', 5: 'Cuma', 6: 'Cumartesi', 7: 'Pazar' };
-  const last = (st.log || []).find((x) => x.status === 'ok');
+  const ROLE_T = { admin: 'yönetici', manager: 'yönetici', ssgy: 'SSGY', sirket: 'şirket kullanıcısı' };
+  const cur0 = S.co && sc.some((x) => x.scope === S.co) ? S.co : 'grup';
+  const lastOf = (x) => (st.log || []).find((l) => l.status === 'ok' && (x.scope === 'grup' ? l.kind === 'grup' : l.company_id === x.scope));
+  const pane = (x) => {
+    const sel = new Set(x.cfg?.recipients || []), co = x.scope === 'grup' ? null : coById(x.scope);
+    const list = co ? people.filter((p) => p.role !== 'sirket' || p.company_id === co.id) : people.filter((p) => p.role !== 'sirket');
+    const last = lastOf(x);
+    return `<div class="wkpane" data-pane="${x.scope}" ${x.scope === cur0 ? '' : 'hidden'}>
+      <p class="muted" style="font-size:12.5px;margin:0 0 8px">${co ? `${esc(co.name)} projelerinin haftalık durum raporu (şirket logosuyla). Şirkette proje yoksa gönderilmez.` : 'Dört şirketin genel özeti: proje ve talep sayıları, dönem maliyetleri ve IT faturaları, riskli projeler ve talepler.'}</p>
+      <label class="chk"><input type="checkbox" name="en" ${x.enabled ? 'checked' : ''}>Bu raporu gönder</label>
+      <div class="fld full" style="margin-top:8px"><label>Alıcılar <small class="muted">(hiçbiri seçilmezse Yönetici ve SSGY ekibi)</small></label><div class="wkppl">${list.map((p) => `<label class="chk"><input type="checkbox" name="rcp" value="${p.id}" ${sel.has(p.id) ? 'checked' : ''}>${esc(p.full_name || p.email)} <small class="muted">${ROLE_T[p.role] || ''}</small></label>`).join('') || '<span class="muted">Kullanıcı yok.</span>'}</div></div>
+      <div class="fld full"><label>Sistemde kullanıcısı olmayan paydaşlar <small class="muted">(her satıra bir e-posta)</small></label><textarea name="extra" placeholder="ornek@kizilay.org.tr">${esc((x.cfg?.extra_emails || []).join('\n'))}</textarea></div>
+      <p class="muted" style="font-size:12px">Şu an gidecek: <b>${x.recipients.length}</b> kişi${x.recipients.length ? ` (${x.recipients.map(esc).join(', ')})` : ''}. ${last ? `Son gönderim: ${fDT(last.sent_at)}.` : 'Henüz gönderilmedi.'}</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn sm ghost" data-test="${x.scope}">${ico('mail')}Bana test gönder</button><button type="button" class="btn sm ghost" data-pv="${x.scope}">${ico('eye')}Önizle</button></div>
+    </div>`;
+  };
   $('#wkst', f).outerHTML = `<div>
     ${st.configured ? '' : '<div class="kc rej" style="margin-bottom:10px">E-posta gönderici henüz ayarlanmamış (Kullanıcılar › E-posta Ayarları). Rapor ekranda çalışır, ancak e-posta gönderilemez.</div>'}
-    <label class="chk"><input type="checkbox" name="enabled" ${s.enabled ? 'checked' : ''}>Haftalık raporu otomatik gönder</label>
+    <label class="chk"><input type="checkbox" name="enabled" ${s.enabled ? 'checked' : ''}>Haftalık raporları otomatik gönder</label>
     <div class="grid2" style="margin-top:8px">${fSel('day', 'Gönderim günü', DAYS, String(s.day || 5))}${fSel('hour', 'Saat', Object.fromEntries(Array.from({ length: 15 }, (_, i) => [String(i + 7), String(i + 7).padStart(2, '0') + ':00'])), String(s.hour ?? 16))}</div>
-    <div class="fld full"><label>Alıcılar <small class="muted">(hiçbiri seçilmezse tüm yöneticiler)</small></label><div class="wkppl">${people.map((p) => `<label class="chk"><input type="checkbox" name="rcp" value="${p.id}" ${sel.has(p.id) ? 'checked' : ''}>${esc(p.full_name || p.email)}${p.role !== 'member' ? ' <small class="muted">yönetici</small>' : ''}</label>`).join('')}</div></div>
-    <div class="fld full"><label>Sistemde kullanıcısı olmayan paydaşlar <small class="muted">(her satıra bir e-posta)</small></label><textarea name="extra" placeholder="ornek@kizilay.org.tr">${esc((s.extra_emails || []).join('\n'))}</textarea></div>
-    <p class="muted" style="font-size:12px">Şu an rapor gidecek: <b>${(st.recipients || []).length}</b> kişi${st.recipients?.length ? ` (${st.recipients.map(esc).join(', ')})` : ''}. ${last ? `Son gönderim: ${fDT(last.sent_at)}.` : 'Henüz gönderilmedi.'} Rapor haftada bir kez, seçilen gün ve saatte gider.</p>
-    <div class="form-actions"><button type="button" class="btn ghost" id="wktest">${ico('mail')}Bana Test Gönder</button><span class="sp"></span><button type="button" class="btn o" data-close>Vazgeç</button><button class="btn" type="submit">${ico('check')}Kaydet</button></div></div>`;
+    <p class="muted" style="font-size:12px;margin:2px 0 10px">Tüm raporlar aynı gün ve saatte, haftada bir kez gider.</p>
+    <div class="seg wktabs">${sc.map((x) => `<a data-tab="${x.scope}" class="${x.scope === cur0 ? 'on' : ''}">${x.scope === 'grup' ? 'Denge Grubu özeti' : esc(coShort(coById(x.scope)))}${x.enabled ? '' : ' <small class="muted">(kapalı)</small>'}</a>`).join('')}</div>
+    <div class="wkpanes">${sc.map(pane).join('')}</div>
+    <div class="form-actions"><span class="sp"></span><button type="button" class="btn o" data-close>Vazgeç</button><button class="btn" type="submit">${ico('check')}Kaydet</button></div></div>`;
   $$('[data-close]', f).forEach((b) => (b.onclick = close));
-  $('#wktest', f).onclick = async (e) => {
-    const b = e.currentTarget; b.disabled = true;
-    try { const r = await wkFn({ mode: 'test' }); toast(`Test raporu ${r.to} adresine gönderildi.`); } catch (err) { toast(err.message, true); }
+  $$('[data-tab]', f).forEach((a) => (a.onclick = () => { $$('[data-tab]', f).forEach((x) => x.classList.toggle('on', x === a)); $$('[data-pane]', f).forEach((p) => (p.hidden = p.dataset.pane !== a.dataset.tab)); }));
+  $$('[data-pv]', f).forEach((b) => (b.onclick = () => wkPreview(null, b.dataset.pv)));
+  $$('[data-test]', f).forEach((b) => (b.onclick = async () => {
+    b.disabled = true;
+    try { const r = await wkFn({ mode: 'test', scope: b.dataset.test }); toast(`Test raporu ${r.to} adresine gönderildi.`); } catch (err) { toast(err.message, true); }
     b.disabled = false;
-  };
+  }));
   f.onsubmit = async (e) => {
     e.preventDefault();
-    const p = { enabled: $('[name=enabled]', f).checked, day: Number($('[name=day]', f).value), hour: Number($('[name=hour]', f).value), recipients: $$('[name=rcp]:checked', f).map((x) => x.value), extra_emails: $('[name=extra]', f).value.split(/[\n,;]+/).map((x) => x.trim()).filter(Boolean) };
-    const { error } = await sb.rpc('set_weekly_settings', { p });
-    if (error) return toast(trErr(error), true);
-    toast(p.enabled ? `Kaydedildi. Rapor her ${DAYS[p.day].toLocaleLowerCase('tr')} ${String(p.hour).padStart(2, '0')}:00'de gönderilecek.` : 'Kaydedildi. Otomatik gönderim kapalı.'); close();
+    const g = { enabled: $('[name=enabled]', f).checked, day: Number($('[name=day]', f).value), hour: Number($('[name=hour]', f).value) };
+    for (const p of $$('[data-pane]', f)) {
+      const { error } = await sb.rpc('set_weekly_settings', { p: { ...g, scope: p.dataset.pane, scope_enabled: $('[name=en]', p).checked, recipients: $$('[name=rcp]:checked', p).map((x) => x.value), extra_emails: $('[name=extra]', p).value.split(/[\n,;]+/).map((x) => x.trim()).filter(Boolean) } });
+      if (error) return toast(trErr(error), true);
+    }
+    toast(g.enabled ? `Kaydedildi. Raporlar her ${DAYS[g.day].toLocaleLowerCase('tr')} ${String(g.hour).padStart(2, '0')}:00'de gönderilecek.` : 'Kaydedildi. Otomatik gönderim kapalı.'); close();
   };
 }
-async function wkPreview(ws) {
+async function wkPreview(ws, scope) {
+  scope = scope || S.co || 'grup';
   const { f } = modal(`${mHead('mail', 'E-posta Önizleme')}<div id="wkpv" class="muted">Hazırlanıyor…</div>`, 780);
   try {
-    const r = await wkFn({ mode: 'preview', week: ws });
+    const r = await wkFn({ mode: 'preview', week: ws, scope });
     $('#wkpv', f).outerHTML = `<p class="muted" style="margin:0 0 8px;font-size:12.5px">Konu: <b>${esc(r.subject)}</b></p><iframe class="wkif" sandbox="allow-popups allow-popups-to-escape-sandbox" title="Önizleme"></iframe>`;
     $('.wkif', f).srcdoc = r.html;
   } catch (e) { $('#wkpv', f).textContent = e.message; }
@@ -3452,7 +3472,7 @@ async function viewWeekly(main, q) {
       .sort((a, b) => (a.status === 'tamamlandi') - (b.status === 'tamamlandi') || RAG_ORD[wkRag(a)] - RAG_ORD[wkRag(b)] || String(a.code).localeCompare(String(b.code)));
     const worse = open.filter((p) => p.prev_rag && RAG_ORD[wkRag(p)] < RAG_ORD[p.prev_rag]).length;
     main.innerHTML = `<div class="ph"><div><h1>Haftalık Durum Raporu</h1><p>Projelerin paydaşlara giden haftalık durumu. Sistem gecikme, blokaj, risk ve aksiyonlardan yeşil / sarı / kırmızı önerir; proje sorumlusu durumu onaylayıp kısa özet ekler.</p></div><span class="sp"></span>
-      <button class="btn o noprint" id="wkpv">${ico('eye')}E-posta Önizleme</button><button class="btn o noprint" id="wkpr">${ico('doc')}Yazdır / PDF</button>
+      <button class="btn o noprint" id="wkpv">${ico('eye')}${S.co ? 'E-posta Önizleme' : 'Grup Özeti Önizleme'}</button><button class="btn o noprint" id="wkpr">${ico('doc')}Yazdır / PDF</button>
       ${isManager() ? `<button class="btn o noprint" id="wkset">${ico('gear')}Ayarlar</button><button class="btn noprint" id="wksend">${ico('mail')}Şimdi Gönder</button>` : ''}</div>
       <div class="filters noprint"><div class="seg"><a id="wkprev" title="Önceki hafta">‹</a><a class="on wkcur">${fD(R.week_start)} – ${fD(R.week_end)}</a><a id="wknext" title="Sonraki hafta" class="${F.ws >= thisW ? 'dis' : ''}">›</a></div>${F.ws !== thisW ? '<a class="btn sm o" id="wkthis">Bu hafta</a>' : '<small class="muted">Bu hafta</small>'}
         <span class="sp"></span><div class="seg" id="wkrag">${[['', 'Tümü'], ['kirmizi', 'Kırmızı'], ['sari', 'Sarı'], ['yesil', 'Yeşil']].map(([k, l]) => `<a data-k="${k}" class="${F.rag === k ? 'on' : ''}">${l}</a>`).join('')}</div>
@@ -3473,11 +3493,14 @@ async function viewWeekly(main, q) {
     $('#wksend') && ($('#wksend').onclick = async (e) => {
       let st; try { st = await wkFn({ mode: 'status' }); } catch (err) { return toast(err.message, true); }
       if (!st.configured) return toast('E-posta gönderici henüz ayarlanmadı.', true);
-      if (!st.recipients?.length) return toast('Alıcı yok. Ayarlar’dan alıcı seçin.', true);
+      // seçili şirkette yalnızca o şirketin raporu; "Tüm şirketler"de açık olan tüm raporlar (şirketler + Denge Grubu özeti)
+      const scs = (st.scopes || []).filter((x) => (S.co ? x.scope === S.co : x.enabled));
+      if (!scs.some((x) => x.recipients.length)) return toast('Alıcı yok. Ayarlar’dan alıcı seçin.', true);
       if (open.length && upd < open.length && !confirm(`${open.length - upd} proje bu hafta henüz güncellenmedi; bu projeler otomatik durumla gönderilecek. Devam edilsin mi?`)) return;
-      if (!confirm(`${fD(R.week_start)} – ${fD(R.week_end)} haftasının raporu ${st.recipients.length} kişiye gönderilsin mi?\n\n${st.recipients.join(', ')}`)) return;
+      const lines = scs.map((x) => `• ${x.scope === 'grup' ? 'Denge Grubu özeti' : x.name}: ${x.recipients.length} kişi (${x.recipients.join(', ')})`).join('\n');
+      if (!confirm(`${fD(R.week_start)} – ${fD(R.week_end)} haftasının ${S.co ? 'raporu' : 'raporları'} gönderilsin mi?\n\n${lines}${S.co ? '' : '\n\nProjesi olmayan şirketlerin raporu gönderilmez.'}`)) return;
       const b = e.currentTarget; b.disabled = true;
-      try { const r = await wkFn({ mode: 'send', week: F.ws }); toast(`Rapor ${r.sent} kişiye gönderildi${r.failed ? `, ${r.failed} gönderilemedi` : ''}.`, !!r.failed); } catch (err) { toast(err.message, true); }
+      try { const r = await wkFn({ mode: 'send', week: F.ws, scope: S.co || 'all' }); toast(`${r.sent} e-posta gönderildi${r.failed ? `, ${r.failed} gönderilemedi` : ''}.`, !!r.failed); } catch (err) { toast(err.message, true); }
       b.disabled = false;
     });
   };

@@ -1106,3 +1106,5 @@ html[data-theme=dark] .gp-logo .klogo.lg-c{color:#fff}
 .gp-rk td{vertical-align:top;font-size:13px}
 .gp-rk .gp-wt{font-weight:600}
 .gp-ds{font-size:12.5px;color:var(--ink3);margin:3px 0;max-width:360px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;white-space:pre-line}
+/* haftalık rapor ayarları: şirket sekmeleri */
+.wktabs{margin:4px 0 12px;flex-wrap:wrap}.wkpane{border:1px solid var(--line);border-radius:12px;padding:12px 14px}

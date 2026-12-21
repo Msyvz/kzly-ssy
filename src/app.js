@@ -371,7 +371,7 @@ function renderSide() {
   const ctrN = (S.contracts || []).filter(ctrNeed).length;
   const mineN = myOpenActions().filter((a) => a.action_type === 'onay' || actLate(a) || (a.due_date && dt(a.due_date) <= today())).length + (S.actions || []).filter((a) => kcCanDecide(a)).length;
   const vis = isSirket() ? [['grp', 'Şirket Projeleri'], ['home', 'Projelerim', '#/'], ['task', 'Görevlerim', '#/gorevlerim', 'mine'], ['check', 'Aksiyonlar', '#/aksiyonlar'], ['clock', 'Zaman Planı', '#/zaman-plani']]
-    : MENU.filter((m) => (m[3] !== 'admin' || isAdmin()) && (m[3] !== 'mgr' || isManager()));
+    : MENU.filter((m) => (m[3] !== 'admin' || isAdmin()) && (m[3] !== 'mgr' || isManager()) && (m[2] !== '#/grup' || !S.co));
   const isOn = (m) => m[2] === '#/' ? h === '#/' || h === '' || h.startsWith('#/?') : m[2] === '#/tedarikciler' ? h.startsWith('#/tedarikci') : h === m[2] || (m[2] === '#/kayitlar' && h.startsWith('#/kayitlar') && !/tur=(cr|talep|hepsi)/.test(h)) || (h.startsWith(m[2]) && m[2] !== '#/kayitlar' && !(m[2] === '#/raporlar' && h.startsWith('#/raporlar?r=kpi')));
   const badge = (m) => m[3] === 'mine' && mineN ? `<span class="n" title="Bugün / gecikmiş aksiyon ve bekleyen onay">${mineN}</span>` : m[3] === 'blocked' && blocked ? `<span class="n" title="Tıkalı kayıt">${blocked}</span>` : m[3] === 'ctr' && ctrN ? `<span class="n" title="30 gün içinde fesih / yenileme kararı gereken sözleşme">${ctrN}</span>` : '';
   const favs = lsJ('ssy_favs', []), closed = lsJ('ssy_side_closed', []);
@@ -5943,21 +5943,47 @@ async function idleCheck() {
   viewLogin(IDLE_MSG);
 }
 
-// ---------------------------------------------------------------- DENGE GRUBU PANELİ (dört şirket yan yana; seçili şirketten bağımsız)
+// dönem seçimi (ay / çeyrek / yıl) — oturum boyunca hatırlanır
+const GP_KEY = 'ssy_gp_per';
+const gpPerList = (k) => {
+  const n = new Date(), y = n.getFullYear(), m = n.getMonth(), out = [];
+  if (k === 'ay') for (let i = 0; i < 24; i++) { const d = new Date(y, m - i, 1); out.push([`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`, d.toLocaleDateString('tr-TR', { month: 'long', year: 'numeric' })]); }
+  else if (k === 'ceyrek') { let q = Math.floor(m / 3), yy = y; for (let i = 0; i < 8; i++) { out.push([`${yy}-Q${q + 1}`, `${yy} · ${q + 1}. çeyrek (${['Oca–Mar', 'Nis–Haz', 'Tem–Eyl', 'Eki–Ara'][q]})`]); if (--q < 0) { q = 3; yy--; } } }
+  else for (let i = 0; i < 4; i++) out.push([String(y - i), String(y - i)]);
+  return out;
+};
+function gpPer() {
+  let p; try { p = JSON.parse(sessionStorage.getItem(GP_KEY)); } catch (e) {}
+  if (!p || !['ay', 'ceyrek', 'yil'].includes(p.k) || !gpPerList(p.k).some((x) => x[0] === p.v)) p = { k: 'ceyrek', v: gpPerList('ceyrek')[0][0] };
+  const [yy, rest] = p.v.split('-'), y = +yy;
+  const s = p.k === 'ay' ? new Date(y, +rest - 1, 1) : p.k === 'ceyrek' ? new Date(y, (+rest.slice(1) - 1) * 3, 1) : new Date(y, 0, 1);
+  const e = p.k === 'ay' ? new Date(y, +rest, 1) : p.k === 'ceyrek' ? new Date(y, (+rest.slice(1)) * 3, 1) : new Date(y + 1, 0, 1);
+  return { ...p, s, e, label: gpPerList(p.k).find((x) => x[0] === p.v)[1] };
+}
+const COST_GRP = (c) => (['donanim', 'cihaz', 'kira'].includes(c) ? 'D' : ['lisans', 'bakim'].includes(c) ? 'L' : ['gelistirme', 'danismanlik'].includes(c) ? 'G' : 'O');
+const KIND3 = (k) => (k === 'donanim' ? 'D' : k === 'lisans' ? 'L' : 'G');
+
+// ---------------------------------------------------------------- DENGE GRUBU PANELİ (yalnızca "Tüm şirketler" görünümünde; dört şirketin genel özeti)
 async function groupData() {
-  const mgr = isManager(), Y = new Date().getFullYear(), t = today();
+  const mgr = isManager(), Y = new Date().getFullYear(), t = today(), P = gpPer();
   const all = (q) => q.then((r) => r.data || [], () => []);
-  const [wi, ac, rk, cost, pers, ctr, wr] = await Promise.all([
+  const [wi, ac, rk, cost, pers, ctr, wr, crs] = await Promise.all([
     all(rawFrom('work_items').select('id,item_no,ref_code,title,company_id,parent_id,item_type,status,is_blocked,due_date,budget_try,completed_at').eq('is_deleted', false)),
     all(rawFrom('actions').select('company_id,status,due_date,close_status')),
-    all(rawFrom('risks').select('company_id,status,score')),
-    all(rawFrom('cost_report').select('company_id,phase,allocated_try,cost_date')),
+    all(rawFrom('risks').select('id,ref_code,work_item_id,title,description,category,probability,impact,score,owner_id,response,mitigation,contingency,status,review_date,company_id')),
+    all(rawFrom('cost_report').select('company_id,phase,category,allocated_try,cost_date')),
     mgr ? all(rawFrom('itf_periods').select('company_id,period,invoice_total').order('period', { ascending: false })) : [],
     all(rawFrom('contracts').select('*')),
     sb.rpc('weekly_report', { p_company: null }).then((r) => r.data?.projects || [], () => []),
+    all(rawFrom('change_requests').select('work_item_id,request_kind')),
   ]);
   const inY = (v) => v && dt(v).getFullYear() === Y;
+  const inP = (v) => { if (!v) return false; const d = dt(v); return d >= P.s && d < P.e; };
   const num = (v) => Number(v || 0);
+  const byId = Object.fromEntries(wi.map((w) => [w.id, w])), kind = Object.fromEntries(crs.map((c) => [c.work_item_id, c.request_kind]));
+  const root = (w) => { let x = w, n = 0; while (x && x.parent_id && byId[x.parent_id] && n++ < 20) x = byId[x.parent_id]; return x; };
+  // riskli kayıtlar: açık riski olan proje / talep (alt kayıttaki risk üst projeye sayılır)
+  const rOpenL = rk.filter(riskOpen).map((r) => { const w = r.work_item_id && byId[r.work_item_id], top = w && root(w); return { ...r, w, top: top && ['proje', 'cr'].includes(top.item_type) ? top : null }; }).sort((a, b) => b.score - a.score);
   const M = (cid) => {
     const f = (a) => (cid ? a.filter((x) => x.company_id === cid) : a);
     const w = f(wi), open = w.filter((x) => OPEN(x) && PLAN_TYPES.includes(x.item_type));
@@ -5965,8 +5991,16 @@ async function groupData() {
     const rag = { kirmizi: 0, sari: 0, yesil: 0 }; proj.forEach((p) => (rag[wkRag(p)] = (rag[wkRag(p)] || 0) + 1));
     const a = f(ac), r = f(rk).filter((x) => ['acik', 'izleniyor', 'gerceklesti'].includes(x.status));
     const cs = f(cost), p = f(pers), c = f(ctr);
+    const pr = w.filter((x) => x.item_type === 'proje' && !x.parent_id), tq = w.filter((x) => x.item_type === 'cr');
+    const kc = (L) => { const o = { D: 0, L: 0, G: 0 }; L.forEach((x) => o[KIND3(kind[x.id])]++); return o; };
+    const csP = cs.filter((x) => x.phase === 'gerceklesen' && inP(x.cost_date)), cg = { D: 0, L: 0, G: 0, O: 0 }; csP.forEach((x) => (cg[COST_GRP(x.category)] += num(x.allocated_try)));
+    const rl = f(rOpenL).filter((x) => x.top && OPEN(x.top)), riskyIds = new Set(rl.map((x) => x.top.id));
     return {
       proj: proj.length, rag, open: open.length,
+      pOpen: pr.filter(OPEN).length, pClosed: pr.filter((x) => !OPEN(x)).length,
+      tOpen: kc(tq.filter(OPEN)), tClosed: kc(tq.filter((x) => !OPEN(x))), tOpenN: tq.filter(OPEN).length, tClosedN: tq.filter((x) => !OPEN(x)).length,
+      itP: p.filter((x) => inP(x.period)).reduce((s, x) => s + num(x.invoice_total), 0), cost: cg, costP: cg.D + cg.L + cg.G + cg.O,
+      riskyP: [...riskyIds].filter((id) => byId[id].item_type === 'proje').length, riskyT: [...riskyIds].filter((id) => byId[id].item_type === 'cr').length,
       late: open.filter((x) => x.due_date && dt(x.due_date) < t).length,
       blocked: open.filter((x) => x.is_blocked).length,
       done: w.filter((x) => x.status === 'tamamlandi' && inY(x.completed_at)).length,
@@ -5983,7 +6017,7 @@ async function groupData() {
     };
   };
   const cos = S.companies, T = M(null), per = Object.fromEntries(cos.map((c) => [c.id, M(c.id)]));
-  return { mgr, Y, t, wi, ac, rk, cost, pers, ctr, wr, cos, T, per };
+  return { mgr, Y, t, P, wi, ac, rk, rOpenL, cost, pers, ctr, wr, cos, T, per };
 }
 // kurul sunumu verisi: başlıklar ve "öne çıkanlar" o günkü verilerden yazılır
 const moneyS = (v) => (v >= 1e6 ? (v / 1e6).toLocaleString('tr-TR', { maximumFractionDigits: 1 }) + ' mn ₺' : v >= 1e3 ? Math.round(v / 1e3).toLocaleString('tr-TR') + ' bin ₺' : Math.round(v).toLocaleString('tr-TR') + ' ₺');
@@ -6030,66 +6064,111 @@ async function kurulDownload(btn) {
   btn.disabled = false; btn.innerHTML = old;
 }
 async function viewGroup(main) {
+  if (S.co) {
+    main.innerHTML = `<div class="hero"><h1>Denge Grubu <span>Paneli</span></h1><p>Bu panel dört şirketin genel özetidir; yalnızca <b>Tüm şirketler</b> görünümünde açılır. Şu an <b>${esc(coCur()?.name || '')}</b> seçili.</p>${heroArt()}</div>
+      <div class="card" style="padding:22px;display:flex;gap:14px;align-items:center;flex-wrap:wrap"><span>Paneli görmek için üst menüdeki şirket seçiciden <b>Tüm şirketler</b>'i seçin.</span><button type="button" class="btn" id="gpAll">${ico('bldg')}Tüm şirketlere geç</button></div>`;
+    $('#gpAll').onclick = () => setCo(null, { msg: 'Tüm şirketler seçildi' });
+    return;
+  }
   main.innerHTML = skel(6);
-  const { mgr, Y, t, wr, ctr, cos, T, per } = await groupData();
+  const { mgr, Y, t, P, wr, ctr, cos, T, per, rOpenL } = await groupData();
   const ragBar = (g) => { const n = g.kirmizi + g.sari + g.yesil; return n ? `<div class="gp-rag" title="Kırmızı ${g.kirmizi} · Sarı ${g.sari} · Yeşil ${g.yesil}">${['kirmizi', 'sari', 'yesil'].map((k) => (g[k] ? `<span class="r-${k}" style="flex:${g[k]}">${g[k]}</span>` : '')).join('')}</div>` : '<div class="gp-rag empty">Açık proje yok</div>'; };
   const bad = (v, sfx = '') => (v ? `<b class="late">${v}${sfx}</b>` : `<span class="muted">0</span>`);
+  const mon = (v) => (v ? moneyK(v) : '<span class="muted">—</span>');
+  const dlg = (o) => `<span class="gp-k" title="Donanım · Lisans · Geliştirme"><i>D</i>${o.D}<i>L</i>${o.L}<i>G</i>${o.G}</span>`;
   const card = (c) => {
     const m = per[c.id];
     return `<div class="card gp-card"><div class="gp-logo">${coLogo(c.ref_prefix, 'lg-c')}</div>
       <div class="gp-nm">${esc(c.name)}</div>
       ${ragBar(m.rag)}
       ${m.any ? `<dl class="gp-dl">
-        <dt>Açık proje</dt><dd>${m.proj}</dd>
-        <dt>Açık iş</dt><dd>${m.open}</dd>
-        <dt>Geciken iş</dt><dd>${bad(m.late)}</dd>
-        <dt>Tıkalı iş</dt><dd>${bad(m.blocked)}</dd>
-        <dt>Geciken aksiyon</dt><dd>${bad(m.aLate)}<small> / ${m.aOpen} açık</small></dd>
-        <dt>Kritik / yüksek</dt><dd>${bad(m.rCrit)}<small> / ${m.rHigh}</small></dd>
-        <dt>Maliyet ${Y}</dt><dd>${m.real ? moneyK(m.real) : '<span class="muted">—</span>'}</dd>
-        ${mgr ? `<dt>Son IT faturası</dt><dd>${m.itLast ? moneyK(num(m.itLast.invoice_total)) + `<small> · ${dt(m.itLast.period).toLocaleDateString('tr-TR', { month: 'short', year: 'numeric' })}</small>` : '<span class="muted">—</span>'}</dd>` : ''}
+        <dt>Proje (açık / kapalı)</dt><dd>${m.pOpen}<small> / ${m.pClosed}</small></dd>
+        <dt>Açık talep</dt><dd>${m.tOpenN} ${dlg(m.tOpen)}</dd>
+        <dt>Kapalı talep</dt><dd>${m.tClosedN} ${dlg(m.tClosed)}</dd>
+        <dt>Riskli proje / talep</dt><dd>${bad(m.riskyP)}<small> / </small>${bad(m.riskyT)}</dd>
+        <dt>Geciken iş / aksiyon</dt><dd>${bad(m.late)}<small> / </small>${bad(m.aLate)}</dd>
+        ${mgr ? `<dt>IT faturası <small>(dönem)</small></dt><dd>${mon(m.itP)}</dd>` : ''}
+        <dt>Donanım <small>(dönem)</small></dt><dd>${mon(m.cost.D)}</dd>
+        <dt>Lisans <small>(dönem)</small></dt><dd>${mon(m.cost.L)}</dd>
+        <dt>Geliştirme <small>(dönem)</small></dt><dd>${mon(m.cost.G)}</dd>
         <dt>Sözleşme kararı</dt><dd>${bad(m.ctrNeed)}<small> / ${m.ctr} aktif</small></dd>
       </dl>` : '<div class="gp-none">Bu şirkette henüz kayıt yok.</div>'}
       <button type="button" class="btn o gp-go" data-goco="${c.id}">${coShort(c)} ekranına geç${ico('right')}</button></div>`;
   };
-  // karşılaştırma tablosu
+  // dönem seçici
+  const perBar = `<div class="card gp-per"><span class="gp-pl">${ico('clock')}Dönem</span>
+    <div class="seg">${[["ay", "Ay"], ["ceyrek", "Çeyrek"], ["yil", "Yıl"]].map(([k, l]) => `<a data-pk="${k}" class="${P.k === k ? "on" : ""}">${l}</a>`).join('')}</div>
+    <select id="gpPv">${gpPerList(P.k).map(([v, l]) => `<option value="${v}" ${v === P.v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+    <small class="muted">IT faturası ve maliyetler bu döneme göre; diğer sayılar bugünkü durum.</small></div>`;
+  // 1) proje ve talep durumu
+  const kTd = (o, n) => `<td class="r">${o.D}</td><td class="r">${o.L}</td><td class="r">${o.G}</td><td class="r b">${n}</td>`;
+  const ptRow = (l, m, cls = '') => `<tr class="${cls}"><td>${l}</td><td class="r">${m.pOpen}</td><td class="r">${m.pClosed}</td>${kTd(m.tOpen, m.tOpenN)}${kTd(m.tClosed, m.tClosedN)}<td class="r">${bad(m.riskyP)}</td><td class="r">${bad(m.riskyT)}</td></tr>`;
+  const ptTab = `<div class="tw"><table class="mtable gp-tab gp-pt"><thead><tr><th rowspan="2">Şirket</th><th colspan="2" class="c">Proje</th><th colspan="4" class="c">Açık talep</th><th colspan="4" class="c">Kapalı talep</th><th colspan="2" class="c">Riskli</th></tr>
+    <tr><th class="r">Açık</th><th class="r">Kapalı</th><th class="r">Donanım</th><th class="r">Lisans</th><th class="r">Geliştirme</th><th class="r">Toplam</th><th class="r">Donanım</th><th class="r">Lisans</th><th class="r">Geliştirme</th><th class="r">Toplam</th><th class="r">Proje</th><th class="r">Talep</th></tr></thead>
+    <tbody>${cos.map((c) => ptRow(esc(coShort(c)), per[c.id])).join('')}${ptRow('<b>Grup toplamı</b>', T, 'tot')}</tbody></table></div>`;
+  // 2-3) dönem maliyetleri
+  const hasO = T.cost.O > 0;
+  const cRow = (l, m, cls = '') => `<tr class="${cls}"><td>${l}</td>${mgr ? `<td class="r">${mon(m.itP)}</td>` : ''}<td class="r">${mon(m.cost.D)}</td><td class="r">${mon(m.cost.L)}</td><td class="r">${mon(m.cost.G)}</td>${hasO ? `<td class="r">${mon(m.cost.O)}</td>` : ''}<td class="r b">${mon(m.costP)}</td>${mgr ? `<td class="r b">${mon(m.costP + m.itP)}</td>` : ''}</tr>`;
+  const cTab = `<div class="tw"><table class="mtable gp-tab"><thead><tr><th>Şirket</th>${mgr ? '<th class="r">IT faturası</th>' : ''}<th class="r">Donanım</th><th class="r">Lisans</th><th class="r">Geliştirme</th>${hasO ? '<th class="r">Diğer</th>' : ''}<th class="r">Maliyet toplamı</th>${mgr ? '<th class="r">Genel toplam</th>' : ''}</tr></thead>
+    <tbody>${cos.map((c) => cRow(esc(coShort(c)), per[c.id])).join('')}${cRow('<b>Grup toplamı</b>', T, 'tot')}</tbody></table></div>
+    <p class="muted gp-note">Maliyetler gerçekleşen kayıtlardır (Donanım: donanım, cihaz, kira · Lisans: lisans, bakım · Geliştirme: geliştirme, danışmanlık).${mgr ? ' IT faturası, dönemdeki aylık faturaların toplamıdır.' : ''}</p>`;
+  // 4) riskli projeler ve talepler
+  const coTag = (id) => `<span class="cotag">${esc(coShort(coById(id)))}</span>`;
+  const rl = rOpenL.filter((r) => !r.top || OPEN(r.top));
+  const rTab = rl.length ? `<div class="tw"><table class="rtab2 gp-rk"><thead><tr><th>Şirket</th><th>Proje / Talep</th><th>Risk</th><th>Skor</th><th>Sorumlu</th><th>Önlem</th><th>Gözden geçirme</th><th>Durum</th></tr></thead><tbody>
+    ${rl.map((r) => { const w = r.top || r.w; return `<tr class="${r.score >= 15 ? 'rk-row' : ''}"><td>${coTag(r.company_id)}</td>
+      <td>${w ? `<a class="code" href="#/kayit/${w.item_no}">${esc(w.ref_code || '')}</a> <small class="muted">${w.item_type === 'cr' ? 'Talep' + (r.top && r.top.item_type === 'cr' ? '' : '') : 'Proje'}</small><br><span class="gp-wt">${esc(w.title)}</span>${r.w && r.top && r.w.id !== r.top.id ? `<br><small class="muted">Alt kayıt: ${esc(r.w.ref_code || '')}</small>` : ''}` : '<span class="muted">Kayda bağlı değil</span>'}</td>
+      <td><span class="muted code">${esc(r.ref_code || '')}</span> <b>${esc(r.title)}</b>${r.description ? `<div class="gp-ds">${esc(r.description)}</div>` : ''}<small class="muted">${RCAT[r.category] || ''}${r.response ? ' · ' + RRESP_S[r.response] : ''}</small></td>
+      <td class="nw">${rBadge(r.score)}<br><small class="muted">O ${r.probability} × E ${r.impact}</small></td>
+      <td>${r.owner_id ? esc(pname(r.owner_id)) : '<span class="late">Atanmadı</span>'}</td>
+      <td>${r.mitigation ? `<div class="gp-ds">${esc(r.mitigation)}</div>` : '<span class="muted">—</span>'}${r.contingency ? `<small class="muted">B planı: ${esc(r.contingency)}</small>` : ''}</td>
+      <td class="nw ${riskRevLate(r) ? 'late' : ''}">${fD(r.review_date)}${riskRevLate(r) ? `<br><small>${daysSince(r.review_date)} gün gecikti</small>` : ''}</td>
+      <td><span class="tag ${RST[r.status][1]}">${RST[r.status][0]}</span></td></tr>`; }).join('')}</tbody></table></div>`
+    : '<div class="empty" style="padding:14px">Açık riski olan proje ya da talep yok.</div>';
+  // genel göstergeler
   const rows = [
-    ['Açık proje', (m) => m.proj],
+    ['Açık proje (haftalık durum)', (m) => m.proj],
     ['Kırmızı proje', (m) => m.rag.kirmizi, 1], ['Sarı proje', (m) => m.rag.sari],
     ['Geciken iş', (m) => m.late, 1], ['Tıkalı iş', (m) => m.blocked, 1],
     [`${Y} tamamlanan iş`, (m) => m.done],
     ['Açık aksiyon', (m) => m.aOpen], ['Geciken aksiyon', (m) => m.aLate, 1], ['Onay bekleyen kapanış', (m) => m.aWait],
-    ['Açık risk', (m) => m.rOpen], ['Kritik risk', (m) => m.rCrit, 1],
+    ['Açık risk', (m) => m.rOpen], ['Kritik risk', (m) => m.rCrit, 1], ['Yüksek risk', (m) => m.rHigh],
     ['Açık proje bütçesi', (m) => m.budget, 0, 1], [`${Y} gerçekleşen maliyet`, (m) => m.real, 0, 1], [`${Y} planlanan maliyet`, (m) => m.plan, 0, 1],
     ...(mgr ? [[`${Y} IT faturası`, (m) => m.itYear, 0, 1]] : []),
     ['Aktif sözleşme', (m) => m.ctr], ['Karar bekleyen sözleşme', (m) => m.ctrNeed, 1],
   ];
-  const cell = (v, warn, mon) => `<td class="r">${mon ? (v ? moneyK(v) : '—') : warn && v ? `<b class="late">${v}</b>` : v}</td>`;
+  const cell = (v, warn, mn) => `<td class="r">${mn ? (v ? moneyK(v) : '—') : warn && v ? `<b class="late">${v}</b>` : v}</td>`;
   const table = `<div class="tw"><table class="mtable gp-tab"><thead><tr><th>Gösterge</th>${cos.map((c) => `<th class="r">${esc(coShort(c))}</th>`).join('')}<th class="r">Grup toplamı</th></tr></thead><tbody>
-    ${rows.map(([l, fn, w, mon]) => `<tr><td>${l}</td>${cos.map((c) => cell(fn(per[c.id]), w, mon)).join('')}${cell(fn(T), w, mon)}</tr>`).join('')}</tbody></table></div>`;
-  // dikkat gerektiren projeler (kırmızı → sarı)
-  const coTag = (id) => `<span class="cotag">${esc(coShort(coById(id)))}</span>`;
+    ${rows.map(([l, fn, w, mn]) => `<tr><td>${l}</td>${cos.map((c) => cell(fn(per[c.id]), w, mn)).join('')}${cell(fn(T), w, mn)}</tr>`).join('')}</tbody></table></div>`;
   const att = wr.filter((p) => p.status !== 'tamamlandi' && wkRag(p) !== 'yesil').sort((a, b) => (wkRag(a) === 'kirmizi' ? 0 : 1) - (wkRag(b) === 'kirmizi' ? 0 : 1) || String(a.code).localeCompare(String(b.code)));
   const attH = att.length ? `<div class="gp-list">${att.slice(0, 12).map((p) => `<a class="gp-li" href="#/kayit/${p.no}"><span class="dot r-${wkRag(p)}"></span><span class="gp-lt">${coTag(p.company_id)}<b>${esc(p.code || '')}</b> ${esc(p.title)}<small>${esc((p.reasons || []).slice(0, 2).join(' · ') || RAGS[wkRag(p)][2])}</small></span>${ico('right')}</a>`).join('')}</div>${att.length > 12 ? `<p class="muted" style="margin-top:8px;font-size:12.5px">+${att.length - 12} proje daha · <a href="#/haftalik">Haftalık Durum</a></p>` : ''}`
     : '<div class="empty" style="padding:14px">Kırmızı ya da sarı durumda proje yok.</div>';
   const cn = ctr.filter(ctrNeed).map((c) => ({ c, s: ctrState(c) })).sort((a, b) => (a.s.end || 0) - (b.s.end || 0));
   const ctrH = cn.length ? `<div class="gp-list">${cn.slice(0, 10).map(({ c, s }) => `<a class="gp-li" href="#/sozlesmeler"><span class="dot r-sari"></span><span class="gp-lt">${coTag(c.company_id)}<b>${esc(c.title || c.contract_no || 'Sözleşme')}</b><small>${esc(s.label)}${s.sub ? ' · ' + esc(s.sub) : ''}</small></span>${ico('right')}</a>`).join('')}</div>`
     : '<div class="empty" style="padding:14px">Önümüzdeki dönemde karar gerektiren sözleşme yok.</div>';
+  const riskyN = T.riskyP + T.riskyT;
   main.innerHTML = `
   <div class="hero"><h1>Denge Grubu <span>Paneli</span></h1><button type="button" class="btn gp-ppt" id="kurulBtn">${ico('doc')}Kurul Sunumu İndir</button>
-    <p>Dört şirketin proje, aksiyon, risk, maliyet ve sözleşme durumu tek ekranda · ${t.toLocaleDateString('tr-TR')}. Proje durumları (kırmızı / sarı / yeşil) Haftalık Durum'daki değerlendirmeden gelir.</p>${heroArt()}</div>
+    <p>Dört şirketin genel özeti: projeler, talepler, maliyetler, riskler ve sözleşmeler · ${t.toLocaleDateString('tr-TR')}.</p>${heroArt()}</div>
+  ${perBar}
   <div class="kpis">
-    ${kpiH('', 'r', 'folder', 'Açık Proje (grup)', T.proj, `<span class="${T.rag.kirmizi ? 'dn' : 'up'}">${T.rag.kirmizi} kırmızı · ${T.rag.sari} sarı · ${T.rag.yesil} yeşil</span>`)}
-    ${kpiH('', 'b', 'clock', 'Geciken İş / Aksiyon', `${T.late} / ${T.aLate}`, T.late + T.aLate ? '<span class="dn">Bitiş tarihi geçmiş</span>' : '<span class="up">Gecikme yok</span>')}
-    ${kpiH('', 'y', 'shield', 'Kritik / Yüksek Risk', `${T.rCrit} / ${T.rHigh}`, `<span class="${T.rCrit ? 'dn' : 'up'}">${T.rOpen} açık risk</span>`)}
-    ${kpiH('', 'g', 'money', `${Y} Gerçekleşen Maliyet`, moneyK(T.real), `<span class="muted">${mgr && T.itYear ? 'IT faturası ' + moneyK(T.itYear) : 'proje ve talep maliyetleri'}</span>`)}
+    ${kpiH('', 'r', 'folder', 'Açık / Kapalı Proje', `${T.pOpen} / ${T.pClosed}`, `<span class="${T.rag.kirmizi ? 'dn' : 'up'}">${T.rag.kirmizi} kırmızı · ${T.rag.sari} sarı · ${T.rag.yesil} yeşil</span>`)}
+    ${kpiH('', 'b', 'cr', 'Açık / Kapalı Talep', `${T.tOpenN} / ${T.tClosedN}`, `<span class="muted">Açık: ${T.tOpen.D} donanım · ${T.tOpen.L} lisans · ${T.tOpen.G} geliştirme</span>`)}
+    ${kpiH('', 'y', 'shield', 'Riskli Proje / Talep', `${T.riskyP} / ${T.riskyT}`, `<span class="${riskyN ? 'dn' : 'up'}">${T.rCrit} kritik · ${T.rHigh} yüksek risk</span>`)}
+    ${kpiH('', 'g', 'money', mgr ? 'Dönem IT Faturası + Maliyet' : 'Dönem Maliyeti', moneyK(T.costP + (mgr ? T.itP : 0)), `<span class="muted">${esc(P.label)}</span>`)}
   </div>
   <div class="gp-cards">${cos.map(card).join('')}</div>
-  ${repSec('Şirket Karşılaştırması', table, { icon: 'chart' })}
+  ${repSec('Proje ve Talep Durumu', ptTab, { icon: 'cr', right: '<small class="muted">Bugünkü durum</small>' })}
+  ${repSec('Dönem Maliyetleri', cTab, { icon: 'money', right: `<small class="muted">${esc(P.label)}</small>` })}
+  ${repSec('Riskli Projeler ve Talepler', rTab, { icon: 'warn', right: `<small class="muted">${rl.length} açık risk · ${riskyN} kayıt</small>` })}
+  ${repSec('Genel Göstergeler', table, { icon: 'chart' })}
   <div class="grid2 gp-two">
     ${repSec('Dikkat Gerektiren Projeler', attH, { icon: 'warn', right: `<small class="muted">${att.length} proje</small>` })}
     ${repSec('Karar Bekleyen Sözleşmeler', ctrH, { icon: 'doc', right: `<small class="muted">${cn.length} sözleşme</small>` })}
   </div>`;
+  const setP = (p) => { sessionStorage.setItem(GP_KEY, JSON.stringify(p)); const y = window.scrollY; viewGroup(main).then(() => window.scrollTo(0, y)); };
+  main.querySelectorAll('[data-pk]').forEach((b) => (b.onclick = () => { if (b.dataset.pk !== P.k) setP({ k: b.dataset.pk, v: gpPerList(b.dataset.pk)[0][0] }); }));
+  $('#gpPv').onchange = (e) => setP({ k: P.k, v: e.target.value });
   $('#kurulBtn').onclick = (e) => kurulDownload(e.currentTarget);
   main.querySelectorAll('[data-goco]').forEach((b) => (b.onclick = () => { S.skipHash = true; location.hash = '#/'; setCo(b.dataset.goco, { msg: coById(b.dataset.goco).name + ' seçildi' }); }));
 }

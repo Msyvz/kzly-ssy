@@ -1090,3 +1090,19 @@ html[data-theme=dark] .gp-logo .klogo.lg-c{color:#fff}
 @media (max-width:640px){.gp-cards{grid-template-columns:1fr}}
 .hero .gp-ppt{position:absolute;right:22px;bottom:18px;z-index:2}
 @media (max-width:820px){.hero .gp-ppt{position:static;margin-top:12px}}
+/* Denge Grubu paneli: dönem seçici, talep türleri, toplam satırı, risk listesi */
+.gp-per{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 16px;margin:16px 0 0}
+.gp-pl{display:flex;align-items:center;gap:6px;font-weight:700;font-size:13.5px}.gp-pl .i{width:16px;height:16px;color:var(--red)}
+.gp-per select{min-width:220px;width:auto}.gp-per small{flex:1;min-width:200px}
+.gp-k{display:inline-flex;gap:3px;margin-left:6px;font-size:11.5px;font-weight:600;color:var(--ink3)}
+.gp-k i{font-style:normal;font-size:10px;font-weight:700;color:var(--mute);background:var(--soft2);border-radius:4px;padding:0 4px;margin-left:3px}
+.gp-tab th.c{text-align:center;border-bottom:1px solid var(--line)}
+.gp-tab td.b{font-weight:700}
+.gp-tab tr.tot td{background:var(--soft);font-weight:700;border-top:2px solid var(--line)}
+.gp-pt td:last-child,.gp-pt th:last-child{background:none;font-weight:inherit}
+.gp-pt tr.tot td:last-child{background:var(--soft)}
+.gp-pt thead tr:first-child th:not(:first-child){border-left:1px solid var(--line)}
+.gp-note{font-size:12px;margin-top:8px}
+.gp-rk td{vertical-align:top;font-size:13px}
+.gp-rk .gp-wt{font-weight:600}
+.gp-ds{font-size:12.5px;color:var(--ink3);margin:3px 0;max-width:360px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;white-space:pre-line}

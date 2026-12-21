@@ -247,7 +247,7 @@ function shell() {
     <header class="topbar">
       <button class="hamb" id="hamb" aria-label="Menü">${ico('menu')}</button>
       <a class="brand" href="#/" title="Ana Sayfa">${logo('lg-w')}</a>
-      <div class="tb-title">Sistem ve Süreç Yönetimi</div>
+      <div class="tb-title">Sistem ve Süreç Geliştirme Yönetimi</div>
       <span class="sp"></span>
       <button class="nbtn srch" id="srch" aria-label="Hızlı arama" title="Hızlı arama (Ctrl+K)">${ico('search')}<span class="sl">Ara…</span><kbd>Ctrl K</kbd></button>
       <div class="nbell"><button class="nbtn" id="nbtn" aria-label="Bildirimler" title="Bildirimler">${ico('bell')}<span class="nb" id="nbn" style="display:none"></span></button><div class="npanel" id="npanel"></div></div>
@@ -374,7 +374,7 @@ window.addEventListener('hashchange', (e) => {
 
 // ---------------------------------------------------------------- ortak parçalar
 // boş ekran: görsel + açıklama + yönlendirme
-const emptyH = (msg, o = {}) => `<div class="empty big">${o.img === false ? '' : `<img class="eimg dimg" src="${IMG[o.img || 'container']}" alt="" loading="lazy">`}<b>${msg}</b>${o.sub ? `<p>${o.sub}</p>` : ''}${o.cta ? `<div class="ecta">${o.cta}</div>` : ''}</div>`;
+const emptyH = (msg, o = {}) => `<div class="empty big">${o.img === false ? '' : `<img class="eimg dimg" src="${IMG[o.img || 'docs']}" alt="" loading="lazy">`}<b>${msg}</b>${o.sub ? `<p>${o.sub}</p>` : ''}${o.cta ? `<div class="ecta">${o.cta}</div>` : ''}</div>`;
 // yükleme iskeleti: içerik gelene kadar sayfanın şeklini gösterir
 const skel = (k = 4, noHead) => `<div class="skel" aria-busy="true" aria-label="Yükleniyor">${noHead ? '' : '<div class="sk sk-h"></div><div class="sk sk-p"></div>'}<div class="sk-k">${'<div class="sk sk-c"></div>'.repeat(k)}</div><div class="sk-r"><div class="sk sk-b"></div><div class="sk sk-b"></div></div></div>`;
 const tagS = (s) => `<span class="tag t-${s}">${STATUS[s] || s}</span>`;
@@ -385,7 +385,7 @@ const whoH = (id, short) => { const n = pname(id); return `<div class="who"><spa
 const lockH = (w) => (w.is_blocked && OPEN(w) ? `<span class="lock">${ico('lock')}${esc(WAIT[w.waiting_on] || '')} · ${daysSince(w.blocked_since)} gün</span>` : '');
 
 function heroArt() {
-  return `<div class="art" aria-hidden="true"><img class="a1" src="${IMG.container}" alt="" loading="lazy"><img class="a2" src="${IMG.forklift}" alt="" loading="lazy"></div>`;
+  return `<div class="art" aria-hidden="true"><img class="a1" src="${IMG.hero}" alt="" loading="lazy"></div>`;
 }
 
 // ---------------------------------------------------------------- ANA SAYFA (3 ayrı pano)
@@ -578,7 +578,7 @@ async function homeCR(box, items) {
   </div>
   <div class="card" style="margin-top:14px">
     <div class="ch">${ico('cr')}Son Güncellenen Talep ve İstekler <a class="more" href="#/kayitlar?tur=cr">Tümünü Gör</a></div>
-    ${recent.length ? tableH(recent, 'recent') : emptyH('Henüz talep yok', { img: 'forklift', sub: 'Birimlerden gelen talep ve istekleri buradan takip edebilirsiniz.', cta: `<a class="btn" href="#/yeni?tur=cr">${ico('plus')}Yeni Talep / İstek</a>` })}
+    ${recent.length ? tableH(recent, 'recent') : emptyH('Henüz talep yok', { img: 'search', sub: 'Birimlerden gelen talep ve istekleri buradan takip edebilirsiniz.', cta: `<a class="btn" href="#/yeni?tur=cr">${ico('plus')}Yeni Talep / İstek</a>` })}
   </div>`;
   bindRows(box);
 }
@@ -774,7 +774,7 @@ async function viewList(main, q) {
     $$('#chips .chip').forEach((c) => (c.onclick = () => { f.hizli = c.dataset.k; draw(); }));
     shown = b.filter(quick[f.hizli]);
     $('#cnt').textContent = `${shown.length} kayıt`;
-    $('#lst').innerHTML = shown.length ? tableH(shown, tur === 'cr' ? 'cr' : 'list') : emptyH('Bu filtrelere uyan kayıt yok', { img: 'forklift', sub: 'Arama metnini veya seçili filtreleri değiştirmeyi deneyin.' });
+    $('#lst').innerHTML = shown.length ? tableH(shown, tur === 'cr' ? 'cr' : 'list') : emptyH('Bu filtrelere uyan kayıt yok', { img: 'search', sub: 'Arama metnini veya seçili filtreleri değiştirmeyi deneyin.' });
     bindRows($('#lst'));
   };
   $('#fq').oninput = (e) => { f.q = e.target.value.trim(); draw(); };
@@ -1556,7 +1556,7 @@ async function viewActions(main, q) {
     $('#acnt').textContent = `${shown.length} aksiyon`;
     const sk = { no: (a) => a.ref_code || '', tur: (a) => ACT_T[a.action_type], ad: (a) => a.title, kayit: (a) => { const w = itemById(a.work_item_id); return w ? rc(w) : '~'; }, kisi: (a) => pname(a.assignee_id), atayan: (a) => pname(a.created_by), tarih: (a) => a.due_date || '9999', durum: (a) => a.status };
     shown.sort((x, y) => { const c = String(sk[f.sort](x)).localeCompare(String(sk[f.sort](y)), 'tr', { numeric: true }); return f.dir * c || String(x.due_date || '9999').localeCompare(String(y.due_date || '9999')); });
-    $('#alst').innerHTML = shown.length ? actTable(shown, f) : emptyH('Bu filtrelere uyan aksiyon yok', { img: 'worker', sub: 'Durum veya kişi filtresini değiştirmeyi deneyin.' });
+    $('#alst').innerHTML = shown.length ? actTable(shown, f) : emptyH('Bu filtrelere uyan aksiyon yok', { img: 'tasks', sub: 'Durum veya kişi filtresini değiştirmeyi deneyin.' });
     $$('#alst th[data-s]').forEach((th) => (th.onclick = () => { f.dir = f.sort === th.dataset.s ? -f.dir : 1; f.sort = th.dataset.s; draw(); }));
     bindActs($('#alst'), async () => { await loadActions(); draw(); renderSide(); });
   };
@@ -1617,7 +1617,7 @@ async function viewMine(main) {
     <div>
       ${approvals.length ? `<div class="card" style="margin-bottom:14px;border-color:#F3D48A"><div class="ch">${ico('shield')}Onayımı Bekleyenler</div><div id="aprs">${approvals.map((a) => actRow(a)).join('')}</div></div>` : ''}
       <div class="card"><div class="ch">${ico('task')}Aksiyonlarım</div>
-        ${groups.length ? groups.map(([g, arr]) => `<div class="grp-h ${g === 'Gecikmiş' ? 'late' : ''}">${g} <span>${arr.length}</span></div>${arr.map((a) => actRow(a)).join('')}`).join('') : emptyH('Açık aksiyonunuz yok', { img: 'worker', sub: 'Size atanmış bekleyen bir iş bulunmuyor.' })}
+        ${groups.length ? groups.map(([g, arr]) => `<div class="grp-h ${g === 'Gecikmiş' ? 'late' : ''}">${g} <span>${arr.length}</span></div>${arr.map((a) => actRow(a)).join('')}`).join('') : emptyH('Açık aksiyonunuz yok', { img: 'tasks', sub: 'Size atanmış bekleyen bir iş bulunmuyor.' })}
         ${doneRecent.length ? `<details class="donebox"><summary>Son 14 günde tamamlananlar (${doneRecent.length})</summary>${doneRecent.map((a) => actRow(a)).join('')}</details>` : ''}
       </div>
     </div>
@@ -4108,7 +4108,7 @@ async function viewReports(main, q) {
   await Promise.all([loadRefs(), loadItems(), loadActions().catch(() => {})]);
   await draw();
 }
-const repHead = (title, sub) => `<div class="rhead"><div><h2>${title}</h2><p>${sub}</p></div><div class="rbrand">${logo('lg-c')}<small>Sistem ve Süreç Yönetimi · ${new Date().toLocaleDateString('tr-TR')}</small></div></div>`;
+const repHead = (title, sub) => `<div class="rhead"><div><h2>${title}</h2><p>${sub}</p></div><div class="rbrand">${logo('lg-c')}<small>Sistem ve Süreç Geliştirme Yönetimi · ${new Date().toLocaleDateString('tr-TR')}</small></div></div>`;
 
 const REP_FN = {
   // ---- 1. Yönetim özeti
@@ -4943,7 +4943,7 @@ const ITF_FN = {
       <div class="filters" style="margin-top:14px"><button class="btn o" id="bsync">${ico('cr')}Talep ve İsteklerle Eşleştir</button><span class="muted" style="font-size:12px">İş gücü (KLTK) ve 3. parti (DMSP) biletleri Ticket No ile eşleştirilir; karşılığı yoksa talep kaydı (iş gücü → geliştirme, 3. parti → donanım / lisans) ve “eksik bilgileri tamamla” görevi açılır.</span></div>
       ${repSec('Biletler', T.length ? `<div class="tw"><table class="rtab"><thead><tr><th>Tür</th><th>Talep No</th><th>Konu</th><th class="r">Miktar</th><th class="r">Tutar</th><th>Bağlı Kayıt</th><th>Masraf Yeri</th></tr></thead><tbody>${T.map((t) => { const w = itemById(t.work_item_id); return `<tr><td>${t.kind === 'isgucu' ? 'İş gücü' : '3. parti'}</td><td class="code">${esc(t.ticket_no || '')}</td><td>${esc(t.title || '')}${t.supplier ? `<br><small class="muted">${esc(t.supplier)}</small>` : ''}</td><td class="r">${nTR(t.qty, 2)} ${t.kind === 'isgucu' ? 'A/G' : ''}</td><td class="r">${money(t.amount)}</td>
         <td>${w ? `${itemLink(w)}${t.auto_created ? ' <span class="tag t-bekliyor">otomatik</span>' : ''}` : ''}<select data-tw="${t.id}" class="isel" style="${w ? 'display:none' : ''}"><option value="">— Kayıt seçin</option>${items.map((x) => `<option value="${x.id}" ${x.id === t.work_item_id ? 'selected' : ''}>${esc(rc(x))} · ${esc(x.title.slice(0, 60))}</option>`).join('')}</select>${w ? ` <a class="muted" data-unl="${t.id}" title="Bağlantıyı değiştir">${ico('edit')}</a>` : ''}</td>
-        <td><select data-tc="${t.id}" class="isel"><option value="">${w ? 'Kaydın dağılımı' : '— Seçiniz'}</option>${ccOptions(t.cost_center_id)}</select></td></tr>`; }).join('')}</tbody></table></div>` : emptyH('Bu dönemde bilet yok', { img: 'airplane' }), { icon: 'list', cls: 'wide' })}`;
+        <td><select data-tc="${t.id}" class="isel"><option value="">${w ? 'Kaydın dağılımı' : '— Seçiniz'}</option>${ccOptions(t.cost_center_id)}</select></td></tr>`; }).join('')}</tbody></table></div>` : emptyH('Bu dönemde bilet yok', { img: 'cloud' }), { icon: 'list', cls: 'wide' })}`;
     $('#bsync', box).onclick = async () => { const { data, error } = await sb.rpc('itf_sync_labor', { p_period: per.id }); if (error) return toast(trErr(error), true); itfCache.clear(); await Promise.all([loadItems(), loadActions().catch(() => {})]); toast(`${data.linked} bilet bağlandı, ${data.created} yeni talep açıldı.`); draw(); };
     $$('[data-unl]', box).forEach((a) => (a.onclick = () => { const s = $(`select[data-tw="${a.dataset.unl}"]`, box); s.style.display = ''; a.style.display = 'none'; }));
     $$('select[data-tw]', box).forEach((s) => (s.onchange = async () => { const { error } = await sb.from('itf_tickets').update({ work_item_id: s.value || null }).eq('id', s.dataset.tw); if (error) return toast(trErr(error), true); itfCache.clear(); toast('Kayıt bağlandı.'); draw(); }));
@@ -5636,7 +5636,7 @@ function viewSoon(main, name) {
 const loginSide = () => `<div class="lside" aria-hidden="true"><img class="lcr" src="${IMG.crescent}" alt=""><div class="ltx">${logo('lg-w')}<p>Projeler, talepler, aksiyonlar, sözleşmeler ve IT maliyetleri tek platformda.</p></div></div>`;
 function viewLogin(msg) {
   ROOT().innerHTML = `<div class="login">${loginSide()}<form class="box" id="lf">
-    <div class="lbrand">${logo('lg-c')}<span>Sistem ve Süreç Yönetimi</span></div>
+    <div class="lbrand">${logo('lg-c')}<span>Sistem ve Süreç Geliştirme Yönetimi</span></div>
     <h2>Giriş Yap</h2><p class="muted">Kurumsal e-posta adresiniz ve şifrenizle giriş yapın.</p>
     <div class="fld"><label>E-posta</label><input name="email" type="email" autocomplete="username" required></div>
     <div class="fld"><label>Şifre</label><input name="password" type="password" autocomplete="current-password" required></div>
@@ -5659,7 +5659,7 @@ const pwErr = (a, b) => (a.length < 8 ? 'Şifre en az 8 karakter olmalı.' : !/[
 const pwHint = '<small class="muted" style="display:block;margin-top:4px">En az 8 karakter; en az bir harf ve bir rakam.</small>';
 function viewForgot(email) {
   ROOT().innerHTML = `<div class="login">${loginSide()}<form class="box" id="ff">
-    <div class="lbrand">${logo('lg-c')}<span>Sistem ve Süreç Yönetimi</span></div>
+    <div class="lbrand">${logo('lg-c')}<span>Sistem ve Süreç Geliştirme Yönetimi</span></div>
     <h2>Şifremi Unuttum</h2><p class="muted">E-posta adresinizi yazın; şifrenizi yenilemeniz için bir bağlantı gönderelim.</p>
     <div class="fld"><label>E-posta</label><input name="email" type="email" autocomplete="username" required value="${esc(email || '')}"></div>
     <button class="btn" type="submit">Sıfırlama Bağlantısı Gönder</button>
@@ -5671,7 +5671,7 @@ function viewForgot(email) {
     const em = e.target.email.value.trim(), b = $('button', e.target); b.disabled = true; b.textContent = 'Gönderiliyor…';
     const { error } = await sb.functions.invoke('sifre', { body: { mode: 'forgot', email: em } });
     if (error) { b.disabled = false; b.textContent = 'Sıfırlama Bağlantısı Gönder'; return toast(/Failed to send|fetch/i.test(error.message) ? 'Sunucuya ulaşılamadı. Biraz sonra yeniden deneyin.' : 'İstek gönderilemedi.', true); }
-    $('#ff').innerHTML = `<div class="lbrand">${logo('lg-c')}<span>Sistem ve Süreç Yönetimi</span></div>
+    $('#ff').innerHTML = `<div class="lbrand">${logo('lg-c')}<span>Sistem ve Süreç Geliştirme Yönetimi</span></div>
       <h2>E-postanızı kontrol edin</h2><p class="muted" style="margin-top:8px"><b>${esc(em)}</b> adresi sistemde kayıtlıysa birkaç dakika içinde bir şifre sıfırlama bağlantısı gelecek. Bağlantı 1 saat geçerlidir.</p>
       <p class="muted" style="font-size:12.5px">E-posta gelmezse gereksiz (spam) klasörüne bakın ya da yöneticinizden şifrenizi sıfırlamasını isteyin.</p>
       <button class="btn" type="button" id="bk2">Girişe Dön</button>`;
@@ -5682,7 +5682,7 @@ function viewForgot(email) {
 function viewSetPassword(me) {
   const rec = S.recovery;
   ROOT().innerHTML = `<div class="login">${loginSide()}<form class="box" id="sp">
-    <div class="lbrand">${logo('lg-c')}<span>Sistem ve Süreç Yönetimi</span></div>
+    <div class="lbrand">${logo('lg-c')}<span>Sistem ve Süreç Geliştirme Yönetimi</span></div>
     <h2>${rec ? 'Yeni Şifre Belirleyin' : 'Şifrenizi Belirleyin'}</h2>
     <p class="muted">${rec ? 'Hesabınız için yeni bir şifre belirleyin.' : `Hoş geldiniz${me.full_name ? ', ' + esc(me.full_name.split(' ')[0]) : ''}. Size verilen geçici şifre yerine yalnızca sizin bileceğiniz bir şifre belirleyin.`}</p>
     <div class="fld"><label>Yeni şifre</label><input name="p1" type="password" autocomplete="new-password" required>${pwHint}</div>
@@ -5745,7 +5745,7 @@ async function adminResetPw(p, after) {
   };
 }
 function viewPending() {
-  ROOT().innerHTML = `<div class="login">${loginSide()}<div class="box"><div class="lbrand">${logo('lg-c')}<span>Sistem ve Süreç Yönetimi</span></div>
+  ROOT().innerHTML = `<div class="login">${loginSide()}<div class="box"><div class="lbrand">${logo('lg-c')}<span>Sistem ve Süreç Geliştirme Yönetimi</span></div>
   <h2>Hesabınız onay bekliyor</h2><p class="muted" style="margin-top:8px">Hesabınız oluşturuldu ancak henüz bir yönetici tarafından aktif edilmedi. Aktif edildikten sonra bu sayfayı yenileyin.</p>
   <button class="btn" id="rf">Yenile</button><button class="btn o" id="lo" style="margin-top:8px">Çıkış Yap</button></div></div>`;
   $('#rf').onclick = boot;

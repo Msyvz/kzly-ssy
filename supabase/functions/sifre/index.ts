@@ -40,7 +40,7 @@ async function mailer() {
 
 const resetMail = (name: string, link: string) => `<!doctype html><html><body style="margin:0;background:#EEF0F4;padding:20px 10px">
 <table width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;margin:0 auto;background:#fff;border-radius:10px;overflow:hidden">
-<tr><td style="background:#0B084B;border-bottom:3px solid #E01A22;padding:16px 22px;font:700 16px Arial,sans-serif;color:#fff">Türk Kızılay Lojistik · <span style="font-weight:400">Sistem ve Süreç Yönetimi</span></td></tr>
+<tr><td style="background:#0B084B;border-bottom:3px solid #E01A22;padding:16px 22px;font:700 16px Arial,sans-serif;color:#fff">Türk Kızılay Lojistik · <span style="font-weight:400">Sistem ve Süreç Geliştirme Yönetimi</span></td></tr>
 <tr><td style="padding:22px;font:14px Arial,sans-serif;color:#1A1F2B;line-height:1.55">
 <p style="margin:0 0 12px">Merhaba ${esc(name.split(' ')[0] || '')},</p>
 <p style="margin:0 0 16px">Hesabınız için şifre sıfırlama isteği aldık. Yeni şifrenizi belirlemek için aşağıdaki düğmeye tıklayın. Bağlantı <b>1 saat</b> geçerlidir ve yalnızca bir kez kullanılabilir.</p>

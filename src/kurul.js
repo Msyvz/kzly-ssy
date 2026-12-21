@@ -125,6 +125,56 @@ export async function kurulPptx(D) {
     s.addNotes('Durum renkleri Haftalık Durum ekranındaki değerlendirmeden gelir; elle renk girilmemişse sistem otomatik hesaplar.');
   });
 
+  // 4) risk özeti + risk listesi
+  const R = D.risk, LC = { 4: HEX.accent1, 3: 'E8711A', 2: HEX.accent4, 1: HEX.accent3 };
+  if (R) {
+    pres.addSection({ title: 'Riskler' });
+    const s4 = pres.addSlide({ masterName: 'ICERIK', sectionTitle: 'Riskler' });
+    s4.addText(R.title, { placeholder: 'title' });
+    R.stats.forEach(([v, l, sub, warn], i) => {
+      const x = 0.5 + i * (sw + sg);
+      s4.addShape(pres.shapes.ROUNDED_RECTANGLE, { x, y: 1.15, w: sw, h: 1.25, rectRadius: 0.08, fill: { color: C.background2 }, line: { type: 'none' }, objectName: 'Risk karti ' + (i + 1) });
+      s4.addText(v, tb({ x: x + 0.18, y: 1.25, w: sw - 0.36, h: 0.55, fontSize: 28, bold: true, color: warn ? C.accent1 : C.text2, fit: 'shrink' }));
+      s4.addText(l, tb({ x: x + 0.18, y: 1.8, w: sw - 0.36, h: 0.27, fontSize: 12, bold: true, color: C.text1 }));
+      s4.addText(sub, tb({ x: x + 0.18, y: 2.06, w: sw - 0.36, h: 0.27, fontSize: 10, color: '6B7383', fit: 'shrink' }));
+    });
+    s4.addChart(pres.charts.BAR, ['Kritik', 'Yüksek', 'Orta', 'Düşük'].map((nm, k) => ({ name: nm, labels: R.byCo.map((c) => c.short), values: R.byCo.map((c) => c.lv[k]) })), {
+      x: 0.5, y: 2.6, w: 5.6, h: 2.5, barDir: 'bar', barGrouping: 'stacked', chartColors: [LC[4], LC[3], LC[2], LC[1]],
+      showTitle: true, title: 'Şirketlere göre açık riskler', titleFontSize: 12, titleColor: HEX.dk2, titleFontFace: '+mj-lt',
+      showValue: true, dataLabelPosition: 'ctr', dataLabelColor: 'FFFFFF', dataLabelFontSize: 10, dataLabelFormatCode: '0;;;', dataLabelFontFace: '+mn-lt',
+      catAxisLabelColor: '5A6272', catAxisLabelFontSize: 11, catAxisLabelFontFace: '+mn-lt', catAxisOrientation: 'maxMin',
+      valAxisHidden: true, valGridLine: { style: 'none' }, catGridLine: { style: 'none' },
+      showLegend: true, legendPos: 'b', legendFontSize: 10, legendColor: '5A6272', legendFontFace: '+mn-lt', barGapWidthPct: 60, objectName: 'Risk grafigi' });
+    s4.addShape(pres.shapes.ROUNDED_RECTANGLE, { x: 6.4, y: 2.6, w: 3.1, h: 2.5, rectRadius: 0.08, fill: { color: C.background2 }, line: { type: 'none' }, objectName: 'En yuksek riskler karti' });
+    s4.addText('En yüksek riskler', tb({ x: 6.6, y: 2.72, w: 2.7, h: 0.3, fontSize: 13, bold: true, color: C.text2 }));
+    const top = R.rows.slice(0, 3);
+    s4.addText(top.length ? top.map((r, i) => ({ text: `${r.co}: ${r.risk} (${r.score})`, options: { bullet: true, breakLine: i < top.length - 1 } })) : [{ text: 'Açık risk bulunmuyor.' }],
+      tb({ x: 6.6, y: 3.05, w: 2.75, h: 1.95, fontSize: 11, color: C.text1, paraSpaceAfter: 6, valign: 'top', fit: 'shrink', objectName: 'En yuksek riskler' }));
+    s4.addNotes('Açık risk: durumu Açık ya da İzleniyor olan riskler. Alt kayıttaki risk bağlı olduğu ana proje ya da talep üzerinden sayılır. Skor = olasılık × etki.');
+
+    const RR = 4, rn = Math.ceil(R.rows.length / RR), rper = Math.ceil(R.rows.length / (rn || 1)) || 1;
+    for (let pi = 0; pi < rn; pi++) {
+      const part = R.rows.slice(pi * rper, (pi + 1) * rper);
+      const s = pres.addSlide({ masterName: 'ICERIK', sectionTitle: 'Riskler' });
+      s.addText('Risk listesi: açıklama, önlem ve sorumlu' + (rn > 1 ? ` (${pi + 1}/${rn})` : ''), { placeholder: 'title' });
+      const hdr = ['', 'Şirket', 'Proje / talep', 'Risk', 'Skor', 'Sorumlu', 'Önlem', 'Gözden geçirme'].map((t) => ({ text: t, options: { bold: true, color: 'FFFFFF', fill: { color: HEX.dk2 } } }));
+      const rows = part.map((r, i) => {
+        const f = { fill: { color: i % 2 ? HEX.lt2 : 'FFFFFF' } };
+        return [
+          { text: '●', options: { ...f, color: LC[r.lvl], align: 'center', fontSize: 14 } },
+          { text: r.co, options: f },
+          { text: r.rec, options: { ...f, fontSize: 9.5 } },
+          { text: [{ text: r.risk, options: { bold: true, breakLine: !!r.desc } }, ...(r.desc ? [{ text: r.desc, options: { color: '5A6272', fontSize: 9 } }] : [])], options: f },
+          { text: r.score, options: { ...f, bold: true, color: LC[r.lvl] === HEX.accent3 ? HEX.dk1 : LC[r.lvl], align: 'center' } },
+          { text: r.owner, options: { ...f, color: r.owner === 'Atanmadı' ? HEX.accent1 : HEX.dk1 } },
+          { text: r.mit, options: { ...f, fontSize: 9 } },
+          { text: r.rev, options: { ...f, align: 'center', color: r.late ? HEX.accent1 : HEX.dk1 } },
+        ];
+      });
+      s.addTable([hdr, ...rows], { x: 0.5, y: 1.15, w: 9, colW: [0.3, 0.75, 1.5, 2.4, 0.8, 0.95, 1.45, 0.85], fontSize: 10, color: HEX.dk1, rowH: [0.35, ...rows.map(() => 0.72)], valign: 'middle', margin: [0.03, 0.06, 0.03, 0.06], border: { type: 'solid', pt: 0.5, color: 'E2E5EA' }, autoPage: false, objectName: 'Risk tablosu' });
+    }
+  }
+
   const buf = await pres.write({ outputType: 'arraybuffer' });
   return applyTheme(buf);
 }

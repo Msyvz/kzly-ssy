@@ -6048,6 +6048,22 @@ function kurulData(G) {
     ],
     bullets: bullets.slice(0, 5),
     title3: !open.length ? 'Proje durumu' : !att.length ? 'Proje durumu: tüm projeler yolunda' : att.length === 1 ? `Proje durumu: dikkat gerektiren tek proje ${att[0].code}` : `Proje durumu: ${att.length} proje dikkat gerektiriyor`,
+    risk: (() => {
+      const rl = (G.rOpenL || []).filter((r) => !r.top || OPEN(r.top));
+      const lv = (r) => rLvl(r.score)[1];
+      const recs = new Set(rl.filter((r) => r.top).map((r) => r.top.id)).size, crit = rl.filter((r) => lv(r) === 4).length, high = rl.filter((r) => lv(r) === 3).length, late = rl.filter(riskRevLate).length;
+      return {
+        title: !rl.length ? 'Riskler: açık risk bulunmuyor' : crit ? `Riskler: ${recs} proje / talepte ${rl.length} açık risk, ${crit} kritik` : `Riskler: ${recs} proje / talepte ${rl.length} açık risk, kritik yok`,
+        stats: [
+          [String(rl.length), 'Açık risk', `${recs} proje / talep etkileniyor`, false],
+          [String(crit), 'Kritik risk', 'skor 15 ve üzeri', crit > 0],
+          [String(high), 'Yüksek risk', 'skor 10–14', false],
+          [String(late), 'Geciken kontrol', late ? 'gözden geçirme tarihi geçmiş' : 'tüm riskler güncel', late > 0],
+        ],
+        byCo: cos.map((c) => ({ short: coShort(c), lv: [4, 3, 2, 1].map((k) => rl.filter((r) => r.company_id === c.id && lv(r) === k).length), recs: new Set(rl.filter((r) => r.company_id === c.id && r.top).map((r) => r.top.id)).size })),
+        rows: rl.map((r) => { const w = r.top || r.w; return { lvl: lv(r), co: coShort(coById(r.company_id)), rec: w ? `${w.ref_code || ''}\n${short(w.title, 40)}` : 'Genel risk', risk: `${r.ref_code || ''} ${r.title}`.trim(), desc: short(r.description || '', 110), score: `${r.score} · ${rLvl(r.score)[0]}`, owner: r.owner_id ? pname(r.owner_id) : 'Atanmadı', mit: short(r.mitigation || '—', 90), rev: r.review_date ? fD(r.review_date) + (riskRevLate(r) ? ' (gecikti)' : '') : '—', late: riskRevLate(r) }; }),
+      };
+    })(),
     projects: open.map((p) => [wkRag(p), p.code || '', short(p.title.replace(/\(\s+/g, '(').replace(/\s+\)/g, ')'), 64), coShort(coById(p.company_id)), STATUS[p.status] || p.status, p.progress != null ? '%' + p.progress : '—', p.due ? fD(p.due) : '—', short((p.reasons || [])[0] || '', 46)]),
   };
 }

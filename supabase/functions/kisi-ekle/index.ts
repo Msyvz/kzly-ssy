@@ -1,4 +1,5 @@
 // Kzly_SSY - "kisi-ekle": yalnızca aktif yöneticiler yeni kişi (kullanıcı) tanımlayabilir.
+// Tipler: admin (Yönetici), ssgy (SSGY Ekibi), sirket (Şirket Kullanıcısı, şirket zorunlu), kisi (girişsiz).
 // Kişi e-postası onaylı ve aktif olarak açılır; geçici şifre yöneticiye bir kez gösterilir.
 // Kimlik doğrulaması fonksiyonun içinde yapılır (auth.getUser + yönetici kontrolü).
 import { createClient } from 'npm:@supabase/supabase-js@2';
@@ -39,9 +40,18 @@ Deno.serve(async (req) => {
     // 2) girdiyi doğrula
     const body = await req.json().catch(() => ({}));
     const full_name = String(body.full_name ?? '').trim();
-    const email = String(body.email ?? '').trim().toLowerCase();
+    let email = String(body.email ?? '').trim().toLowerCase();
     const phone = String(body.phone ?? '').trim() || null;
+    // rol gönderilmezse (eski ekran) önceki davranış: ekip üyesi
+    const role = ['admin', 'ssgy', 'sirket', 'kisi'].includes(body.role) ? body.role : 'member';
+    const company_id = role === 'sirket' ? String(body.company_id ?? '') : null;
     if (full_name.length < 3) return json({ error: 'Ad soyad girin.' }, 400);
+    if (role === 'sirket') {
+      const { data: co } = await admin.from('companies').select('id').eq('id', company_id).maybeSingle();
+      if (!co) return json({ error: 'Şirket kullanıcısı için geçerli bir şirket seçin.' }, 400);
+    }
+    // girişsiz kişi: e-posta isteğe bağlı; yoksa sisteme özel, ulaşılamaz bir adres verilir
+    if (role === 'kisi' && !email) email = `kisi-${crypto.randomUUID().slice(0, 8)}@kisi.invalid`;
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return json({ error: 'Geçerli bir e-posta girin.' }, 400);
     if (phone && !/^[0-9+()\s-]{7,20}$/.test(phone)) return json({ error: 'Telefon numarası geçersiz.' }, 400);
 
@@ -56,10 +66,11 @@ Deno.serve(async (req) => {
     }
     // 4) profili tamamla ve aktif et
     const { error: e2 } = await admin.from('profiles')
-      .update({ full_name, phone, is_active: true }).eq('id', data.user.id);
+      .update({ full_name, phone, is_active: true, role, company_id, email_digest: role !== 'kisi' }).eq('id', data.user.id);
     if (e2) return json({ error: 'Kişi açıldı ama profil güncellenemedi: ' + e2.message, id: data.user.id, password }, 500);
 
-    return json({ id: data.user.id, email, password });
+    // kişi giriş yapamaz: şifre gösterilmez (veritabanı kuralı hesabı girişe kapatır)
+    return json(role === 'kisi' ? { id: data.user.id, email, role } : { id: data.user.id, email, password, role });
   } catch (e) {
     return json({ error: String((e as Error)?.message ?? e) }, 500);
   }

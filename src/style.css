@@ -1023,3 +1023,13 @@ a.tmc{cursor:pointer}a.tmc:hover{border-color:var(--navy)}
 /* şifre */
 .login .fgt{display:block;text-align:center;margin-top:14px;font-size:13px;color:var(--red);font-weight:600;text-decoration:none}
 .login .fgt:hover{text-decoration:underline}
+/* şirket kullanıcısı: projelerim */
+.sp-list{display:grid;gap:12px}
+.sp-card{display:block;color:inherit;text-decoration:none;padding:14px 16px}
+.sp-card:hover{border-color:var(--navy,#0B0A4A)}
+.sp-h{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:15px}
+.sp-m{display:flex;gap:14px;flex-wrap:wrap;font-size:12.5px;color:var(--mute);margin:8px 0}
+.sp-m b{color:var(--ink)}
+.sp-s{font-size:13px;margin:8px 0 0}
+.sp-w{margin-top:10px;padding:8px 10px;border-radius:8px;background:var(--red-l);color:var(--red);font-size:12.5px;display:grid;gap:4px}
+.sp-w svg{width:13px;height:13px;vertical-align:-2px;margin-right:4px}

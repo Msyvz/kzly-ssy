@@ -1,7 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { parseMail } from './mail.js';
 import { readXlsx, xlDate } from './xlsx.js';
-import { logo, IMG } from './brand.js';
+import { logo, coLogo, IMG } from './brand.js';
 
 // ---------------------------------------------------------------- ayarlar
 const SUPABASE_URL = 'https://wjuzgxgezhzplmzbywtm.supabase.co';
@@ -164,7 +164,54 @@ function trErr(e) {
 }
 
 // ---------------------------------------------------------------- durum
-const S = { catalog: [], session: null, me: null, profiles: [], companies: [], vendors: [], pmap: {}, items: null, actions: [], actionsReady: true };
+const S = { catalog: [], session: null, me: null, profiles: [], companies: [], vendors: [], pmap: {}, items: null, actions: [], actionsReady: true, co: null };
+
+// ---------------------------------------------------------------- şirket bağlamı (Denge Grubu)
+// S.co: seçili şirket (null = tüm şirketler). Şirkete bağlı tablolarda okuma seçili şirkete süzülür,
+// yeni kayıtlara şirket otomatik yazılır. Tedarikçi ve katalog grup genelidir, süzülmez.
+const CO_TABLES = new Set(['work_items', 'actions', 'risks', 'contracts', 'cost_centers', 'cost_projects', 'itf_periods', 'itf_services', 'vendor_products', 'assets', 'licenses', 'locations', 'financial_records', 'cost_report', 'cost_report_dist', 'itf_alloc', 'itf_alloc_dist', 'itf_alloc_routed']);
+const CO_INHERIT = { work_items: 'parent_id', actions: 'work_item_id', risks: 'work_item_id' }; // üst kayıttan şirket alır
+const CO_KEY = 'ssy_co';
+const rawFrom = sb.from.bind(sb);
+// hata dönen, zincirlenebilir sahte sorgu (ör. .insert().select().single())
+const failQ = (message) => { const r = { data: null, error: { message } }; const p = new Proxy(function () {}, { get: (_, k) => (k === 'then' ? (a, b) => Promise.resolve(r).then(a, b) : () => p), apply: () => p }); return p; };
+sb.from = (t) => {
+  const b = rawFrom(t);
+  if (!CO_TABLES.has(t)) return b;
+  const sel = b.select.bind(b), ins = b.insert.bind(b), ups = b.upsert.bind(b);
+  b.select = (...a) => { const r = sel(...a); return S.co ? r.eq('company_id', S.co) : r; };
+  const fill = (rows) => {
+    const arr = Array.isArray(rows) ? rows : [rows];
+    for (const r of arr) {
+      if (!r || r.id || r.company_id) continue;
+      if (CO_INHERIT[t] && r[CO_INHERIT[t]]) continue;
+      if (!S.co) return null;
+      r.company_id = S.co;
+    }
+    return rows;
+  };
+  const NOCO = 'Tüm şirketler görünümünde yeni kayıt eklenemez. Üst bardaki şirket seçiminden bir şirket seçip tekrar deneyin.';
+  b.insert = (rows, o) => (fill(rows) ? ins(rows, o) : failQ(NOCO));
+  b.upsert = (rows, o) => (fill(rows) ? ups(rows, o) : failQ(NOCO));
+  return b;
+};
+const coById = (id) => (S.companies || []).find((c) => c.id === id);
+const coCur = () => coById(S.co);
+const coShort = (c) => (c ? c.short_name || c.name.replace(/^(Türk )?Kızılay /i, '') : 'Tüm şirketler');
+const canPickCo = () => !isSirket();
+// seçili şirketi değiştir: verileri yeniden yükle, iskeleti ve sayfayı yeniden çiz
+async function setCo(id, o = {}) {
+  S.co = id || null;
+  try { localStorage.setItem(CO_KEY, id || 'all'); } catch (e) {}
+  for (const k of Object.keys(S)) if (!['session', 'me', 'profiles', 'pmap', 'companies', 'vendors', 'co', 'recovery', 'curHash', 'prevHash', 'openTree', 'ticketReady'].includes(k)) delete S[k];
+  Object.assign(S, { catalog: [], items: null, actions: [], actionsReady: true });
+  if (o.boot) return;
+  ROOT().innerHTML = `<div class="boot">${S.co ? coLogo(coCur()?.ref_prefix, 'lg-c') : logo('lg-c')}<i class="spin"></i></div>`;
+  await loadRefs();
+  shell();
+  await route();
+  if (o.msg) toast(o.msg);
+}
 const pname = (id) => { const p = S.pmap[id]; return p ? p.full_name || p.email : '—'; };
 const itemRoot = (id) => { let w = id && itemById(id), n = 0; while (w && w.parent_id && itemById(w.parent_id) && n++ < 20) w = itemById(w.parent_id); return w ? w.id : null; };
 // "Önce bitmesi gereken aksiyon" seçenekleri: bu kayıt → aynı proje → diğer açık aksiyonlar (döngü oluşturanlar hariç)
@@ -254,7 +301,10 @@ function shell() {
   <div class="app">
     <header class="topbar">
       <button class="hamb" id="hamb" aria-label="Menü">${ico('menu')}</button>
-      <a class="brand" href="#/" title="Ana Sayfa">${logo('lg-w')}</a>
+      <a class="brand" href="#/" title="Ana Sayfa">${S.co ? coLogo(coCur()?.ref_prefix, 'lg-w') : `<span class="dgw"><b>Denge Grubu</b><small>Tüm şirketler</small></span>`}</a>
+      ${canPickCo() ? `<div class="cosw"><button type="button" class="cobtn" id="cobtn" title="Şirket değiştir" aria-haspopup="true">${ico('bldg')}<span>${esc(coShort(coCur()))}</span>${ico('down')}</button>
+        <div class="comenu" id="comenu"><div class="cm-h">Şirket seçin</div>${S.companies.map((c) => `<a data-co="${c.id}" class="${c.id === S.co ? 'on' : ''}"><span class="cm-l">${coLogo(c.ref_prefix, 'lg-c')}</span><span>${esc(c.name)}</span>${c.id === S.co ? ico('check') : ''}</a>`).join('')}
+        <a data-co="all" class="${S.co ? '' : 'on'}"><span class="cm-l cm-i">${ico('bldg')}</span><span>Denge Grubu · Tüm şirketler</span>${S.co ? '' : ico('check')}</a></div></div>` : ''}
       <div class="tb-title">Sistem ve Süreç Geliştirme Yönetimi</div>
       <span class="sp"></span>
       <button class="nbtn srch" id="srch" aria-label="Hızlı arama" title="Hızlı arama (Ctrl+K)">${ico('search')}<span class="sl">Ara…</span><kbd>Ctrl K</kbd></button>
@@ -287,13 +337,27 @@ function shell() {
     if (gb) { const c = lsJ('ssy_side_closed', []), k = gb.dataset.grp; lsS('ssy_side_closed', c.includes(k) ? c.filter((x) => x !== k) : [...c, k]); renderSide(); return; }
     if (e.target.closest('a')) close();
   };
-  $('#user').onclick = (e) => { e.stopPropagation(); $('#umenu').classList.toggle('open'); };
+  $('#user').onclick = (e) => { e.stopPropagation(); $('#comenu')?.classList.remove('open'); $('#umenu').classList.toggle('open'); };
+  if ($('#cobtn')) {
+    $('#cobtn').onclick = (e) => { e.stopPropagation(); $('#umenu').classList.remove('open'); $('#comenu').classList.toggle('open'); };
+    $('#comenu').onclick = (e) => {
+      const a = e.target.closest('[data-co]'); if (!a) return;
+      e.stopPropagation(); $('#comenu').classList.remove('open');
+      const id = a.dataset.co === 'all' ? null : a.dataset.co;
+      if (id === S.co) return;
+      if (S.dirty && !confirm(DIRTY_MSG)) return;
+      S.dirty = false;
+      // kayıt detayındaysanız (başka şirketin kaydı olabilir) ana sayfaya dön
+      if (/^#\/(kayit\/|yeni)/.test(location.hash)) { S.skipHash = true; location.hash = '#/'; }
+      setCo(id, { msg: id ? coById(id).name + ' seçildi' : 'Tüm şirketler görünümü' });
+    };
+  }
   initNotifs();
   $('#srch').onclick = (e) => { e.stopPropagation(); openCmdK(); };
-  document.addEventListener('click', () => $('#umenu')?.classList.remove('open'));
+  document.addEventListener('click', () => { $('#umenu')?.classList.remove('open'); $('#comenu')?.classList.remove('open'); });
   $('#mailt').onclick = (e) => { e.stopPropagation(); toggleDigest(); };
   $('#theme').onclick = (e) => { e.stopPropagation(); setTheme(isDark() ? 'light' : 'dark'); $('#themeL').textContent = isDark() ? 'Açık Tema' : 'Karanlık Tema'; const m = $('#main'); if (m) renderCharts(m); };
-  $('#logout').onclick = async () => { await sb.auth.signOut(); location.hash = '#/'; boot(); };
+  $('#logout').onclick = async () => { try { localStorage.removeItem(CO_KEY); } catch (e) {} await sb.auth.signOut(); location.hash = '#/'; boot(); };
   $('#pwch').onclick = (e) => { e.stopPropagation(); $('#umenu').classList.remove('open'); pwChangeForm(); };
 }
 
@@ -465,7 +529,7 @@ async function viewHome(main, q) {
   const firstName = (S.me.full_name || S.me.email).split(/[ @]/)[0];
   main.innerHTML = `
   <div class="hero"><h1>Hoş Geldiniz, <span>${esc(S.me.full_name || firstName)}</span></h1>
-    <p>Projelerinizi, talep ve isteklerinizi, aksiyonlarınızı tek platformdan takip edin.</p>${heroArt()}</div>
+    <p>${S.co ? `<b>${esc(coCur()?.name || '')}</b> · ` : '<b>Denge Grubu · tüm şirketler</b> · '}Projelerinizi, talep ve isteklerinizi, aksiyonlarınızı tek platformdan takip edin.</p>${heroArt()}</div>
   <div id="hcost"></div>
   <div class="ptabs">${Object.entries(PANO).map(([k, [l, i]]) => `<a href="#/?pano=${k}" class="${k === pano ? 'on' : ''}">${ico(i)}${l}</a>`).join('')}</div>
   <div id="pano"></div>`;
@@ -540,7 +604,7 @@ async function missingCard(el, costRows) {
   const G = missingChecks(costRows);
   // sözleşme ve ürün kontrolleri sunucudan (yönetim)
   if (isManager()) {
-    const { data } = await sb.rpc('missing_info', { p_limit: 50 }).then((r) => r, () => ({ data: null }));
+    const { data } = await sb.rpc('missing_info', { p_limit: 50, p_company: S.co }).then((r) => r, () => ({ data: null }));
     const IC = { ctr: 'doc', prod: 'key' }, D = { ctr: 'Bitiş tarihi ya da ihbar süresi girilmeyen sözleşmeler için yenileme / fesih uyarısı üretilemez.', prod: 'Ürün veya lisans bir sözleşmeye bağlı değil; yenileme ve bakım takibi sözleşmeden yapılır.' };
     (data || []).filter((g) => IC[g.k]).forEach((g) => G.push({ k: g.k, ico: IC[g.k], t: g.t, d: D[g.k], rows: (g.items || []).map((x) => ({ href: x.href || (x.no ? `#/kayit/${x.no}` : '#/sozlesmeler'), code: x.code, title: x.title, extra: x.extra })) }));
     if (!el.isConnected) return;
@@ -974,7 +1038,7 @@ async function viewNew(main, q) {
     <form class="card" id="nf" style="max-width:880px">
       <div class="grid2">
         ${fSel('item_type', 'Tür', TYPES, tur, { req: true })}
-        ${fSel('company_id', 'Şirket', compMap(), parent?.company_id || S.companies[0]?.id, { req: true })}
+        ${fSel('company_id', 'Şirket', compMap(), parent?.company_id || S.co || S.companies[0]?.id, { req: true })}
         ${parentSel(ust, null)}
         ${fIn('title', 'Başlık', '', { req: true, full: true, ph: 'Kısa ve anlaşılır bir başlık' })}
         ${fTa('description', 'Açıklama', '')}
@@ -1019,9 +1083,11 @@ async function viewNew(main, q) {
 
 // ---------------------------------------------------------------- DETAY
 async function viewDetail(main, no) {
-  await loadItems();
-  const { data: w, error } = await sb.from('work_items').select('*, work_assignees(id,user_id), project_team(user_id,role)').eq('item_no', no).maybeSingle();
+  const { data: w, error } = await rawFrom('work_items').select('*, work_assignees(id,user_id), project_team(user_id,role)').eq('item_no', no).maybeSingle();
   if (error) throw error;
+  // başka şirketin kaydı açıldıysa (bildirim, bağlantı) o şirkete geç
+  if (w && S.co && w.company_id !== S.co && canPickCo() && coById(w.company_id)) return setCo(w.company_id, { msg: coById(w.company_id).name + ' kaydı açıldı; şirket seçimi ' + coShort(coById(w.company_id)) + ' olarak değiştirildi.' });
+  await loadItems();
   if (!w) { main.innerHTML = `<div class="card empty">${code(no)} bulunamadı veya görme yetkiniz yok.</div>`; return; }
   const [crR, prR, notesR, auditR, wProds, wAssets, wDocs] = await Promise.all([
     w.item_type === 'cr' ? sb.from('change_requests').select('*').eq('work_item_id', w.id).maybeSingle() : { data: null },
@@ -2789,7 +2855,7 @@ function ccForm(c = {}, after) {
       dist.splice(+el.dataset.vrm, 1); drawV(); }));
     $$('[data-gdel]', f).forEach((el) => (el.onclick = () => { const g = groups[+el.dataset.gdel]; groups.splice(+el.dataset.gdel, 1); dist.forEach((d) => { const x = ccById(d.receiver_id); if (x && x[VGRP[g.t][1]] === g.c && !groups.some((h) => x[VGRP[h.t][1]] === h.c)) d.src = 'elle'; }); toast('Canlı bağlantı kaldırıldı; mevcut alıcılar listede kaldı.'); drawV(); }));
     $('#vhc', f) && ($('#vhc', f).onclick = async () => {
-      const { data, error } = await sb.rpc('cc_headcount'); if (error) return toast(trErr(error), true);
+      const { data, error } = await sb.rpc('cc_headcount', { p_company: S.co }); if (error) return toast(trErr(error), true);
       if (!data || !data.length) return toast('IT faturası kişi listesinde masraf yeri bilgisi bulunamadı.', true);
       const m = Object.fromEntries(data.map((x) => [x.cost_center_id, x.people]));
       if (!dist.filter((d) => d.receiver_id).length) dist = data.filter((x) => recvOk(ccById(x.cost_center_id) || {})).map((x) => ({ receiver_id: x.cost_center_id, weight: x.people }));
@@ -2891,7 +2957,7 @@ function ccBulk(after) {
     const { rows, err } = ccParse($('#ccb', f).value);
     if (err) return toast(err, true);
     const btn = $('button[type=submit]', f); btn.disabled = true; btn.textContent = 'Yükleniyor…';
-    const { data, error } = await sb.rpc('import_cost_structure', { p: rows });
+    const { data, error } = await sb.rpc('import_cost_structure', { p: rows, p_company: S.co });
     btn.disabled = false; btn.innerHTML = `${ico('check')}İçe Aktar`;
     if (error) return toast(trErr(error), true);
     toast(`Masraf yeri: ${data.cc_new} yeni, ${data.cc_upd} güncellendi · PYI: ${data.pr_new} yeni, ${data.pr_upd} güncellendi · ${data.map_new} yeni bağlantı.`);
@@ -3374,7 +3440,7 @@ async function viewWeekly(main, q) {
   const F = { ws: wkMon(q.get('w') ? q.get('w') + 'T12:00:00' : new Date()), rag: '', mine: !!st.mine };
   const thisW = wkMon(new Date());
   let R;
-  const load = async () => { const { data, error } = await sb.rpc('weekly_report', { p_week: F.ws }); if (error) throw error; R = data; };
+  const load = async () => { const { data, error } = await sb.rpc('weekly_report', { p_week: F.ws, p_company: S.co }); if (error) throw error; R = data; };
   const draw = () => {
     sessionStorage.setItem('ssy_wk', JSON.stringify({ mine: F.mine }));
     const ps = R.projects || [], open = ps.filter((p) => p.status !== 'tamamlandi');
@@ -3781,9 +3847,12 @@ const safeKey = (name) => { const tr = { ç: 'c', ğ: 'g', ı: 'i', ö: 'o', ş:
 async function loadDocs(q) {
   let r = sb.from('documents').select('*').order('doc_date', { ascending: false }).limit(3000);
   if (q) r = q(r);
-  const { data, error } = await r;
+  const [{ data, error }] = await Promise.all([r, S.co && !S.items ? loadItems() : null]);
   if (error) throw error;
-  return data || [];
+  if (!S.co) return data || [];
+  // belgeler tablosunda şirket yok: bağlı kaydın şirketine göre süz (kayda bağlı olmayan belgeler herkese)
+  const ids = new Set((S.items || []).map((w) => w.id));
+  return (data || []).filter((d) => !d.work_item_id || ids.has(d.work_item_id));
 }
 
 // dosyayı yeni sekmede aç / indir (açılır pencere engeline takılmamak için sekme önce açılır)
@@ -5641,7 +5710,7 @@ function personForm(after, def = {}) {
 async function viewDeleted(main) {
   main.innerHTML = `<div class="ph"><div><h1>Silinen Kayıtlar</h1><p>Silinen projeler, görevler ve talepler kalıcı olarak yok edilmez, burada arşivde tutulur. Geri alınan kayıt numarası, aksiyonları, maliyetleri ve tarihçesiyle olduğu gibi geri gelir.</p></div></div>
     <div class="card" style="padding:6px 10px" id="dlb"><div class="muted" style="padding:12px">Yükleniyor…</div></div>`;
-  const { data, error } = await sb.rpc('deleted_items');
+  const { data, error } = await sb.rpc('deleted_items', { p_company: S.co });
   const box = $('#dlb');
   if (!box) return;
   if (error) { box.innerHTML = `<div class="empty">${esc(trErr(error))}</div>`; return; }
@@ -5866,6 +5935,7 @@ async function idleCheck() {
   clearInterval(idleTimer);
   S.me = null;
   $$('.modal-bg').forEach((m) => m.remove());
+  try { localStorage.removeItem(CO_KEY); } catch (e) {}
   await sb.auth.signOut({ scope: 'local' });
   location.hash = '#/';
   viewLogin(IDLE_MSG);
@@ -5892,9 +5962,40 @@ async function boot() {
   if (S.recovery || me.must_change_pw) return viewSetPassword(me);
   S.me = me;
   idleStart();
+  if (!(await initCo())) return;
   await loadRefs();
   shell();
   route();
+}
+// şirket bağlamını kur: şirket kullanıcısı kendi şirketine sabit; diğerleri son seçimi kullanır, yoksa seçim ekranı
+async function initCo() {
+  const { data } = await sb.from('companies').select('id,code,name,short_name,ref_prefix,sort,is_active').order('sort');
+  S.companies = (data || []).filter((c) => c.is_active !== false);
+  if (isSirket()) { S.co = S.me.company_id || null; return true; }
+  let v = null; try { v = localStorage.getItem(CO_KEY); } catch (e) {}
+  if (v === 'all') { S.co = null; return true; }
+  if (v && coById(v)) { S.co = v; return true; }
+  await viewCoPick();
+  return false;
+}
+async function viewCoPick() {
+  const me = S.me;
+  ROOT().innerHTML = `<div class="copick"><div class="cp-in">
+    <div class="cp-top"><div><h1>Hoş geldiniz, ${esc((me.full_name || me.email).split(' ')[0])}</h1><p>Hangi şirketle çalışmak istiyorsunuz? Seçiminizi daha sonra üst bardan değiştirebilirsiniz.</p></div><button class="btn sec" id="cpout">${ico('out')}Çıkış</button></div>
+    <div class="cp-grid" id="cpg">${S.companies.map((c) => `<button type="button" class="cp-card" data-co="${c.id}"><span class="cp-logo">${coLogo(c.ref_prefix, 'lg-c')}</span><b>${esc(c.name)}</b><small data-n="${c.id}">&nbsp;</small></button>`).join('')}</div>
+    <button type="button" class="cp-card cp-all" data-co="all"><span class="cp-ic">${ico('bldg')}</span><span><b>Denge Grubu · Tüm şirketler</b><small>Dört şirketin kayıtlarını birlikte görün. Yeni kayıt eklemek için bir şirket seçmeniz gerekir.</small></span><small data-n="all"></small></button>
+  </div></div>`;
+  $('#cpout').onclick = async () => { await sb.auth.signOut(); boot(); };
+  ROOT().querySelectorAll('[data-co]').forEach((b) => (b.onclick = async () => {
+    await setCo(b.dataset.co === 'all' ? null : b.dataset.co, { boot: true });
+    await loadRefs(); shell(); route();
+  }));
+  // şirket başına açık proje / iş sayısı (yalnızca bilgi)
+  const { data } = await rawFrom('work_items').select('company_id,parent_id,item_type,status').eq('is_deleted', false);
+  const open = (data || []).filter((w) => !['tamamlandi', 'iptal'].includes(w.status));
+  const txt = (a) => { const pr = a.filter((w) => !w.parent_id && w.item_type === 'proje').length; return a.length ? `${pr} açık proje · ${a.length} açık kayıt` : 'Henüz kayıt yok'; };
+  S.companies.forEach((c) => { const el = ROOT().querySelector(`[data-n="${c.id}"]`); if (el) el.textContent = txt(open.filter((w) => w.company_id === c.id)); });
+  const al = ROOT().querySelector('[data-n="all"]'); if (al) al.textContent = txt(open);
 }
 sb.auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_OUT') { S.me = null; } });
 boot();

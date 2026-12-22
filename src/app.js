@@ -6634,7 +6634,7 @@ async function wbsCard(box, w, edit, reload) {
     <div class="wb-g"><div class="wb-L"><div class="wb-hd"><span>WBS</span><span>Görev</span><span>Öncül</span><span>Sorumlu</span><span class="c">Gün</span><span>İlerleme</span><span>Başl.</span><span>Bitiş</span></div>${L}</div>
     <div class="wb-R" id="wbR"><div style="position:relative;width:${Wd}px;min-height:100%"><div class="wb-hd">${hd}</div>${cols}${wbsArrows(vis, deps, X, DW, cfl)}${today0 >= isoD(S0) ? `<i class="wb-td" style="left:${X(today0) + (U.z === 'gun' ? DW / 2 : 0)}px"></i>` : ''}${R}</div></div></div>`;
   // bugüne kaydır
-  const rr = $('#wbR', box); if (rr) rr.scrollLeft = today0 > e0 || today0 < s0 ? 0 : Math.max(0, X(today0) - rr.clientWidth * 0.35);
+  const rr = $('#wbR', box); if (rr) { const fx = today0 < s0 ? X(today0) - rr.clientWidth * 0.08 : today0 > e0 ? X(e0) - rr.clientWidth * 0.7 : X(today0) - rr.clientWidth * 0.35; rr.scrollLeft = Math.max(0, fx); }
   const re = () => wbsCard(box, w, edit, reload);
   $$('[data-tg]', box).forEach((a) => (a.onclick = (e) => { e.stopPropagation(); const id = a.dataset.tg; U.closed.has(id) ? U.closed.delete(id) : U.closed.add(id); re(); }));
   $$('#wbZ a', box).forEach((a) => (a.onclick = () => { U.z = a.dataset.z; re(); }));

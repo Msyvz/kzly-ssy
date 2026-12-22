@@ -1161,6 +1161,7 @@ async function viewDetail(main, no) {
     <span class="sp"></span>
     ${edit ? '' : '<span class="tag t-yapilacak" title="Yalnızca sorumlu, atananlar ve yönetici düzenleyebilir">Yalnızca görüntüleme</span>'}
   </div>
+  ${w.item_type === 'proje' && nWbs ? `<div class="card wbc" style="margin-${nWbs ? 'bottom' : 'top'}:14px" id="wbsc"><div class="ch">${ico('list')}WBS · İş Kırılım Yapısı</div><div class="muted">Yükleniyor…</div></div>` : ''}
   <div class="det">
     <div>
       ${stepper}
@@ -1185,7 +1186,7 @@ async function viewDetail(main, no) {
           ${fIn('due_date', 'Bitiş Tarihi', w.due_date, { type: 'date', dis: dis || !!nWbs })}
           ${fIn('est_start_date', 'Tahmini Başlangıç (planlama)', w.est_start_date, { type: 'date', dis: dis || !!nWbs })}
           ${fIn('est_due_date', 'Tahmini Bitiş (planlama)', w.est_due_date, { type: 'date', dis: dis || !!nWbs })}
-          ${nWbs ? `<div class="full muted" style="font-size:12px;margin-top:-4px">${ico('list')} Tarihler WBS'ten hesaplanıyor (${nWbs} satır) · değiştirmek için aşağıdaki WBS'i düzenleyin${w.progress_pct != null ? ` · tamamlanma <b>%${Math.round(w.progress_pct)}</b>` : ''}</div>` : ''}
+          ${nWbs ? `<div class="full muted" style="font-size:12px;margin-top:-4px">${ico('list')} Tarihler WBS'ten hesaplanıyor (${nWbs} satır) · değiştirmek için yukarıdaki WBS kartını kullanın${w.progress_pct != null ? ` · tamamlanma <b>%${Math.round(w.progress_pct)}</b>` : ''}</div>` : ''}
           ${fIn('estimated_hours', 'Tahmini Süre (saat)', w.estimated_hours, { type: 'number', step: '0.01', dis })}
           ${fIn('actual_hours', 'Gerçekleşen Süre (saat)', w.actual_hours, { type: 'number', step: '0.01', dis })}
           ${fIn('next_action', 'Sıradaki Adım (kısa not)', w.next_action, { dis })}
@@ -1228,7 +1229,7 @@ async function viewDetail(main, no) {
     </div>
     </div>
   </div>
-      ${w.item_type === 'proje' && (!isSirket() || nWbs) ? '<div class="card wbc" style="margin-top:14px" id="wbsc"></div>' : ''}
+      ${w.item_type === 'proje' && !nWbs && !isSirket() ? `<div class="card wbc" style="margin-${nWbs ? 'bottom' : 'top'}:14px" id="wbsc"><div class="ch">${ico('list')}WBS · İş Kırılım Yapısı</div><div class="muted">Yükleniyor…</div></div>` : ''}
       ${wDocs ? '<div class="card" style="margin-top:14px" id="docc"></div>' : ''}
       ${!sir && (PLAN_TYPES.includes(w.item_type) || wProds.length || wAssets.length) ? `<div class="card" style="margin-top:14px" id="buys"><div class="ch">${ico('cart')}Satın Alınan Sistem / Ürünler<span class="sp"></span>${edit || isManager() ? `<button class="btn sm" id="wpn">${ico('plus')}Sistem / Ürün Ekle</button>` : ''}</div>
         ${productTable(wProds, { item: false, empty: 'Bu projeye bağlı sistem / ürün yok. Ör. “XX tedarikçisinden YY sistemi”: lisans, bakım ve danışmanlık bedelleriyle ekleyin.' })}

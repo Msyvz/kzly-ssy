@@ -6555,8 +6555,10 @@ async function wbsCard(box, w, edit, reload) {
   const deps = (deps0 || []).filter((d) => tree.some((r) => r.id === d.pred_id) && tree.some((r) => r.id === d.succ_id));
   const noOf = Object.fromEntries(tree.map((r) => [r.id, r.no]));
   const plan = tree.length ? wbsSchedule(tree, deps) : { changes: [], conflicts: [] };
+  const CP = tree.length ? wbsCritical(tree, deps) : { fl: {}, crit: new Set() };
+  const nCrit = tree.filter((r) => !r.kids && CP.crit.has(r.id)).length;
   const cfl = new Set(plan.conflicts.map((c) => c.id));
-  U.deps = deps;
+  U.deps = deps; U.CP = CP;
   const H = {}; (hist || []).forEach((h) => (H[h.wbs_id] ||= []).push(h));
   const leaves = tree.filter((r) => !r.kids), today0 = isoToday();
   const late = (r) => Number(r.progress) < 100 && r.end_date < today0;
@@ -6583,7 +6585,7 @@ async function wbsCard(box, w, edit, reload) {
     <div class="wb-k"><small>Görevler</small><b>${leaves.length}</b><div class="wb-s3"><i style="width:${(done / leaves.length) * 100}%;background:var(--green)"></i><i style="width:${(prog / leaves.length) * 100}%;background:var(--wb-on)"></i></div><span>${done} bitti · ${prog} devam · ${leaves.length - done - prog} başlamadı</span></div>
     <div class="wb-k ${nLate ? 'bad' : ''}"><small>Geciken Görev</small><b>${nLate}</b><span>Bitişi geçmiş, %100 olmayan</span></div>
     <div class="wb-k"><small>Kilometre Taşı</small><b class="sm">${nextMs ? '◆ ' + esc(nextMs.title) : '—'}</b><span>${nextMs ? 'Plan: ' + fD(nextMs.end_date) + (Number(nextMs.progress) >= 100 ? ' · tamamlandı' : '') : 'Görevde “kilometre taşı” işaretleyin'}</span></div>
-    <div class="wb-k wide"><small>Plan (WBS'ten) ${w.status === 'planlama' ? '· tahmini' : ''}</small><b class="sm">${fD(s0)} → ${fD(e0)}</b><span>${bEnd ? `İlk plan bitiş ${fD(bEnd)}${slip ? ` · <em class="${slip > 0 ? 'late' : 'ok'}">${slip > 0 ? '+' : ''}${slip} gün</em>` : ' · kayma yok'}` : w.status === 'planlama' ? 'İlk plan, proje “Devam Ediyor”a alınınca dondurulur' : ''}${nLate && e0 < today0 ? ` · <em class="late">bitiş ${dDiff(e0, today0)} gün geçti</em>` : ''}</span></div>
+    <div class="wb-k wide"><small>Plan (WBS'ten) ${w.status === 'planlama' ? '· tahmini' : ''}</small><b class="sm">${fD(s0)} → ${fD(e0)}</b><span>${bEnd ? `İlk plan bitiş ${fD(bEnd)}${slip ? ` · <em class="${slip > 0 ? 'late' : 'ok'}">${slip > 0 ? '+' : ''}${slip} gün</em>` : ' · kayma yok'}` : w.status === 'planlama' ? 'İlk plan, proje “Devam Ediyor”a alınınca dondurulur' : ''}${nLate && e0 < today0 ? ` · <em class="late">bitiş ${dDiff(e0, today0)} gün geçti</em>` : ''}${nCrit ? `<br>Kritik yol: <b class="late">${nCrit} görev</b>${deps.length ? '' : ' <span title="Görevler bağımlılıkla bağlanınca kritik yol anlamlı hale gelir">(bağımlılık yok)</span>'}` : ''}</span></div>
   </div>`;
   // zaman ekseni
   const DW = { gun: 24, hafta: 9, ay: 3.2 }[U.z];
@@ -6610,14 +6612,14 @@ async function wbsCard(box, w, edit, reload) {
   }
   // satırlar (kapalı üst satırların altı gizli)
   const hidden = new Set(); tree.forEach((r) => { if (r.parent_id && (hidden.has(r.parent_id) || U.closed.has(r.parent_id))) hidden.add(r.id); });
-  const vis = tree.filter((r) => !hidden.has(r.id));
+  const vis = tree.filter((r) => !hidden.has(r.id) && (!U.cp || CP.crit.has(r.id)));
   const prc = (v) => `<span class="wb-pr"><span class="m"><i class="${v >= 100 ? 'f' : ''}" style="width:${v}%"></i></span><span>%${Math.round(v)}</span></span>`;
   const L = vis.map((r) => {
     const p = Number(r.progress), lt = late(r), hh = H[r.id] || [];
     const who = r.owner_id ? pname(r.owner_id) : r.owner_text || '';
     const htip = hh.length ? '\nTarih geçmişi:\n' + hh.map((h) => `• ${fD(h.changed_at)} ${pname(h.changed_by)}: ${h.old_start !== h.new_start ? `başl. ${fD(h.old_start)}→${fD(h.new_start)} ` : ''}${h.old_end !== h.new_end ? `bitiş ${fD(h.old_end)}→${fD(h.new_end)} (${dDiff(h.old_end, h.new_end) > 0 ? '+' : ''}${dDiff(h.old_end, h.new_end)} gün)` : ''}${h.reason ? ` · “${h.reason}”` : ''}`).join('\n') : '';
-    return `<div class="wb-r ${r.kids ? 'wph' : ''} ${cfl.has(r.id) ? 'cf' : ''} l${r.lvl}" data-id="${r.id}" title="${esc(`${r.no} · ${r.title}${who ? '\nSorumlu: ' + who : ''}\n${fD(r.start_date)} → ${fD(r.end_date)} · %${Math.round(p)}${r.base_end && (r.base_end !== r.end_date || r.base_start !== r.start_date) ? `\nİlk plan: ${fD(r.base_start)} → ${fD(r.base_end)}` : ''}${r.note ? '\nNot: ' + r.note : ''}${htip}`)}">
-      <span class="no">${r.no}</span><span class="t">${r.kids ? `<a class="car" data-tg="${r.id}">${U.closed.has(r.id) ? '▸' : '▾'}</a>` : ''}${r.is_milestone ? '<i class="wb-ms">◆</i>' : ''}${r.fixed ? `<i class="wb-lk" title="Sabit tarih: bağımlılıkla kaydırılmaz">${ico('lock')}</i>` : ''}${cfl.has(r.id) ? `<i class="wb-cf" title="${esc((plan.conflicts.find((c) => c.id === r.id) || {}).why ? `Çakışma: öncül (${plan.conflicts.find((c) => c.id === r.id).why}) nedeniyle en erken ${fD(plan.conflicts.find((c) => c.id === r.id).req)} başlamalı` : '')}">⚠</i>` : ''}<span class="tt">${esc(r.title)}</span>${r.kids && U.closed.has(r.id) ? `<em class="wb-more">${tree.filter((x) => x.parent_id === r.id).length} alt satır</em>` : ''}${hh.length ? `<em class="wb-rev">↻ ${hh.length}</em>` : ''}</span>
+    return `<div class="wb-r ${r.kids ? 'wph' : ''} ${cfl.has(r.id) ? 'cf' : ''} ${CP.crit.has(r.id) ? 'kr' : ''} l${r.lvl}" data-id="${r.id}" title="${esc(`${r.no} · ${r.title}${who ? '\nSorumlu: ' + who : ''}\n${fD(r.start_date)} → ${fD(r.end_date)} · %${Math.round(p)}${CP.crit.has(r.id) ? '\nKRİTİK YOL: gecikirse proje bitişi kayar' : CP.fl[r.id] != null && p < 100 ? `\nEsneklik: ${CP.fl[r.id]} gün (proje bitişini kaydırmadan)` : ''}${r.actual_start ? `\nFiili: ${fD(r.actual_start)} → ${r.actual_end ? fD(r.actual_end) : 'devam ediyor'}` : ''}${r.base_end && (r.base_end !== r.end_date || r.base_start !== r.start_date) ? `\nİlk plan: ${fD(r.base_start)} → ${fD(r.base_end)}` : ''}${r.note ? '\nNot: ' + r.note : ''}${htip}`)}">
+      <span class="no">${r.no}</span><span class="t">${r.kids ? `<a class="car" data-tg="${r.id}">${U.closed.has(r.id) ? '▸' : '▾'}</a>` : ''}${r.is_milestone ? '<i class="wb-ms">◆</i>' : ''}${r.fixed ? `<i class="wb-lk" title="Sabit tarih: bağımlılıkla kaydırılmaz">${ico('lock')}</i>` : ''}${CP.crit.has(r.id) && !r.kids ? '<i class="wb-kb" title="Kritik yol">K</i>' : ''}${cfl.has(r.id) ? `<i class="wb-cf" title="${esc((plan.conflicts.find((c) => c.id === r.id) || {}).why ? `Çakışma: öncül (${plan.conflicts.find((c) => c.id === r.id).why}) nedeniyle en erken ${fD(plan.conflicts.find((c) => c.id === r.id).req)} başlamalı` : '')}">⚠</i>` : ''}<span class="tt">${esc(r.title)}</span>${r.kids && U.closed.has(r.id) ? `<em class="wb-more">${tree.filter((x) => x.parent_id === r.id).length} alt satır</em>` : ''}${hh.length ? `<em class="wb-rev">↻ ${hh.length}</em>` : ''}</span>
       <span class="pd" title="${esc(deps.filter((d) => d.succ_id === r.id).map((d) => `${noOf[d.pred_id]} · ${DEP_T[d.dep_type]}${d.lag_days ? ` ${d.lag_days > 0 ? '+' : ''}${d.lag_days} gün` : ''}`).join('\n'))}">${deps.filter((d) => d.succ_id === r.id).map((d) => depLbl(d, noOf[d.pred_id])).join(', ')}</span><span class="who">${who ? `<i class="gav">${esc(initials(who))}</i>${esc(who)}` : ''}</span><span class="d c">${dDiff(r.start_date, r.end_date)}</span>${prc(p)}<span class="d">${fDs(r.start_date)}</span><span class="d ${lt ? 'late' : ''}">${fDs(r.end_date)}</span></div>`;
   }).join('');
   const R = vis.map((r) => {
@@ -6625,12 +6627,16 @@ async function wbsCard(box, w, edit, reload) {
     let b = '';
     if (r.kids) b = `<div class="wb-sm" style="left:${l}px;width:${wd}px"><div class="ln"><i style="width:${p}%"></i></div></div>`;
     else if (r.is_milestone) b = `<i class="wb-dia ${p >= 100 ? 'ok' : lt ? 'late' : ''}" style="left:${X(r.end_date)}px"></i>`;
-    else b = `<div class="wb-b ${p >= 100 ? 'done' : lt ? 'late' : ''}" style="left:${l}px;width:${wd}px"><i style="width:${p}%"></i></div>`;
+    else b = `<div class="wb-b ${p >= 100 ? 'done' : lt ? 'late' : ''} ${CP.crit.has(r.id) ? 'crit' : ''}" style="left:${l}px;width:${wd}px"><i style="width:${p}%"></i></div>`;
+    if (!r.kids && r.actual_start) {
+      const ae = r.actual_end || (today0 > r.actual_start ? today0 : r.actual_start), ds = dDiff(r.start_date, r.actual_start), de = r.actual_end ? dDiff(r.end_date, r.actual_end) : null;
+      b += `<i class="wb-ac ${ds > 0 || de > 0 ? 'lt' : ''}" style="left:${X(r.actual_start)}px;width:${Math.max(dDiff(r.actual_start, ae) + (r.actual_end ? 0 : 0), 0.5) * DW}px" title="${esc(`Fiili: ${fD(r.actual_start)} → ${r.actual_end ? fD(r.actual_end) : 'devam ediyor'}\nBaşlangıç farkı: ${ds > 0 ? '+' : ''}${ds} gün${de != null ? ` · Bitiş farkı: ${de > 0 ? '+' : ''}${de} gün` : ''}`)}"></i>`;
+    }
     if (r.base_end && (r.base_end !== r.end_date || r.base_start !== r.start_date)) b += `<i class="wb-gh" style="left:${X(r.base_start)}px;width:${Math.max(dDiff(r.base_start, r.base_end), 0.5) * DW}px" title="İlk plan ${fD(r.base_start)} → ${fD(r.base_end)}"></i>`;
     return `<div class="wb-tr ${r.kids ? 'wph' : ''}" data-id="${r.id}">${b}</div>`;
   }).join('');
-  box.innerHTML = head + kp + `<div class="wb-bar"><span class="seg" id="wbZ">${[['gun', 'Gün'], ['hafta', 'Hafta'], ['ay', 'Ay']].map(([k, l]) => `<a data-z="${k}" class="${U.z === k ? 'on' : ''}">${l}</a>`).join('')}</span><span class="seg"><a id="wbOpen">Tümünü Aç</a><a id="wbClose">Kapat</a></span><span class="sp"></span>
-    <span class="wb-lg"><span><i class="wb-b" style="position:static;display:inline-block;width:16px;height:8px"></i>Görev (dolu kısım = ilerleme)</span><span><i class="wb-b late" style="position:static;display:inline-block;width:16px;height:8px"></i>Gecikmiş</span><span><i style="display:inline-block;width:16px;height:3px;background:#9AA2B4;vertical-align:2px"></i>İlk plan</span><span>◆ Kilometre taşı</span></span></div>
+  box.innerHTML = head + kp + `<div class="wb-bar"><span class="seg" id="wbZ">${[['gun', 'Gün'], ['hafta', 'Hafta'], ['ay', 'Ay']].map(([k, l]) => `<a data-z="${k}" class="${U.z === k ? 'on' : ''}">${l}</a>`).join('')}</span><span class="seg"><a id="wbOpen">Tümünü Aç</a><a id="wbClose">Kapat</a></span><span class="seg"><a id="wbCp" class="${U.cp ? 'on' : ''}" title="Gecikirse proje bitişini kaydıran görevler">Kritik Yol${nCrit ? ` (${nCrit})` : ''}</a></span>${edit && tops.length > 1 ? '<span class="seg"><a id="wbSeq" title="Her aşama bir öncekinin bitişine bağlanır (Bitir → Başla)">Aşamaları Sırayla Bağla</a></span>' : ''}<span class="sp"></span>
+    <span class="wb-lg"><span><i class="wb-b" style="position:static;display:inline-block;width:16px;height:8px"></i>Görev (dolu kısım = ilerleme)</span><span><i class="wb-b late" style="position:static;display:inline-block;width:16px;height:8px"></i>Gecikmiş</span><span><i style="display:inline-block;width:16px;height:3px;background:#9AA2B4;vertical-align:2px"></i>İlk plan</span><span><i class="wb-b crit" style="position:static;display:inline-block;width:16px;height:8px"></i>Kritik</span><span><i class="wb-ac" style="position:static;display:inline-block;width:16px;vertical-align:2px"></i>Fiili</span><span>◆ Kilometre taşı</span></span></div>
     <div class="wb-g"><div class="wb-L"><div class="wb-hd"><span>WBS</span><span>Görev</span><span>Öncül</span><span>Sorumlu</span><span class="c">Gün</span><span>İlerleme</span><span>Başl.</span><span>Bitiş</span></div>${L}</div>
     <div class="wb-R" id="wbR"><div style="position:relative;width:${Wd}px;min-height:100%"><div class="wb-hd">${hd}</div>${cols}${wbsArrows(vis, deps, X, DW, cfl)}${today0 >= isoD(S0) ? `<i class="wb-td" style="left:${X(today0) + (U.z === 'gun' ? DW / 2 : 0)}px"></i>` : ''}${R}</div></div></div>`;
   // bugüne kaydır
@@ -6640,6 +6646,16 @@ async function wbsCard(box, w, edit, reload) {
   $$('#wbZ a', box).forEach((a) => (a.onclick = () => { U.z = a.dataset.z; re(); }));
   $('#wbOpen', box).onclick = () => { U.closed.clear(); re(); };
   $('#wbClose', box).onclick = () => { tree.filter((r) => r.kids).forEach((r) => U.closed.add(r.id)); re(); };
+  $('#wbCp', box).onclick = () => { U.cp = !U.cp; if (U.cp) U.closed.clear(); re(); };
+  $('#wbSeq', box) && ($('#wbSeq', box).onclick = async () => {
+    const T = tops.slice().sort((a, b) => a.sort - b.sort), add = [];
+    for (let i = 1; i < T.length; i++) if (!deps.some((d) => d.pred_id === T[i - 1].id && d.succ_id === T[i].id)) add.push({ work_item_id: w.id, pred_id: T[i - 1].id, succ_id: T[i].id, dep_type: 'FS', lag_days: 0 });
+    if (!add.length) return toast('Aşamalar zaten sırayla bağlı.');
+    if (!confirm(`${add.length} bağımlılık eklenecek: her aşama, bir önceki aşama bitince başlar (Bitir → Başla, aynı gün).\n\nEklendikten sonra tarih değişikliklerini önizleyip onaylayacaksınız. Devam edilsin mi?`)) return;
+    let ok = 0; const errs = [];
+    for (const d of add) { const { error } = await sb.from('wbs_deps').insert(d); if (error) errs.push(error.message); else ok++; }
+    toast(`${ok} bağımlılık eklendi${errs.length ? ` · ${errs.length} eklenemedi: ${errs[0]}` : ''}.`, !!errs.length); U.auto = true; reload();
+  });
   // satır üstüne gelince iki taraf birlikte vurgulansın
   $$('.wb-r, .wb-tr', box).forEach((el) => { el.onmouseenter = () => $$(`[data-id="${el.dataset.id}"]`, box).forEach((x) => x.classList.add('hv')); el.onmouseleave = () => $$('.hv', box).forEach((x) => x.classList.remove('hv')); });
   $$('.wb-r', box).forEach((el) => (el.onclick = () => wbsForm(w, tree, tree.find((r) => r.id === el.dataset.id), H, edit, reload, null, deps)));
@@ -6686,6 +6702,10 @@ function wbsForm(w, tree, r, H, edit, reload, parent0, deps = []) {
       ${fIn('end_date', 'Bitiş', e, { type: 'date', req: true, dis: dis || kids })}
       ${fSel('progress', 'Tamamlanma', pcts, String(Math.round(Number(r?.progress || 0) / 5) * 5), { dis: dis || kids })}
       ${kids ? '<div class="full muted" style="font-size:12px">Bu satırın tarihleri ve tamamlanma oranı alt satırlarından otomatik hesaplanır.</div>' : ''}
+      ${ed && !kids ? `${fIn('actual_start', 'Fiili Başlangıç', r.actual_start, { type: 'date', dis })}${fIn('actual_end', 'Fiili Bitiş', r.actual_end, { type: 'date', dis })}
+      <div class="full wb-pa">${(() => { const fl = U.CP?.fl?.[r.id], cr = U.CP?.crit?.has(r.id), ds = r.actual_start ? dDiff(r.start_date, r.actual_start) : null, de = r.actual_end ? dDiff(r.end_date, r.actual_end) : null;
+        return `<span><small>Plan</small>${fD(r.start_date)} → ${fD(r.end_date)}</span><span><small>Fiili</small>${r.actual_start ? `${fD(r.actual_start)} → ${r.actual_end ? fD(r.actual_end) : 'devam ediyor'}` : 'başlamadı'}</span><span><small>Fark</small>${ds == null ? '—' : `başl. <b class="${ds > 0 ? 'late' : 'ok'}">${ds > 0 ? '+' : ''}${ds} gün</b>${de != null ? ` · bitiş <b class="${de > 0 ? 'late' : 'ok'}">${de > 0 ? '+' : ''}${de} gün</b>` : ''}`}</span><span><small>Kritik Yol</small>${Number(r.progress) >= 100 ? 'tamamlandı' : cr ? '<b class="late">Kritik: gecikirse proje bitişi kayar</b>' : fl != null ? `${fl} gün esneklik` : '—'}</span>`; })()}</div>
+      <div class="full muted" style="font-size:11.5px;margin-top:-6px">Fiili başlangıç, ilerleme ilk girildiğinde bugünün tarihiyle otomatik dolar; fiili bitiş %100 olunca dolar. Gerçek tarih farklıysa elle düzeltebilirsiniz.</div>` : ''}
       <div class="fld full wb-chks"><label class="chk"><input type="checkbox" name="is_milestone" ${r?.is_milestone ? 'checked' : ''} ${dis ? 'disabled' : ''}> Kilometre taşı (ör. Canlıya geçiş)</label>${kids ? '' : `<label class="chk"><input type="checkbox" name="fixed" ${r?.fixed ? 'checked' : ''} ${dis ? 'disabled' : ''}> Sabit tarih (bağımlılıkla kaydırılmasın)</label>`}</div>
       ${ed ? `<div class="sub full">Bağımlılıklar</div><div class="full wb-deps">
         ${deps.filter((d) => d.succ_id === r.id).map((d) => { const p = tree.find((x) => x.id === d.pred_id); return `<div class="wb-dp"><span><b>${p.no}</b> ${esc(p.title)}</span><span class="muted">${DEP_T[d.dep_type]}${d.lag_days ? ` · ${d.lag_days > 0 ? '+' : ''}${d.lag_days} gün` : ''}</span>${edit ? `<a data-dd="${d.id}" title="Kaldır">${ico('x')}</a>` : ''}</div>`; }).join('') || '<div class="muted" style="font-size:12.5px">Öncülü yok: bu satır başka bir satıra bağlı değil.</div>'}
@@ -6747,6 +6767,7 @@ function wbsForm(w, tree, r, H, edit, reload, parent0, deps = []) {
     const row = { title: fd.title.trim(), parent_id: fd.parent_id || null, owner_id: fd.owner_id || null, owner_text: (fd.owner_text || '').trim() || null, is_milestone: !!fd.is_milestone, note: (fd.note || '').trim() || null };
     if (!kids) row.fixed = !!fd.fixed;
     if (!kids) { row.start_date = fd.start_date; row.end_date = fd.end_date; row.progress = Number(fd.progress || 0); }
+    if (ed && !kids) { row.actual_start = row.progress > 0 || fd.actual_start !== (r.actual_start || '') ? fd.actual_start || null : null; row.actual_end = row.progress >= 100 ? fd.actual_end || null : null; if (row.actual_start && row.actual_end && row.actual_end < row.actual_start) return toast('Fiili bitiş, fiili başlangıçtan önce olamaz.', true); }
     if (!kids && row.end_date < row.start_date) return toast('Bitiş, başlangıçtan önce olamaz.', true);
     if (fd.change_reason) row.change_reason = fd.change_reason.trim();
     if (!ed) { const L = tree.filter((x) => (x.parent_id || null) === row.parent_id); row.sort = (L.length ? Math.max(...L.map((x) => x.sort)) : 0) + 10; row.work_item_id = w.id; }
@@ -6931,4 +6952,37 @@ function wbsArrows(vis, deps, X, DW, cfl) {
   });
   if (!P.length) return '';
   return `<svg class="wb-arr" width="${maxX + 20}" height="${TOP + vis.length * RH}"><defs><marker id="wbAh" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8z"/></marker><marker id="wbAhB" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8z" class="bad"/></marker></defs>${P.join('')}</svg>`;
+}
+
+// kritik yol: geriye doğru hesap (en geç bitiş). Esneklik = proje bitişini kaydırmadan görevin kayabileceği gün.
+function wbsCritical(tree, deps) {
+  const leafs = tree.filter((r) => !r.kids); if (!leafs.length) return { fl: {}, crit: new Set(), E: null };
+  const kids = {}; tree.forEach((r) => r.parent_id && (kids[r.parent_id] ||= []).push(r.id));
+  const by = Object.fromEntries(tree.map((r) => [r.id, r]));
+  const sub = {}; const subL = (id) => (sub[id] ||= kids[id] ? kids[id].flatMap(subL) : [id]);
+  const B = leafs.map((r) => r.start_date).sort()[0], n = (iso) => dDiff(B, iso);
+  const S = {}, F = {}; leafs.forEach((r) => { S[r.id] = n(r.start_date); F[r.id] = n(r.end_date); });
+  const spS = (id) => Math.min(...subL(id).map((x) => S[x])), spF = (id) => Math.max(...subL(id).map((x) => F[x]));
+  const E = Math.max(...Object.values(F));
+  const LF = {}; leafs.forEach((r) => (LF[r.id] = E));
+  const LS = (x) => LF[x] - (F[x] - S[x]);
+  for (let it = 0; it < 300; it++) {
+    let ch = false;
+    const cap = (x, v) => { if (v < LF[x]) { LF[x] = v; ch = true; } };
+    for (const d of deps) {
+      if (!by[d.pred_id] || !by[d.succ_id]) continue;
+      const sL = subL(d.succ_id), s0 = spS(d.succ_id), f0 = spF(d.succ_id);
+      const lsS = Math.min(...sL.map((c) => LS(c) - (S[c] - s0)));   // ardılın en geç başlangıcı
+      const lfS = Math.min(...sL.map((c) => LF[c] + (f0 - F[c])));   // ardılın en geç bitişi
+      const pL = subL(d.pred_id), ps0 = spS(d.pred_id);
+      if (d.dep_type === 'FS') pL.forEach((c) => cap(c, lsS - d.lag_days));
+      else if (d.dep_type === 'FF') pL.forEach((c) => cap(c, lfS - d.lag_days));
+      else pL.forEach((c) => cap(c, lsS - d.lag_days + (S[c] - ps0) + (F[c] - S[c])));
+    }
+    if (!ch) break;
+  }
+  const fl = {}, crit = new Set();
+  leafs.forEach((r) => { fl[r.id] = LF[r.id] - F[r.id]; if (fl[r.id] <= 0 && Number(r.progress) < 100) crit.add(r.id); });
+  tree.filter((r) => r.kids).forEach((r) => { const L = subL(r.id).filter((x) => Number(by[x].progress) < 100); fl[r.id] = L.length ? Math.min(...L.map((x) => fl[x])) : null; if (L.some((x) => crit.has(x))) crit.add(r.id); });
+  return { fl, crit, E: addD(B, E) };
 }

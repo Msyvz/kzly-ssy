@@ -1,0 +1,3 @@
+-- WBS'ten hesaplanan proje alanlari (progress_pct, start_date, due_date, last_update_at, updated_at) degisince
+-- work_items icin Tarihce satiri yazilmaz (ayrinti wbs_history'de). SARAY'daki 46 eski otomatik satir silindi.
+-- Fonksiyon govdesi: app.audit() (Supabase'de uygulandi: audit_skip_wbs_rollup)

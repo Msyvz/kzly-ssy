@@ -2540,7 +2540,7 @@ async function viewPlan(main, q) {
   const P = { months: st.months || 6, off: st.off ?? -1, tur: st.tur || 'plan', kisi: st.kisi || '', acts: st.acts ?? true, done: st.done ?? false };
   const save = () => sessionStorage.setItem('ssy_plan', JSON.stringify(P));
   main.innerHTML = `
-  <div class="ph"><div><h1>Zaman Planı</h1><p>Projelerin başlangıç–bitiş çubukları ve aksiyonların son tarihleri. Bitiş tarihi girilmemiş kayıtlar, başlangıçtan itibaren soluklaşan çubukla gösterilir. Kırmızı çizgi bugünü gösterir.</p></div></div>
+  <div class="ph"><div><h1>Zaman Planı</h1><p>Projelerin başlangıç–bitiş çubukları ve aksiyonların son tarihleri. Bitiş tarihi girilmemiş kayıtlar soluklaşan çubukla gösterilir. Kırmızı çizgi bugünü gösterir.</p></div></div>
   <div class="filters">
     <div class="seg" id="gm">${[[3, '3 Ay'], [6, '6 Ay'], [12, '12 Ay']].map(([m, l]) => `<a data-m="${m}">${l}</a>`).join('')}</div>
     <div class="seg"><a id="gp" title="Geri">‹</a><a id="gt">Bugün</a><a id="gn" title="İleri">›</a></div>
@@ -2549,7 +2549,7 @@ async function viewPlan(main, q) {
     <label class="chk"><input type="checkbox" id="ga" ${P.acts ? 'checked' : ''}> Aksiyonlar</label>
     <label class="chk"><input type="checkbox" id="gd" ${P.done ? 'checked' : ''}> Tamamlananlar</label>
     <span class="sp"></span>
-    <div class="glegend"><span><i class="gb g-on"></i>Devam</span><span><i class="gb g-late"></i>Gecikmiş</span><span><i class="gb g-blk"></i>Tıkalı</span><span><i class="gb g-done"></i>Tamamlandı</span><span><i class="gb g-on g-open"></i>Bitişi belirsiz</span><span><i class="gd-ic"></i>Aksiyon son tarihi</span></div>
+    <div class="glegend"><span><i class="gb g-on"></i>Devam</span><span><i class="gb g-late"></i>Gecikmiş</span><span><i class="gb g-blk"></i>Tıkalı</span><span><i class="gb g-done"></i>Tamamlandı</span><span><i class="gb g-plan"></i>Planlamada</span><span><i class="gb g-on g-open"></i>Bitişi belirsiz</span><span><i class="gd-ic"></i>Aksiyon</span></div>
   </div>
   <div class="card gantt-card"><div class="gantt" id="gantt"></div></div>`;
   $('#gtur').value = P.tur;
@@ -2566,18 +2566,30 @@ async function viewPlan(main, q) {
     const shown = items.filter((w) => (endOf(w) ? startOf(w) < e && endOf(w) >= s || (OPEN(w) && endOf(w) < s) : true));
     // ay ve hafta başlıkları
     const months = []; for (let d = new Date(s); d < e; d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) months.push(new Date(d));
-    const head = months.map((m) => { const l = pos(m), r = pos(new Date(m.getFullYear(), m.getMonth() + 1, 1)); return `<div class="gmo" style="left:${l}%;width:${r - l}%">${m.toLocaleDateString('tr-TR', { month: P.months > 6 ? 'short' : 'long', year: m.getMonth() === 0 || +m === +months[0] ? 'numeric' : undefined })}</div>`; }).join('');
-    const grid = months.map((m) => `<i class="gl" style="left:${pos(m)}%"></i>`).join('') + (t0 >= s && t0 < e ? `<i class="gtoday" style="left:${pos(t0)}%" title="Bugün ${fD(isoToday())}"></i>` : '');
-    const cls = (w) => (w.status === 'tamamlandi' ? 'g-done' : w.is_blocked ? 'g-blk' : isLate(w) ? 'g-late' : 'g-on') + (!w.due_date && w.est_due_date ? ' g-est' : '');
+    const mEnd = (m) => new Date(m.getFullYear(), m.getMonth() + 1, 1);
+    const sh = (v) => { const x = fD(v); return x && x.length === 10 ? x.slice(0, 6) + x.slice(8) : x; };
+    const tIn = t0 >= s && t0 < e;
+    const yrs = months.filter((m, i) => i === 0 || m.getMonth() === 0).map((m) => `<b class="gyr" style="left:${pos(m)}%">${m.getFullYear()}</b>`).join('');
+    const head = yrs + months.map((m) => { const l = pos(m), r = pos(mEnd(m)); const cur = m.getMonth() === t0.getMonth() && m.getFullYear() === t0.getFullYear(); return `<div class="gmo${cur ? ' cur' : ''}" style="left:${l}%;width:${r - l}%">${m.toLocaleDateString('tr-TR', { month: P.months > 6 ? 'short' : 'long' })}</div>`; }).join('') + (tIn ? `<b class="gtd" style="left:${pos(t0)}%">Bugün</b>` : '');
+    const grid = months.map((m, i) => `<i class="gl${i % 2 ? ' alt' : ''}" style="left:${pos(m)}%;width:${pos(mEnd(m)) - pos(m)}%"></i>`).join('') + (tIn ? `<i class="gtoday" style="left:${pos(t0)}%" title="Bugün ${fD(isoToday())}"></i>` : '');
+    const kind = (w) => (w.status === 'tamamlandi' ? 'done' : w.is_blocked ? 'blk' : isLate(w) ? 'late' : w.status === 'planlama' ? 'plan' : 'on');
+    const trackW = Math.max(300, ($('#gantt').clientWidth || 1200) - 640);
     const rows = treeOrder(shown).map(([w, dep]) => {
-      const open = !endOf(w), a = startOf(w), b = open ? e : new Date(+endOf(w) + 864e5);
+      const k = kind(w), open = !endOf(w), a = startOf(w), b = open ? e : new Date(+endOf(w) + 864e5);
       const l = clamp(pos(a)), r = clamp(pos(b)), off = b <= s ? 'left' : a >= e ? 'right' : '';
       const sLbl = fD(w.start_date || w.created_at) + (w.start_date ? '' : ' (kayıt tarihi)');
-      const tip = `${rc(w)} · ${w.title}\n${open ? `Başlangıç ${sLbl} · bitiş tarihi girilmemiş` : `${fD(w.start_date || w.created_at)} → ${dueT(w)}`}\nSorumlu: ${pname(w.owner_id)} · ${STATUS[w.status]}${w.is_blocked ? ' · Tıkalı' : ''}`;
-      const acts = P.acts ? S.actions.filter((x) => x.work_item_id === w.id && (P.done || x.status === 'acik') && x.due_date && (!P.kisi || x.assignee_id === P.kisi || w.owner_id === P.kisi)) : [];
+      const all = S.actions.filter((x) => x.work_item_id === w.id), pct = !open && k !== 'done' && k !== 'plan' && all.length ? Math.round((all.filter((x) => x.status !== 'acik').length / all.length) * 100) : null;
+      const tip = `${rc(w)} · ${w.title}\n${open ? `Başlangıç ${sLbl} · bitiş tarihi girilmemiş` : `${w.status === 'planlama' && w.est_start_date ? '~' + fD(w.est_start_date) : fD(w.start_date || w.created_at)} → ${dueT(w)}`}\nSorumlu: ${pname(w.owner_id)} · ${STATUS[w.status]}${w.is_blocked ? ' · Tıkalı' : ''}${pct != null ? `\nAksiyonların %${pct}'i kapandı (${all.filter((x) => x.status !== 'acik').length}/${all.length})` : ''}`;
+      const acts = P.acts ? all.filter((x) => (P.done || x.status === 'acik') && x.due_date && (!P.kisi || x.assignee_id === P.kisi || w.owner_id === P.kisi)) : [];
       const dia = acts.map((x) => { const d = dt(x.due_date); if (d < s || d >= e) return ''; return `<i class="gdia ${x.status !== 'acik' ? 'done' : actLate(x) ? 'late' : ''}" style="left:${pos(d) + 50 / ((e - s) / 864e5)}%" title="${esc(`${x.ref_code || 'AKS'} · ${x.title}\nSon tarih: ${fD(x.due_date)} · ${pname(x.assignee_id)}`)}"></i>`; }).join('');
-      return `<div class="grow ${dep ? 'gsub' : ''}" data-no="${w.item_no}"><div class="gname" title="${esc(tip)}"><span class="gc code" style="padding-left:${12 + dep * 12}px">${dep ? '<i class="gsa">└</i>' : ''}${rc(w)}</span><span class="gt">${esc(w.title)}${acts.filter((x) => x.status === 'acik').length ? `<em class="gac" title="Açık aksiyon">${acts.filter((x) => x.status === 'acik').length}</em>` : ''}</span><span class="gp">${esc(pname(w.owner_id))}</span><span class="gdt ${w.start_date ? '' : 'muted'}">${fD(w.start_date || w.created_at)}</span><span class="gdt ${!w.due_date ? 'muted' : isLate(w) ? 'late' : ''}">${dueH(w)}</span></div>
-        <div class="gtrack">${grid}${off ? `<span class="goff ${off}">${off === 'left' ? '◂ ' + dueT(w) + (isLate(w) ? ' · gecikmiş' : '') : fD(w.start_date || w.created_at) + ' ▸'}</span>` : `<div class="gbar ${cls(w)}${open ? ' g-open' : ''}" style="left:${l}%;width:${Math.max(r - l, 0.6)}%" title="${esc(tip)}"><span>${open ? `${a >= s ? '' : '◂ '}Başl. ${fD(w.start_date || w.created_at)} · bitiş yok` : esc(w.title)}</span></div>`}${dia}</div></div>`;
+      const narrow = !open && ((r - l) / 100) * trackW < Math.min(w.title.length, 30) * 6.5 + 24;
+      const lbl = open ? `${a < s ? '◂ ' : ''}${esc(w.title)} <em>· bitiş tarihi yok</em>` : `${k === 'done' ? '✓ ' : a < s && !narrow ? '◂ ' : ''}${esc(w.title)}${k === 'plan' ? ' <em>· planlamada</em>' : ''}${pct ? ` <em>· %${pct}</em>` : ''}`;
+      const over = k === 'late' && !open && b < t0 && b > s ? `<i class="gover" style="left:${r}%;width:${clamp(pos(t0)) - r}%"></i>` : '';
+      const nOpen = acts.filter((x) => x.status === 'acik').length;
+      const sD = w.status === 'planlama' && w.est_start_date ? `<i class="gest">~${sh(w.est_start_date)}</i>` : sh(w.start_date || w.created_at);
+      const eD = w.due_date ? sh(w.due_date) : w.est_due_date ? `<i class="gest">~${sh(w.est_due_date)}</i>` : '—';
+      return `<div class="grow ${dep ? 'gsub' : ''}" data-no="${w.item_no}"><div class="gname" title="${esc(tip)}"><span class="gc code" style="padding-left:${14 + dep * 16}px"><i class="gdot g-${k}"></i>${rc(w)}</span><span class="gt">${esc(w.title)}${nOpen ? `<em class="gac" title="Açık aksiyon">${nOpen}</em>` : ''}</span><span class="gp"><i class="gav">${esc(initials(pname(w.owner_id)))}</i>${esc(pname(w.owner_id))}</span><span class="gdt ${w.start_date ? '' : 'muted'}">${sD}</span><span class="gdt ${!w.due_date && !w.est_due_date ? 'muted' : isLate(w) ? 'late' : ''}">${eD}</span></div>
+        <div class="gtrack">${grid}${over}${off ? `<span class="goff ${off}">${off === 'left' ? '◂ ' + dueT(w) + (isLate(w) ? ' · gecikmiş' : '') : fD(w.start_date || w.created_at) + ' ▸'}</span>` : `<div class="gbar g-${k}${open ? ' g-open' : ''}${narrow ? ' g-out' : ''}" style="left:${l}%;width:${Math.max(r - l, 0.6)}%" title="${esc(tip)}"><i class="gfill">${pct != null ? `<i class="gpr" style="width:${pct}%"></i>` : ''}</i><span>${lbl}</span></div>`}${dia}</div></div>`;
     }).join('');
     const pacts = P.acts ? S.actions.filter((x) => !x.work_item_id && x.due_date && (P.done || x.status === 'acik') && (!P.kisi || x.assignee_id === P.kisi)) : [];
     const prow = pacts.length ? `<div class="grow"><div class="gname"><span class="gc muted">—</span><span class="gt">Kişisel aksiyonlar<em class="gac">${pacts.length}</em></span><span class="gp"></span><span class="gdt"></span><span class="gdt"></span></div><div class="gtrack">${grid}${pacts.map((x) => { const d = dt(x.due_date); return d < s || d >= e ? '' : `<i class="gdia ${x.status !== 'acik' ? 'done' : actLate(x) ? 'late' : ''}" style="left:${pos(d)}%" title="${esc(`${x.ref_code} · ${x.title}\nSon tarih: ${fD(x.due_date)} · ${pname(x.assignee_id)}`)}"></i>`; }).join('')}</div></div>` : '';

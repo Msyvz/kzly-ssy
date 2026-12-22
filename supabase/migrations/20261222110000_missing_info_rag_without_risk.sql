@@ -1,0 +1,3 @@
+-- missing_info: yeni grup 'norisk' (o=11) — Kırmızı / sarı proje ama risk kaydı yok
+-- Kaynak: weekly_report(null, p_company) projeleri; RAG = elle girilen ya da otomatik; açık risk sayısı 0.
+-- Uygulandı: Supabase migration "missing_info_rag_without_risk" (mevcut tanım replace() ile güncellendi)

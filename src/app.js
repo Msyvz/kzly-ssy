@@ -280,6 +280,7 @@ const MENU = [
   ['shield', 'Risk Kaydı', '#/riskler'],
   ['star', 'Haftalık Durum', '#/haftalik'],
   ['list', 'Projeler ve Planlar', '#/kayitlar', 'blocked'],
+  ['task', 'WBS Planları', '#/wbs', '', 'sub'],
   ['cr', 'Talep ve İstekler', '#/kayitlar?tur=cr'],
   ['cart', 'Satın Alma Talepleri', '#/kayitlar?tur=talep'],
   ['clip', 'Doküman Arşivi', '#/arsiv'],
@@ -308,7 +309,7 @@ function shell() {
   ROOT().innerHTML = `
   <div class="app">
     <header class="topbar">
-      <button class="hamb" id="hamb" aria-label="Menü">${ico('menu')}</button>
+      <button class="hamb" id="hamb" aria-label="Menüyü aç / kapat" title="Menüyü aç / kapat">${ico('menu')}</button>
       <a class="brand" href="#/" title="Ana Sayfa">${S.co ? coLogo(coCur()?.ref_prefix, 'lg-w') : `<span class="dgw"><b>Denge Grubu</b><small>Tüm şirketler</small></span>`}</a>
       ${canPickCo() ? `<div class="cosw"><button type="button" class="cobtn" id="cobtn" title="Şirket değiştir" aria-haspopup="true">${ico('bldg')}<span>${esc(coShort(coCur()))}</span>${ico('down')}</button>
         <div class="comenu" id="comenu"><div class="cm-h">Şirket seçin</div>${S.companies.map((c) => `<a data-co="${c.id}" class="${c.id === S.co ? 'on' : ''}"><span class="cm-l">${coLogo(c.ref_prefix, 'lg-c')}</span><span>${esc(c.name)}</span>${c.id === S.co ? ico('check') : ''}</a>`).join('')}
@@ -336,7 +337,11 @@ function shell() {
   </div>`;
   const side = $('#side'), dbg = $('#dbg');
   const close = () => { side.classList.remove('open'); dbg.classList.remove('open'); };
-  $('#hamb').onclick = () => { side.classList.add('open'); dbg.classList.add('open'); };
+  const app = $('.app'); app.classList.toggle('mini', lsJ('ssy_side_mini', false));
+  $('#hamb').onclick = () => {
+    if (window.matchMedia('(max-width:820px)').matches) { side.classList.add('open'); dbg.classList.add('open'); return; }
+    const m = !app.classList.contains('mini'); app.classList.toggle('mini', m); lsS('ssy_side_mini', m); const mm = $('#main'); if (mm) setTimeout(() => renderCharts(mm), 220);
+  };
   dbg.onclick = close;
   side.onclick = (e) => {
     const fv = e.target.closest('[data-fav]');
@@ -382,7 +387,7 @@ function renderSide() {
   const isOn = (m) => m[2] === '#/' ? h === '#/' || h === '' || h.startsWith('#/?') : m[2] === '#/tedarikciler' ? h.startsWith('#/tedarikci') : h === m[2] || (m[2] === '#/kayitlar' && h.startsWith('#/kayitlar') && !/tur=(cr|talep|hepsi)/.test(h)) || (h.startsWith(m[2]) && m[2] !== '#/kayitlar' && !(m[2] === '#/raporlar' && h.startsWith('#/raporlar?r=kpi')));
   const badge = (m) => m[3] === 'mine' && mineN ? `<span class="n" title="Bugün / gecikmiş aksiyon ve bekleyen onay">${mineN}</span>` : m[3] === 'blocked' && blocked ? `<span class="n" title="Tıkalı kayıt">${blocked}</span>` : m[3] === 'ctr' && ctrN ? `<span class="n" title="30 gün içinde fesih / yenileme kararı gereken sözleşme">${ctrN}</span>` : '';
   const favs = lsJ('ssy_favs', []), closed = lsJ('ssy_side_closed', []);
-  const link = (m) => { const f = favs.includes(m[2]); return `<a href="${m[2]}" class="${isOn(m) ? 'on' : ''}">${ico(m[0])}<span class="sl">${m[1]}</span>${badge(m)}<span class="fav ${f ? 'is' : ''}" data-fav="${m[2]}" role="button" title="${f ? 'Favorilerden çıkar' : 'Favorilere ekle'}">${ico('star')}</span></a>`; };
+  const link = (m) => { const f = favs.includes(m[2]); return `<a href="${m[2]}" class="${isOn(m) ? 'on' : ''}${m[4] === 'sub' ? ' sdsub' : ''}" title="${m[1]}">${ico(m[0])}<span class="sl">${m[1]}</span>${badge(m)}<span class="fav ${f ? 'is' : ''}" data-fav="${m[2]}" role="button" title="${f ? 'Favorilerden çıkar' : 'Favorilere ekle'}">${ico('star')}</span></a>`; };
   const groups = []; let g = null;
   vis.forEach((m) => { if (m[0] === 'grp') { g = { name: m[1], items: [] }; groups.push(g); } else g.items.push(m); });
   const favItems = favs.map((f) => vis.find((m) => m[2] === f)).filter(Boolean);
@@ -418,6 +423,7 @@ async function route() {
     else if (path === '/cihazlar') await viewAssets(main, q);
     else if (path === '/katalog') await viewCatalog(main);
     else if (path === '/zaman-plani') await viewPlan(main, q);
+    else if (path === '/wbs') await viewWbsAll(main, q);
     else if (path === '/masraf-merkezleri') await viewCC(main);
     else if (path === '/maliyetler') await viewCosts(main, q);
     else if (path === '/butce') await viewBudget(main);
@@ -1262,7 +1268,7 @@ async function viewDetail(main, no) {
     $('#wrn', box) && ($('#wrn', box).onclick = () => riskForm({ work_item_id: w.id }, rl));
   })();
   if (w.item_type === 'proje') teamCard($('#teamc'), w, edit).catch((e) => console.error(e));
-  if ($('#wbsc')) wbsCard($('#wbsc'), w, edit, async () => { const y = window.scrollY; await viewDetail(main, no); const back = () => window.scrollTo(0, y); back(); setTimeout(back, 350); setTimeout(back, 900); }).catch((e) => console.error(e));
+  if ($('#wbsc')) { const box = $('#wbsc'); const soft = async () => { const y = window.scrollY; const w2 = await wbsFresh(w); box.style.minHeight = box.offsetHeight + 'px'; await wbsCard(box, w2, edit, soft); box.style.minHeight = ''; window.scrollTo(0, y); }; wbsCard(box, w, edit, soft).catch((e) => console.error(e)); }
   if ($('#costc')) costCard($('#costc'), w, edit).catch((e) => { console.error(e); if ($('#costc')) $('#costc').innerHTML = '<div class="muted">Maliyet bilgisi yüklenemedi.</div>'; });
 
   // aksiyonlar
@@ -1271,9 +1277,20 @@ async function viewDetail(main, no) {
   // tarihçe
   const events = buildHistory(w, notesR.data || [], auditR.data || [], wDocs || []);
   if ($('#docc')) docCard($('#docc'), w, wDocs, () => viewDetail(main, no));
-  const drawTl = (k) => { const ev = events.filter((e) => k === 'all' || e.kind === k); $('#tl').innerHTML = ev.length ? ev.map((e) => `<div class="tli"><span class="dot ${e.cls}">${ico(e.icon)}</span><div class="c"><b>${esc(e.who)}</b><small>${fDT(e.at)} · ${esc(e.label)}</small>${e.html}</div></div>`).join('') : '<div class="empty">Kayıt yok.</div>'; bindDocRows($('#tl'), wDocs || [], () => viewDetail(main, no)); };
+  // Tarihçe uzun olabilir: önce 15 kayıt, "Daha fazla göster" ile 20'şer açılır
+  let tlN = 15;
+  const drawTl = (k) => {
+    const ev = events.filter((e) => k === 'all' || e.kind === k), sh = ev.slice(0, tlN), more = ev.length - sh.length;
+    $('#tl').innerHTML = ev.length ? sh.map((e) => `<div class="tli"><span class="dot ${e.cls}">${ico(e.icon)}</span><div class="c"><b>${esc(e.who)}</b><small>${fDT(e.at)} · ${esc(e.label)}</small>${e.html}</div></div>`).join('')
+      + (more > 0 ? `<div class="tl-more"><button type="button" class="btn o sm" id="tlMore">${ico('down')}Daha fazla göster (${more} kayıt daha)</button>${more > 20 ? `<button type="button" class="btn sm ghost" id="tlAll">Tümünü göster</button>` : ''}</div>`
+        : ev.length > 15 ? `<div class="tl-more"><button type="button" class="btn sm ghost" id="tlLess">Daha az göster</button></div>` : '') : '<div class="empty">Kayıt yok.</div>';
+    bindDocRows($('#tl'), wDocs || [], () => viewDetail(main, no));
+    $('#tlMore') && ($('#tlMore').onclick = () => { tlN += 20; drawTl(k); });
+    $('#tlAll') && ($('#tlAll').onclick = () => { tlN = ev.length; drawTl(k); });
+    $('#tlLess') && ($('#tlLess').onclick = () => { tlN = 15; drawTl(k); $('#tl').closest('.card')?.scrollIntoView({ block: 'start' }); });
+  };
   drawTl('all');
-  $$('#htabs a').forEach((a) => (a.onclick = () => { $$('#htabs a').forEach((x) => x.classList.toggle('on', x === a)); drawTl(a.dataset.k); }));
+  $$('#htabs a').forEach((a) => (a.onclick = () => { $$('#htabs a').forEach((x) => x.classList.toggle('on', x === a)); tlN = 15; drawTl(a.dataset.k); }));
 
   const lines = cr ? bindCr($('#df'), crLines, dis) : null;
   bindParentInfo($('#df'), w);
@@ -2583,7 +2600,7 @@ async function viewPlan(main, q) {
       const k = kind(w), open = !endOf(w), a = startOf(w), b = open ? e : new Date(+endOf(w) + 864e5);
       const l = clamp(pos(a)), r = clamp(pos(b)), off = b <= s ? 'left' : a >= e ? 'right' : '';
       const sLbl = fD(w.start_date || w.created_at) + (w.start_date ? '' : ' (kayıt tarihi)');
-      const all = S.actions.filter((x) => x.work_item_id === w.id), pct = !open && k !== 'done' && k !== 'plan' && all.length ? Math.round((all.filter((x) => x.status !== 'acik').length / all.length) * 100) : null;
+      const all = S.actions.filter((x) => x.work_item_id === w.id), pct = w.progress_pct != null && k !== 'done' ? Math.round(Number(w.progress_pct)) : !open && k !== 'done' && k !== 'plan' && all.length ? Math.round((all.filter((x) => x.status !== 'acik').length / all.length) * 100) : null;
       const tip = `${rc(w)} · ${w.title}\n${open ? `Başlangıç ${sLbl} · bitiş tarihi girilmemiş` : `${w.status === 'planlama' && w.est_start_date ? '~' + fD(w.est_start_date) : fD(w.start_date || w.created_at)} → ${dueT(w)}`}\nSorumlu: ${pname(w.owner_id)} · ${STATUS[w.status]}${w.is_blocked ? ' · Tıkalı' : ''}${pct != null ? `\nAksiyonların %${pct}'i kapandı (${all.filter((x) => x.status !== 'acik').length}/${all.length})` : ''}`;
       const acts = P.acts ? all.filter((x) => (P.done || x.status === 'acik') && x.due_date && (!P.kisi || x.assignee_id === P.kisi || w.owner_id === P.kisi)) : [];
       const dia = acts.map((x) => { const d = dt(x.due_date); if (d < s || d >= e) return ''; return `<i class="gdia ${x.status !== 'acik' ? 'done' : actLate(x) ? 'late' : ''}" style="left:${pos(d) + 50 / ((e - s) / 864e5)}%" title="${esc(`${x.ref_code || 'AKS'} · ${x.title}\nSon tarih: ${fD(x.due_date)} · ${pname(x.assignee_id)}`)}"></i>`; }).join('');
@@ -3476,6 +3493,34 @@ const wkFn = async (body) => {
   return data;
 };
 const ragPill = (k, auto) => `<span class="kst ${RAGS[k][1]}" title="${esc(RAGS[k][2])}">${RAGS[k][0]}${auto ? ' · otomatik' : ''}</span>`;
+// Haftalık rapora WBS özeti: bu hafta biten, önümüzdeki hafta başlayacak, geciken görevler ve sıradaki kilometre taşı
+async function wkWbs(R) {
+  const ps = R.projects || []; if (!ps.length) return;
+  const { data } = await rawFrom('wbs_items').select('id,work_item_id,parent_id,title,start_date,end_date,progress,is_milestone,actual_end').in('work_item_id', ps.map((p) => p.id));
+  if (!data?.length) return;
+  const par = new Set(data.map((r) => r.parent_id).filter(Boolean)), t0 = isoToday();
+  const ws = R.week_start, we = R.week_end, ns = addD(we, 1), ne = addD(we, 7);
+  ps.forEach((p) => {
+    const L = data.filter((r) => r.work_item_id === p.id && !par.has(r.id)); if (!L.length) return;
+    const it = itemById(p.id), done = (r) => Number(r.progress) >= 100;
+    const ms = L.filter((r) => r.is_milestone && !done(r)).sort((a, b) => (a.end_date < b.end_date ? -1 : 1))[0];
+    p.wbs = { n: L.length, pct: it?.progress_pct != null ? Math.round(Number(it.progress_pct)) : null,
+      doneW: L.filter((r) => done(r) && r.actual_end >= ws && r.actual_end <= we),
+      nextW: L.filter((r) => !done(r) && r.start_date >= ns && r.start_date <= ne),
+      late: L.filter((r) => !done(r) && r.end_date < t0), ms };
+    if (p.wbs.pct != null && !(p.manual || {}).progress) p.progress = p.wbs.pct;
+  });
+}
+const wkWbsH = (p) => {
+  const x = p.wbs; if (!x) return '';
+  const ls = (a) => a.slice(0, 3).map((r) => esc(r.title)).join(' · ') + (a.length > 3 ? ` <span class="muted">+${a.length - 3}</span>` : '');
+  return `<div class="wk-wbs"><span class="wk-lbl">WBS${x.pct != null ? ` · %${x.pct}` : ''}<em>sistemden</em></span><div>
+    ${x.doneW.length ? `<div><b>Bu hafta biten ${x.doneW.length}:</b> ${ls(x.doneW)}</div>` : ''}
+    ${x.nextW.length ? `<div><b>Önümüzdeki hafta başlayacak ${x.nextW.length}:</b> ${ls(x.nextW)}</div>` : ''}
+    ${x.late.length ? `<div class="late"><b>Geciken ${x.late.length} görev:</b> ${ls(x.late)}</div>` : ''}
+    ${x.ms ? `<div>◆ <b>Sıradaki kilometre taşı:</b> ${esc(x.ms.title)} <span class="wk-d">${fD(x.ms.end_date)}</span></div>` : ''}
+    ${!x.doneW.length && !x.nextW.length && !x.late.length && !x.ms ? '<div class="muted">Bu hafta WBS hareketi yok.</div>' : ''}</div></div>`;
+};
 function wkCard(p, ws) {
   const k = wkRag(p), m = p.manual || {}, n = p.n || {}, prog = m.progress ?? p.progress, done = p.status === 'tamamlandi';
   const worse = p.prev_rag && p.prev_rag !== k ? RAG_ORD[k] < RAG_ORD[p.prev_rag] : null;
@@ -3499,6 +3544,7 @@ function wkCard(p, ws) {
     ${!done && p.reasons?.length ? `<div class="wk-rs">${p.reasons.map((x) => `<span>${ico('warn')}${esc(x)}</span>`).join('')}</div>` : ''}
     ${m.summary ? `<p class="wk-sum">${esc(m.summary)}</p>` : ''}
     ${body ? `<div class="wk-body">${body}</div>` : `<div class="wk-empty">Bu hafta için not yok${wkCan(p) && !done ? ' · durumu güncelleyerek kısa bir özet ekleyin' : ''}.</div>`}
+    ${wkWbsH(p)}
     ${money}
     <div class="wk-ft"><div class="wk-sts">${stat(n.acts_open || 0, 'açık aksiyon')}${stat(n.acts_late || 0, 'geciken', n.acts_late)}${stat(n.acts_closed_week || 0, 'kapanan')}${n.acts_wait ? stat(n.acts_wait, 'onayda') : ''}${stat(n.risks_open || 0, 'risk', n.risks_crit)}</div>
       ${wkCan(p) ? `<button class="btn sm ${m.rag ? 'o' : ''} noprint" data-wku="${p.id}">${ico('edit')}${m.rag ? 'Düzenle' : 'Güncelle'}</button>` : ''}</div>
@@ -3603,7 +3649,7 @@ async function viewWeekly(main, q) {
   const F = { ws: wkMon(q.get('w') ? q.get('w') + 'T12:00:00' : new Date()), rag: '', mine: !!st.mine };
   const thisW = wkMon(new Date());
   let R;
-  const load = async () => { const { data, error } = await sb.rpc('weekly_report', { p_week: F.ws, p_company: S.co }); if (error) throw error; R = data; };
+  const load = async () => { const { data, error } = await sb.rpc('weekly_report', { p_week: F.ws, p_company: S.co }); if (error) throw error; R = data; await wkWbs(R).catch(() => {}); };
   const draw = () => {
     sessionStorage.setItem('ssy_wk', JSON.stringify({ mine: F.mine }));
     const ps = R.projects || [], open = ps.filter((p) => p.status !== 'tamamlandi');
@@ -6543,6 +6589,46 @@ function wbsTree(rows) {
   return out;
 }
 
+// Tüm WBS'ler: proje bazında özet liste + seçilen projenin WBS kartı
+async function viewWbsAll(main, q) {
+  await loadItems();
+  const { data, error } = await rawFrom('wbs_items').select('id,work_item_id,parent_id,start_date,end_date,progress,is_milestone,title,base_end');
+  if (error) { main.innerHTML = `<div class="card empty">${esc(trErr(error))}</div>`; return; }
+  const t0 = isoToday(), par = new Set((data || []).map((r) => r.parent_id).filter(Boolean));
+  const P = {};
+  (data || []).forEach((r) => { (P[r.work_item_id] ||= []).push(r); });
+  const list = Object.keys(P).map((id) => itemById(id)).filter(Boolean).map((w) => {
+    const R = P[w.id], L = R.filter((r) => !par.has(r.id)), dn = (r) => Number(r.progress) >= 100;
+    const s = R.map((r) => r.start_date).sort()[0], e = R.map((r) => r.end_date).sort().pop(), be = R.filter((r) => r.base_end).map((r) => r.base_end).sort().pop();
+    const ms = L.filter((r) => r.is_milestone && !dn(r)).sort((a, b) => (a.end_date < b.end_date ? -1 : 1))[0];
+    return { w, n: L.length, done: L.filter(dn).length, late: L.filter((r) => !dn(r) && r.end_date < t0).length, act: L.filter((r) => !dn(r) && r.start_date <= t0 && r.end_date >= t0).length,
+      s, e, slip: be && e > be ? Math.round((dt(e) - dt(be)) / 864e5) : 0, ms, pct: w.progress_pct != null ? Math.round(Number(w.progress_pct)) : Math.round(L.filter(dn).length / (L.length || 1) * 100) };
+  }).sort((a, b) => (a.w.status === 'tamamlandi') - (b.w.status === 'tamamlandi') || b.late - a.late || String(rc(a.w)).localeCompare(String(rc(b.w))));
+  const sel = q.get('p') && list.find((x) => String(x.w.item_no) === q.get('p'));
+  const opt = list.map((x) => `<option value="${x.w.item_no}" ${sel && sel === x ? 'selected' : ''}>${esc(rc(x.w))} · ${esc(x.w.title)}</option>`).join('');
+  const T = list.reduce((a, x) => { a.n += x.n; a.late += x.late; a.act += x.act; return a; }, { n: 0, late: 0, act: 0 });
+  main.innerHTML = `<div class="ph"><div><h1>WBS Planları</h1><p>Tüm projelerin iş kırılım planları. Bir proje seçin; WBS’i burada görüntüleyip düzenleyebilirsiniz.</p></div></div>
+    <div class="filters wbsf"><select id="wbP" aria-label="Proje"><option value="">Tüm projeler (${list.length})</option>${opt}</select>
+      ${sel ? `<a class="btn o" href="#/kayit/${sel.w.item_no}">${ico('right')}Proje sayfasına git</a><a class="btn o" href="#/wbs">${ico('list')}Tüm listeye dön</a>` : ''}</div>
+    ${sel ? '<div class="card wbc" id="wbsc"><div class="ch">' + ico('list') + 'WBS</div><div class="muted">Yükleniyor…</div></div>' : !list.length ? '<div class="card empty">Henüz WBS’i olan proje yok. Proje sayfasındaki “WBS” kartından plan oluşturabilir ya da Excel yükleyebilirsiniz.</div>' : `
+    <div class="kpis">${kpiH('', 'b', 'list', 'WBS’li proje', list.length, `<small>${T.n} görev</small>`)}${kpiH('', 'g', 'clock', 'Şu an süren görev', T.act, '<small>bugün tarih aralığında</small>')}${kpiH('', T.late ? 'r' : 'g', 'warn', 'Geciken görev', T.late, `<small>${list.filter((x) => x.late).length} projede</small>`)}</div>
+    <div class="card tw"><table class="tbl wbl"><thead><tr><th>Proje</th><th>Sorumlu</th><th>Durum</th><th class="r">Görev</th><th style="width:150px">İlerleme</th><th>Başlangıç</th><th>Bitiş</th><th class="r">Geciken</th><th>Sıradaki kilometre taşı</th></tr></thead><tbody>
+    ${list.map((x) => `<tr data-p="${x.w.item_no}" class="clk"><td><span class="code">${esc(rc(x.w))}</span> ${esc(x.w.title)}</td><td>${esc(pname(x.w.owner_id))}</td><td>${tagS(x.w.status)}</td><td class="r">${x.done}/${x.n}</td>
+      <td><div class="wk-pg"><div class="wk-bar"><u style="width:${Math.max(2, x.pct)}%"></u></div><b>%${x.pct}</b></div></td><td>${fD(x.s)}</td><td>${fD(x.e)}${x.slip ? ` <span class="late" title="İlk plana göre kayma">+${x.slip} g</span>` : ''}</td>
+      <td class="r">${x.late ? `<span class="late"><b>${x.late}</b></span>` : '<span class="muted">0</span>'}</td><td>${x.ms ? `◆ ${esc(x.ms.title)} <span class="muted">${fD(x.ms.end_date)}</span>` : '<span class="muted">—</span>'}</td></tr>`).join('')}
+    </tbody></table></div>`}`;
+  $('#wbP').onchange = (e) => { location.hash = '#/wbs' + (e.target.value ? '?p=' + e.target.value : ''); };
+  $$('tr[data-p]', main).forEach((r) => (r.onclick = () => { location.hash = '#/wbs?p=' + r.dataset.p; }));
+  if (sel) { const box = $('#wbsc'); let cur = sel.w; const soft = async () => { const y = window.scrollY; cur = await wbsFresh(cur); await wbsCard(box, cur, canEdit(cur), soft); window.scrollTo(0, y); }; wbsCard(box, cur, canEdit(cur), soft).catch((e) => console.error(e)); }
+}
+// WBS değişince projenin hesaplanan alanlarını (tarih, % tamamlanma) tazele; liste önbelleğini de güncelle
+async function wbsFresh(w) {
+  const { data } = await rawFrom('work_items').select('*').eq('id', w.id).maybeSingle();
+  if (!data) return w;
+  const n = { ...w, ...data }, i = (S.items || []).findIndex((x) => x.id === w.id); if (i >= 0) S.items[i] = { ...S.items[i], ...data };
+  const pc = $('#main .det [data-wpct]'); if (pc && data.progress_pct != null) pc.textContent = '%' + Math.round(Number(data.progress_pct));
+  return n;
+}
 async function wbsCard(box, w, edit, reload) {
   const [{ data: rows, error }, { data: hist }, { data: deps0 }] = await Promise.all([
     rawFrom('wbs_items').select('*').eq('work_item_id', w.id),
@@ -6640,7 +6726,7 @@ async function wbsCard(box, w, edit, reload) {
     <div class="wb-g"><div class="wb-L"><div class="wb-hd"><span>WBS</span><span>Görev</span><span>Öncül</span><span>Sorumlu</span><span class="c">Gün</span><span>İlerleme</span><span>Başl.</span><span>Bitiş</span></div>${L}</div>
     <div class="wb-R" id="wbR"><div style="position:relative;width:${Wd}px;min-height:100%"><div class="wb-hd">${hd}</div>${cols}${wbsArrows(vis, deps, X, DW, cfl)}${today0 >= isoD(S0) ? `<i class="wb-td" style="left:${X(today0) + (U.z === 'gun' ? DW / 2 : 0)}px"></i>` : ''}${R}</div></div></div>`;
   // bugüne kaydır
-  const rr = $('#wbR', box); if (rr) { const fx = today0 < s0 ? X(today0) - rr.clientWidth * 0.08 : today0 > e0 ? X(e0) - rr.clientWidth * 0.7 : X(today0) - rr.clientWidth * 0.35; rr.scrollLeft = Math.max(0, fx); }
+  const rr = $('#wbR', box); if (rr) { const fx = today0 < s0 ? X(today0) - rr.clientWidth * 0.08 : today0 > e0 ? X(e0) - rr.clientWidth * 0.7 : X(today0) - rr.clientWidth * 0.35; rr.scrollLeft = U.sl != null && U.slz === U.z ? U.sl : Math.max(0, fx); rr.addEventListener('scroll', () => { U.sl = rr.scrollLeft; U.slz = U.z; }, { passive: true }); }
   const re = () => wbsCard(box, w, edit, reload);
   $$('[data-tg]', box).forEach((a) => (a.onclick = (e) => { e.stopPropagation(); const id = a.dataset.tg; U.closed.has(id) ? U.closed.delete(id) : U.closed.add(id); re(); }));
   $$('#wbZ a', box).forEach((a) => (a.onclick = () => { U.z = a.dataset.z; re(); }));

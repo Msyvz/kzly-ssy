@@ -1126,7 +1126,7 @@ async function viewDetail(main, no) {
   await loadItems();
   if (!w) { main.innerHTML = `<div class="card empty">${code(no)} bulunamadı veya görme yetkiniz yok.</div>`; return; }
   await loadAllItems();
-  const [crR, prR, notesR, auditR, wProds, wAssets, wDocs] = await Promise.all([
+  const [crR, prR, notesR, auditR, wProds, wAssets, wDocs, nWbs] = await Promise.all([
     w.item_type === 'cr' ? sb.from('change_requests').select('*').eq('work_item_id', w.id).maybeSingle() : { data: null },
     w.item_type === 'talep' ? sb.from('procurement_requests').select('*').eq('work_item_id', w.id).maybeSingle() : { data: null },
     sb.from('work_notes').select('*').eq('work_item_id', w.id).order('created_at', { ascending: false }),
@@ -1134,6 +1134,7 @@ async function viewDetail(main, no) {
     loadProducts((q) => q.eq('work_item_id', w.id)).catch(() => []),
     rawFrom('assets').select('*').or(`work_item_id.eq.${w.id},cost_work_item_id.eq.${w.id}`).order('created_at', { ascending: false }).then((r) => r.data || [], () => []),
     loadDocs((q) => q.eq('work_item_id', w.id)).catch(() => null),
+    w.item_type === 'proje' ? rawFrom('wbs_items').select('id', { count: 'exact', head: true }).eq('work_item_id', w.id).then((r) => r.count || 0, () => 0) : 0,
   ]);
   const cr = crR.data, pr = prR.data;
   const crLines = cr ? (await sb.from('request_lines').select('*').eq('work_item_id', w.id).order('sort_order')).data || [] : [];
@@ -1180,10 +1181,11 @@ async function viewDetail(main, no) {
           ${fSel('owner_id', 'Sorumlu', mgr ? activeProfiles() : { [w.owner_id]: pname(w.owner_id) }, w.owner_id, { dis: !mgr })}
           <div class="fld"><label>Atananlar</label><div class="asg" id="asg">${asg.map((a) => `<span class="p"><span class="av s">${esc(initials(pname(a.user_id)))}</span>${esc(pname(a.user_id))}${mgr ? `<button type="button" data-del="${a.id}" title="Çıkar">×</button>` : ''}</span>`).join('') || '<span class="muted">—</span>'}
             ${mgr ? `<select id="addasg" style="width:auto;padding:4px 8px"><option value="">+ Kişi ekle</option>${S.profiles.filter((p) => p.is_active && !asg.some((a) => a.user_id === p.id)).map((p) => `<option value="${p.id}">${esc(p.full_name || p.email)}</option>`).join('')}<option value="__new">＋ Yeni kişi tanımla…</option></select>` : ''}</div></div>
-          ${fIn('start_date', 'Başlangıç Tarihi', w.start_date, { type: 'date', dis })}
-          ${fIn('due_date', 'Bitiş Tarihi', w.due_date, { type: 'date', dis })}
-          ${fIn('est_start_date', 'Tahmini Başlangıç (planlama)', w.est_start_date, { type: 'date', dis })}
-          ${fIn('est_due_date', 'Tahmini Bitiş (planlama)', w.est_due_date, { type: 'date', dis })}
+          ${fIn('start_date', 'Başlangıç Tarihi', w.start_date, { type: 'date', dis: dis || !!nWbs })}
+          ${fIn('due_date', 'Bitiş Tarihi', w.due_date, { type: 'date', dis: dis || !!nWbs })}
+          ${fIn('est_start_date', 'Tahmini Başlangıç (planlama)', w.est_start_date, { type: 'date', dis: dis || !!nWbs })}
+          ${fIn('est_due_date', 'Tahmini Bitiş (planlama)', w.est_due_date, { type: 'date', dis: dis || !!nWbs })}
+          ${nWbs ? `<div class="full muted" style="font-size:12px;margin-top:-4px">${ico('list')} Tarihler WBS'ten hesaplanıyor (${nWbs} satır) · değiştirmek için aşağıdaki WBS'i düzenleyin${w.progress_pct != null ? ` · tamamlanma <b>%${Math.round(w.progress_pct)}</b>` : ''}</div>` : ''}
           ${fIn('estimated_hours', 'Tahmini Süre (saat)', w.estimated_hours, { type: 'number', step: '0.01', dis })}
           ${fIn('actual_hours', 'Gerçekleşen Süre (saat)', w.actual_hours, { type: 'number', step: '0.01', dis })}
           ${fIn('next_action', 'Sıradaki Adım (kısa not)', w.next_action, { dis })}
@@ -1226,6 +1228,7 @@ async function viewDetail(main, no) {
     </div>
     </div>
   </div>
+      ${w.item_type === 'proje' && (!isSirket() || nWbs) ? '<div class="card wbc" style="margin-top:14px" id="wbsc"></div>' : ''}
       ${wDocs ? '<div class="card" style="margin-top:14px" id="docc"></div>' : ''}
       ${!sir && (PLAN_TYPES.includes(w.item_type) || wProds.length || wAssets.length) ? `<div class="card" style="margin-top:14px" id="buys"><div class="ch">${ico('cart')}Satın Alınan Sistem / Ürünler<span class="sp"></span>${edit || isManager() ? `<button class="btn sm" id="wpn">${ico('plus')}Sistem / Ürün Ekle</button>` : ''}</div>
         ${productTable(wProds, { item: false, empty: 'Bu projeye bağlı sistem / ürün yok. Ör. “XX tedarikçisinden YY sistemi”: lisans, bakım ve danışmanlık bedelleriyle ekleyin.' })}
@@ -1258,6 +1261,7 @@ async function viewDetail(main, no) {
     $('#wrn', box) && ($('#wrn', box).onclick = () => riskForm({ work_item_id: w.id }, rl));
   })();
   if (w.item_type === 'proje') teamCard($('#teamc'), w, edit).catch((e) => console.error(e));
+  if ($('#wbsc')) wbsCard($('#wbsc'), w, edit, async () => { const y = window.scrollY; await viewDetail(main, no); const back = () => window.scrollTo(0, y); back(); setTimeout(back, 350); setTimeout(back, 900); }).catch((e) => console.error(e));
   if ($('#costc')) costCard($('#costc'), w, edit).catch((e) => { console.error(e); if ($('#costc')) $('#costc').innerHTML = '<div class="muted">Maliyet bilgisi yüklenemedi.</div>'; });
 
   // aksiyonlar
@@ -6522,3 +6526,263 @@ async function viewCoPick() {
 }
 sb.auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_OUT') { S.me = null; } });
 boot();
+
+// ---------------------------------------------------------------- WBS (İş Kırılım Yapısı)
+const WBS_UI = {}; // proje bazında görünüm tercihi (aç/kapa, ölçek)
+const addD = (iso, n) => { const d = dt(iso); d.setDate(d.getDate() + n); return isoD(d); };
+const dDiff = (a, b) => Math.round((dt(b) - dt(a)) / 864e5);
+const fDs = (v) => { const x = fD(v); return x && x.length === 10 ? x.slice(0, 5) : x; };
+
+function wbsTree(rows) {
+  const by = {}; rows.forEach((r) => ((by[r.parent_id || ''] ||= []).push(r)));
+  Object.values(by).forEach((l) => l.sort((a, b) => a.sort - b.sort || (a.created_at < b.created_at ? -1 : 1)));
+  const out = [];
+  const walk = (pid, pre, lvl) => (by[pid || ''] || []).forEach((r, i) => { const no = pre ? `${pre}.${i + 1}` : String(i + 1); out.push({ ...r, no, lvl, kids: (by[r.id] || []).length }); walk(r.id, no, lvl + 1); });
+  walk(null, '', 0);
+  return out;
+}
+
+async function wbsCard(box, w, edit, reload) {
+  const [{ data: rows, error }, { data: hist }] = await Promise.all([
+    rawFrom('wbs_items').select('*').eq('work_item_id', w.id),
+    rawFrom('wbs_history').select('*').eq('work_item_id', w.id).order('changed_at', { ascending: false }),
+  ]);
+  if (error) { box.innerHTML = `<div class="ch">${ico('list')}WBS</div><div class="muted">WBS yüklenemedi: ${esc(error.message)}</div>`; return; }
+  const U = (WBS_UI[w.id] ||= { closed: new Set(), z: 'gun' });
+  const tree = wbsTree(rows || []);
+  const H = {}; (hist || []).forEach((h) => (H[h.wbs_id] ||= []).push(h));
+  const leaves = tree.filter((r) => !r.kids), today0 = isoToday();
+  const late = (r) => Number(r.progress) < 100 && r.end_date < today0;
+  const done = leaves.filter((r) => Number(r.progress) >= 100).length, prog = leaves.filter((r) => Number(r.progress) > 0 && Number(r.progress) < 100).length;
+  const nLate = leaves.filter(late).length;
+  const pct = w.progress_pct != null ? Number(w.progress_pct) : 0;
+  const tops = tree.filter((r) => !r.parent_id);
+  const s0 = tops.length ? tops.map((r) => r.start_date).sort()[0] : null, e0 = tops.length ? tops.map((r) => r.end_date).sort().pop() : null;
+  const bEnd = rows.filter((r) => r.base_end).map((r) => r.base_end).sort().pop();
+  const ms = leaves.filter((r) => r.is_milestone).sort((a, b) => (a.end_date < b.end_date ? -1 : 1));
+  const nextMs = ms.find((r) => Number(r.progress) < 100) || ms[ms.length - 1];
+  const slip = bEnd && e0 ? dDiff(bEnd, e0) : 0;
+  const head = `<div class="ch">${ico('list')}WBS · İş Kırılım Yapısı ${tree.length ? `<span class="muted" style="font-weight:500;font-size:12px">${leaves.length} görev</span>` : ''}<span class="sp"></span>
+    ${edit ? `<button class="btn sm" id="wbAdd">${ico('plus')}Aşama</button>${tree.length ? `<button class="btn sm o" id="wbAddT">${ico('plus')}Görev</button>` : ''}<button class="btn sm o" id="wbImp">${ico('upload')}Excel'den Aktar</button>` : ''}
+    ${tree.length ? `<button class="btn sm o" id="wbExp">${ico('down')}Excel'e İndir</button>` : ''}</div>`;
+  if (!tree.length) {
+    box.innerHTML = head + `<div class="empty" style="padding:18px">Bu projede henüz WBS yok.${edit ? ' “Aşama” ile elle başlayabilir ya da hazır Excel planınızı “Excel’den Aktar” ile yükleyebilirsiniz. WBS girildiğinde projenin başlangıç/bitiş tarihleri ve tamamlanma oranı WBS’ten otomatik hesaplanır.' : ''}</div>`;
+    bindWbsHead(box, w, edit, tree, reload);
+    return;
+  }
+  const kp = `<div class="wb-kp">
+    <div class="wb-k"><small>Fiziksel İlerleme</small><b>%${Math.round(pct)}</b><div class="wb-pb"><i style="width:${pct}%"></i></div><span>Görev süresine göre ağırlıklı</span></div>
+    <div class="wb-k"><small>Görevler</small><b>${leaves.length}</b><div class="wb-s3"><i style="width:${(done / leaves.length) * 100}%;background:var(--green)"></i><i style="width:${(prog / leaves.length) * 100}%;background:var(--wb-on)"></i></div><span>${done} bitti · ${prog} devam · ${leaves.length - done - prog} başlamadı</span></div>
+    <div class="wb-k ${nLate ? 'bad' : ''}"><small>Geciken Görev</small><b>${nLate}</b><span>Bitişi geçmiş, %100 olmayan</span></div>
+    <div class="wb-k"><small>Kilometre Taşı</small><b class="sm">${nextMs ? '◆ ' + esc(nextMs.title) : '—'}</b><span>${nextMs ? 'Plan: ' + fD(nextMs.end_date) + (Number(nextMs.progress) >= 100 ? ' · tamamlandı' : '') : 'Görevde “kilometre taşı” işaretleyin'}</span></div>
+    <div class="wb-k wide"><small>Plan (WBS'ten) ${w.status === 'planlama' ? '· tahmini' : ''}</small><b class="sm">${fD(s0)} → ${fD(e0)}</b><span>${bEnd ? `İlk plan bitiş ${fD(bEnd)}${slip ? ` · <em class="${slip > 0 ? 'late' : 'ok'}">${slip > 0 ? '+' : ''}${slip} gün</em>` : ' · kayma yok'}` : w.status === 'planlama' ? 'İlk plan, proje “Devam Ediyor”a alınınca dondurulur' : ''}${nLate && e0 < today0 ? ` · <em class="late">bitiş ${dDiff(e0, today0)} gün geçti</em>` : ''}</span></div>
+  </div>`;
+  // zaman ekseni
+  const DW = { gun: 24, hafta: 9, ay: 3.2 }[U.z];
+  const mn = [s0, ...rows.map((r) => r.base_start).filter(Boolean)].sort()[0], mx = [e0, today0, ...rows.map((r) => r.base_end).filter(Boolean)].sort().pop();
+  let S0 = dt(addD(mn, -2)); S0.setDate(S0.getDate() - ((S0.getDay() + 6) % 7)); // pazartesiye hizala
+  if (U.z === 'ay') S0 = new Date(S0.getFullYear(), S0.getMonth(), 1);
+  const nd = Math.max(dDiff(isoD(S0), mx) + 8, 14), X = (iso) => dDiff(isoD(S0), iso) * DW, Wd = nd * DW;
+  let hd = '', cols = '';
+  for (let i = 0; i < nd; i++) {
+    const d = new Date(+S0 + i * 864e5), iso = isoD(d), we = d.getDay() === 0 || d.getDay() === 6, mon = d.getDay() === 1, m1 = d.getDate() === 1;
+    if (U.z === 'gun') {
+      if (mon) hd += `<b class="wb-wk" style="left:${i * DW}px">${d.getDate()} ${d.toLocaleDateString('tr-TR', { month: 'short' })}</b>`;
+      hd += `<i class="wb-dy ${we ? 'we' : ''} ${iso === today0 ? 'td' : ''}" style="left:${i * DW}px;width:${DW}px">${d.getDate()}</i>`;
+      cols += `<i class="wb-col ${we ? 'we' : ''} ${mon ? 'wkb' : ''}" style="left:${i * DW}px;width:${DW}px"></i>`;
+    } else if (U.z === 'hafta') {
+      if (m1 || i === 0) hd += `<b class="wb-wk" style="left:${i * DW}px">${d.toLocaleDateString('tr-TR', { month: 'long', year: 'numeric' })}</b>`;
+      if (mon) { hd += `<i class="wb-dy" style="left:${i * DW}px;width:${7 * DW}px">${d.getDate()}</i>`; cols += `<i class="wb-col wkb" style="left:${i * DW}px;width:${7 * DW}px"></i>`; }
+    } else if (m1 || i === 0) {
+      const dm = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate() - d.getDate() + 1;
+      if (d.getMonth() === 0 || i === 0) hd += `<b class="wb-wk" style="left:${i * DW}px">${d.getFullYear()}</b>`;
+      hd += `<i class="wb-dy" style="left:${i * DW}px;width:${dm * DW}px">${d.toLocaleDateString('tr-TR', { month: 'short' })}</i>`;
+      cols += `<i class="wb-col wkb ${d.getMonth() % 2 ? 'we' : ''}" style="left:${i * DW}px;width:${dm * DW}px"></i>`;
+    }
+  }
+  // satırlar (kapalı üst satırların altı gizli)
+  const hidden = new Set(); tree.forEach((r) => { if (r.parent_id && (hidden.has(r.parent_id) || U.closed.has(r.parent_id))) hidden.add(r.id); });
+  const vis = tree.filter((r) => !hidden.has(r.id));
+  const prc = (v) => `<span class="wb-pr"><span class="m"><i class="${v >= 100 ? 'f' : ''}" style="width:${v}%"></i></span><span>%${Math.round(v)}</span></span>`;
+  const L = vis.map((r) => {
+    const p = Number(r.progress), lt = late(r), hh = H[r.id] || [];
+    const who = r.owner_id ? pname(r.owner_id) : r.owner_text || '';
+    const htip = hh.length ? '\nTarih geçmişi:\n' + hh.map((h) => `• ${fD(h.changed_at)} ${pname(h.changed_by)}: ${h.old_start !== h.new_start ? `başl. ${fD(h.old_start)}→${fD(h.new_start)} ` : ''}${h.old_end !== h.new_end ? `bitiş ${fD(h.old_end)}→${fD(h.new_end)} (${dDiff(h.old_end, h.new_end) > 0 ? '+' : ''}${dDiff(h.old_end, h.new_end)} gün)` : ''}${h.reason ? ` · “${h.reason}”` : ''}`).join('\n') : '';
+    return `<div class="wb-r ${r.kids ? 'wph' : ''} l${r.lvl}" data-id="${r.id}" title="${esc(`${r.no} · ${r.title}${who ? '\nSorumlu: ' + who : ''}\n${fD(r.start_date)} → ${fD(r.end_date)} · %${Math.round(p)}${r.base_end && (r.base_end !== r.end_date || r.base_start !== r.start_date) ? `\nİlk plan: ${fD(r.base_start)} → ${fD(r.base_end)}` : ''}${r.note ? '\nNot: ' + r.note : ''}${htip}`)}">
+      <span class="no">${r.no}</span><span class="t">${r.kids ? `<a class="car" data-tg="${r.id}">${U.closed.has(r.id) ? '▸' : '▾'}</a>` : ''}${r.is_milestone ? '<i class="wb-ms">◆</i>' : ''}<span class="tt">${esc(r.title)}</span>${r.kids && U.closed.has(r.id) ? `<em class="wb-more">${tree.filter((x) => x.parent_id === r.id).length} alt satır</em>` : ''}${hh.length ? `<em class="wb-rev">↻ ${hh.length}</em>` : ''}</span>
+      <span class="who">${who ? `<i class="gav">${esc(initials(who))}</i>${esc(who)}` : ''}</span><span class="d c">${dDiff(r.start_date, r.end_date)}</span>${prc(p)}<span class="d">${fDs(r.start_date)}</span><span class="d ${lt ? 'late' : ''}">${fDs(r.end_date)}</span></div>`;
+  }).join('');
+  const R = vis.map((r) => {
+    const p = Number(r.progress), lt = late(r), l = X(r.start_date), wd = Math.max(dDiff(r.start_date, r.end_date), 0.5) * DW;
+    let b = '';
+    if (r.kids) b = `<div class="wb-sm" style="left:${l}px;width:${wd}px"><div class="ln"><i style="width:${p}%"></i></div></div>`;
+    else if (r.is_milestone) b = `<i class="wb-dia ${p >= 100 ? 'ok' : lt ? 'late' : ''}" style="left:${X(r.end_date)}px"></i>`;
+    else b = `<div class="wb-b ${p >= 100 ? 'done' : lt ? 'late' : ''}" style="left:${l}px;width:${wd}px"><i style="width:${p}%"></i></div>`;
+    if (r.base_end && (r.base_end !== r.end_date || r.base_start !== r.start_date)) b += `<i class="wb-gh" style="left:${X(r.base_start)}px;width:${Math.max(dDiff(r.base_start, r.base_end), 0.5) * DW}px" title="İlk plan ${fD(r.base_start)} → ${fD(r.base_end)}"></i>`;
+    return `<div class="wb-tr ${r.kids ? 'wph' : ''}" data-id="${r.id}">${b}</div>`;
+  }).join('');
+  box.innerHTML = head + kp + `<div class="wb-bar"><span class="seg" id="wbZ">${[['gun', 'Gün'], ['hafta', 'Hafta'], ['ay', 'Ay']].map(([k, l]) => `<a data-z="${k}" class="${U.z === k ? 'on' : ''}">${l}</a>`).join('')}</span><span class="seg"><a id="wbOpen">Tümünü Aç</a><a id="wbClose">Kapat</a></span><span class="sp"></span>
+    <span class="wb-lg"><span><i class="wb-b" style="position:static;display:inline-block;width:16px;height:8px"></i>Görev (dolu kısım = ilerleme)</span><span><i class="wb-b late" style="position:static;display:inline-block;width:16px;height:8px"></i>Gecikmiş</span><span><i style="display:inline-block;width:16px;height:3px;background:#9AA2B4;vertical-align:2px"></i>İlk plan</span><span>◆ Kilometre taşı</span></span></div>
+    <div class="wb-g"><div class="wb-L"><div class="wb-hd"><span>WBS</span><span>Görev</span><span>Sorumlu</span><span class="c">Gün</span><span>İlerleme</span><span>Başl.</span><span>Bitiş</span></div>${L}</div>
+    <div class="wb-R" id="wbR"><div style="position:relative;width:${Wd}px;min-height:100%"><div class="wb-hd">${hd}</div>${cols}${today0 >= isoD(S0) ? `<i class="wb-td" style="left:${X(today0) + (U.z === 'gun' ? DW / 2 : 0)}px"></i>` : ''}${R}</div></div></div>`;
+  // bugüne kaydır
+  const rr = $('#wbR', box); if (rr) rr.scrollLeft = today0 > e0 || today0 < s0 ? 0 : Math.max(0, X(today0) - rr.clientWidth * 0.35);
+  const re = () => wbsCard(box, w, edit, reload);
+  $$('[data-tg]', box).forEach((a) => (a.onclick = (e) => { e.stopPropagation(); const id = a.dataset.tg; U.closed.has(id) ? U.closed.delete(id) : U.closed.add(id); re(); }));
+  $$('#wbZ a', box).forEach((a) => (a.onclick = () => { U.z = a.dataset.z; re(); }));
+  $('#wbOpen', box).onclick = () => { U.closed.clear(); re(); };
+  $('#wbClose', box).onclick = () => { tree.filter((r) => r.kids).forEach((r) => U.closed.add(r.id)); re(); };
+  // satır üstüne gelince iki taraf birlikte vurgulansın
+  $$('.wb-r, .wb-tr', box).forEach((el) => { el.onmouseenter = () => $$(`[data-id="${el.dataset.id}"]`, box).forEach((x) => x.classList.add('hv')); el.onmouseleave = () => $$('.hv', box).forEach((x) => x.classList.remove('hv')); });
+  $$('.wb-r', box).forEach((el) => (el.onclick = () => wbsForm(w, tree, tree.find((r) => r.id === el.dataset.id), H, edit, reload)));
+  bindWbsHead(box, w, edit, tree, reload);
+}
+
+function bindWbsHead(box, w, edit, tree, reload) {
+  $('#wbAdd', box) && ($('#wbAdd', box).onclick = () => wbsForm(w, tree, null, {}, edit, reload, null));
+  $('#wbAddT', box) && ($('#wbAddT', box).onclick = () => wbsForm(w, tree, null, {}, edit, reload, (tree.filter((r) => r.lvl < 2).pop() || {}).id || null));
+  $('#wbImp', box) && ($('#wbImp', box).onclick = () => wbsImport(w, tree, reload));
+  $('#wbExp', box) && ($('#wbExp', box).onclick = () => {
+    const rows = [['WBS', 'Görev', 'Sorumlu', 'Süre (gün)', 'İlerleme %', 'Başlangıç', 'Bitiş', 'İlk Plan Başlangıç', 'İlk Plan Bitiş', 'Kilometre Taşı', 'Not']].concat(
+      tree.map((r) => [r.no, '  '.repeat(r.lvl) + r.title, r.owner_id ? pname(r.owner_id) : r.owner_text || '', dDiff(r.start_date, r.end_date), Math.round(Number(r.progress)), fD(r.start_date), fD(r.end_date), r.base_start ? fD(r.base_start) : '', r.base_end ? fD(r.base_end) : '', r.is_milestone ? 'Evet' : '', r.note || '']));
+    const csv = '\ufeff' + rows.map((r) => r.map((c) => `"${String(c ?? '').replace(/"/g, '""')}"`).join(';')).join('\r\n');
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })); a.download = `${rc(w)}_WBS.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  });
+}
+
+function wbsForm(w, tree, r, H, edit, reload, parent0) {
+  const ed = !!r, kids = ed && r.kids > 0, dis = !edit;
+  const par = ed ? r.parent_id : parent0;
+  const parOpts = { '': '— (Aşama: en üst seviye)' };
+  tree.filter((x) => x.lvl < 2 && (!ed || (x.id !== r.id && !String(x.no + '.').startsWith(r.no + '.')))).forEach((x) => (parOpts[x.id] = `${'  '.repeat(x.lvl)}${x.no} ${x.title}`));
+  const ppl = Object.fromEntries(activeProfiles ? Object.entries(activeProfiles()) : []);
+  const s = r?.start_date || (par ? tree.filter((x) => x.parent_id === par).map((x) => x.end_date).sort().pop() || tree.find((x) => x.id === par)?.start_date : tree.map((x) => x.end_date).sort().pop()) || isoToday();
+  const e = r?.end_date || addD(s, 1);
+  const hh = (ed && H[r.id]) || [];
+  const pcts = Object.fromEntries(Array.from({ length: 21 }, (_, i) => [String(i * 5), `%${i * 5}`]));
+  const { f, close } = modal(`${mHead(ed ? 'edit' : 'plus', ed ? `WBS ${r.no} · Düzenle` : par ? 'Yeni Görev' : 'Yeni Aşama')}
+    <div class="grid2">
+      ${fIn('title', 'Ad', r?.title, { req: true, full: true, dis })}
+      ${fSel('parent_id', 'Bağlı olduğu üst satır', parOpts, par || '', { full: true, dis })}
+      ${fSel('owner_id', 'Sorumlu (kişi)', ppl, r?.owner_id || '', { dis, empty: '—' })}
+      ${fIn('owner_text', 'veya Ekip / Firma', r?.owner_text, { dis, ph: 'Ör. Axata & İlgili Ekip' })}
+      ${fIn('start_date', 'Başlangıç', s, { type: 'date', req: true, dis: dis || kids })}
+      ${fIn('dur', 'Süre (gün)', dDiff(s, e), { type: 'number', dis: dis || kids })}
+      ${fIn('end_date', 'Bitiş', e, { type: 'date', req: true, dis: dis || kids })}
+      ${fSel('progress', 'Tamamlanma', pcts, String(Math.round(Number(r?.progress || 0) / 5) * 5), { dis: dis || kids })}
+      ${kids ? '<div class="full muted" style="font-size:12px">Bu satırın tarihleri ve tamamlanma oranı alt satırlarından otomatik hesaplanır.</div>' : ''}
+      <div class="fld full"><label class="chk"><input type="checkbox" name="is_milestone" ${r?.is_milestone ? 'checked' : ''} ${dis ? 'disabled' : ''}> Kilometre taşı (ör. Canlıya geçiş)</label></div>
+      ${fTa('note', 'Not / Teslimat', r?.note, { dis })}
+      <div class="fld full" id="wrs" style="display:none"><label>Tarih değişikliğinin sebebi <span id="wrq"></span></label><input name="change_reason" placeholder="Ör. Tedarikçi donanım teslimini erteledi"></div>
+    </div>
+    ${hh.length ? `<div class="sub" style="margin-top:12px">Tarih geçmişi</div><div class="wb-hist">${hh.map((h) => `<div><b>${h.old_start !== h.new_start ? `Başl. ${fD(h.old_start)} → ${fD(h.new_start)} ` : ''}${h.old_end !== h.new_end ? `Bitiş ${fD(h.old_end)} → ${fD(h.new_end)} <em class="${dDiff(h.old_end, h.new_end) > 0 ? 'late' : 'ok'}">${dDiff(h.old_end, h.new_end) > 0 ? '+' : ''}${dDiff(h.old_end, h.new_end)} gün</em>` : ''}</b><small>${fDT(h.changed_at)} · ${esc(pname(h.changed_by))}${h.reason ? ` · “${esc(h.reason)}”` : ''}</small></div>`).join('')}</div>` : ''}
+    ${ed && r.base_end ? `<div class="muted" style="font-size:12px;margin-top:8px">İlk plan: ${fD(r.base_start)} → ${fD(r.base_end)}</div>` : ''}
+    <div class="form-actions">${ed && edit ? `<button type="button" class="btn ghost" id="wdel">${ico('x')}Sil</button><button type="button" class="btn o sm" id="wup" title="Yukarı taşı">↑</button><button type="button" class="btn o sm" id="wdn" title="Aşağı taşı">↓</button>` : ''}<span class="sp"></span><button type="button" class="btn o" data-close>Kapat</button>${edit ? `<button class="btn" type="submit">${ed ? 'Kaydet' : 'Ekle'}</button>` : ''}</div>`, 620);
+  const iS = $('[name=start_date]', f), iD = $('[name=dur]', f), iE = $('[name=end_date]', f), rs = $('#wrs', f);
+  const chk = () => {
+    if (!ed || kids) return;
+    const ch = iS.value !== r.start_date || iE.value !== r.end_date, later = iE.value > r.end_date, req = later && w.status !== 'planlama';
+    rs.style.display = ch ? '' : 'none'; $('#wrq', f).textContent = req ? '*' : '(isteğe bağlı)'; $('[name=change_reason]', f).required = req;
+  };
+  iS.oninput = () => { if (iS.value && iD.value !== '') iE.value = addD(iS.value, Math.max(0, Number(iD.value))); chk(); };
+  iD.oninput = () => { if (iS.value && iD.value !== '') iE.value = addD(iS.value, Math.max(0, Number(iD.value))); chk(); };
+  iE.oninput = () => { if (iS.value && iE.value) iD.value = dDiff(iS.value, iE.value); chk(); };
+  const sib = () => tree.filter((x) => (x.parent_id || null) === (r.parent_id || null));
+  const mv = async (dir) => {
+    const L = sib(), i = L.findIndex((x) => x.id === r.id), j = i + dir; if (j < 0 || j >= L.length) return;
+    const o = L.slice(); [o[i], o[j]] = [o[j], o[i]];
+    for (let k = 0; k < o.length; k++) if (o[k].sort !== (k + 1) * 10) { const { error } = await sb.from('wbs_items').update({ sort: (k + 1) * 10 }).eq('id', o[k].id); if (error) return toast(error.message, true); }
+    close(); reload();
+  };
+  $('#wup', f) && ($('#wup', f).onclick = () => mv(-1));
+  $('#wdn', f) && ($('#wdn', f).onclick = () => mv(1));
+  $('#wdel', f) && ($('#wdel', f).onclick = async () => {
+    if (!confirm(`${r.no} · ${r.title}${kids ? '\nALT SATIRLARIYLA BİRLİKTE' : ''} silinsin mi?`)) return;
+    const { error } = await sb.from('wbs_items').delete().eq('id', r.id); if (error) return toast(error.message, true);
+    toast('WBS satırı silindi.'); close(); reload();
+  });
+  f.onsubmit = async (ev) => {
+    ev.preventDefault();
+    const fd = Object.fromEntries(new FormData(f));
+    const row = { title: fd.title.trim(), parent_id: fd.parent_id || null, owner_id: fd.owner_id || null, owner_text: (fd.owner_text || '').trim() || null, is_milestone: !!fd.is_milestone, note: (fd.note || '').trim() || null };
+    if (!kids) { row.start_date = fd.start_date; row.end_date = fd.end_date; row.progress = Number(fd.progress || 0); }
+    if (!kids && row.end_date < row.start_date) return toast('Bitiş, başlangıçtan önce olamaz.', true);
+    if (fd.change_reason) row.change_reason = fd.change_reason.trim();
+    if (!ed) { const L = tree.filter((x) => (x.parent_id || null) === row.parent_id); row.sort = (L.length ? Math.max(...L.map((x) => x.sort)) : 0) + 10; row.work_item_id = w.id; }
+    const q = ed ? sb.from('wbs_items').update(row).eq('id', r.id) : sb.from('wbs_items').insert(row);
+    const { error } = await q; if (error) return toast(error.message, true);
+    toast(ed ? 'WBS güncellendi; proje tarihleri ve tamamlanma oranı yeniden hesaplandı.' : 'WBS satırı eklendi.'); close(); reload();
+  };
+}
+
+// Excel'den aktarım: “TASK / Görev, ASSIGNED TO / Sorumlu, PROGRESS / İlerleme, START / Başlangıç, END / Bitiş” başlıklı sayfa
+function wbsImport(w, tree, reload) {
+  const { f, close } = modal(`${mHead('upload', "WBS'i Excel'den Aktar")}
+    <p class="muted" style="margin-top:0;font-size:12.5px">Görev, Sorumlu, İlerleme, Başlangıç ve Bitiş sütunları olan bir .xlsx dosyası seçin (ör. Excel'in “Proje Zaman Çizelgesi” şablonu). Sorumlusu boş ve “1.”, “2.” gibi numarayla başlayan satırlar <b>aşama</b>, altındakiler <b>görev</b> olarak alınır.</p>
+    <div class="fld"><input type="file" accept=".xlsx,.xlsm" id="wbf"></div>
+    <div id="wbp"></div>
+    <div class="form-actions"><span class="sp"></span><button type="button" class="btn o" data-close>Vazgeç</button><button class="btn" type="submit" id="wbgo" disabled>Aktar</button></div>`, 760);
+  let plan = null;
+  $('#wbf', f).onchange = async (e) => {
+    const file = e.target.files[0]; if (!file) return;
+    try {
+      const sheets = await readXlsx(await file.arrayBuffer());
+      const norm = (s) => String(s ?? '').toLocaleLowerCase('tr-TR').replace(/ı/g, 'i').replace(/\s+/g, ' ').trim();
+      let sh, hi = -1, C = {};
+      for (const s of sheets) {
+        for (let i = 0; i < Math.min(s.rows.length, 30); i++) {
+          const r = (s.rows[i] || []).map(norm);
+          const fi = (re) => r.findIndex((c) => re.test(c));
+          const t = fi(/^(task|görev|iş|faaliyet|aktivite)/), st = fi(/^(start|başla|başl)/), en = fi(/^(end|bitiş|finish)/);
+          if (t >= 0 && st >= 0 && en >= 0) { sh = s; hi = i; C = { t, st, en, who: fi(/^(assigned|sorumlu)/), p: fi(/^(progress|ilerleme|tamamlan)/) }; break; }
+        }
+        if (sh) break;
+      }
+      if (!sh) throw new Error('Başlık satırı bulunamadı (Görev / Başlangıç / Bitiş sütunları gerekli).');
+      const pp = S.profiles.map((p) => [norm(p.full_name), p.id]);
+      const items = []; let cur = null; const seen = {}, dups = [];
+      for (const raw of sh.rows.slice(hi + 1)) {
+        const t = String(raw[C.t] ?? '').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
+        const sd = xlDate(raw[C.st]), ed2 = xlDate(raw[C.en]);
+        if (!t || !sd || !ed2) continue;
+        const who = C.who >= 0 ? String(raw[C.who] ?? '').trim() : '';
+        let pv = C.p >= 0 ? Number(raw[C.p]) || 0 : 0; if (pv <= 1) pv *= 100; pv = Math.max(0, Math.min(100, Math.round(pv)));
+        const s1 = isoD(sd), e1 = isoD(ed2) < s1 ? s1 : isoD(ed2);
+        if (!who && /^\d+\s*[.)-]/.test(t)) { cur = { title: t.replace(/^\d+\s*[.)-]\s*/, ''), start_date: s1, end_date: e1, kids: [] }; items.push(cur); continue; }
+        if (!cur) { cur = { title: 'Genel', start_date: s1, end_date: e1, kids: [] }; items.push(cur); }
+        const k = norm(t); if (seen[k]) dups.push(t); seen[k] = 1;
+        const pid = (pp.find(([n]) => n && n === norm(who)) || [])[1];
+        cur.kids.push({ title: t, owner_id: pid || null, owner_text: pid ? null : who || null, start_date: s1, end_date: e1, progress: pv, is_milestone: /^canl[ıi]$/i.test(t) || /canlıya geçiş/i.test(t) });
+      }
+      if (!items.length) throw new Error('Aktarılacak satır bulunamadı.');
+      plan = items;
+      const nT = items.reduce((a, x) => a + x.kids.length, 0);
+      $('#wbp', f).innerHTML = `<div class="alert ok" style="margin:6px 0">“${esc(sh.name)}” sayfasından <b>${items.length} aşama</b>, <b>${nT} görev</b> okundu · ${fD(items.map((x) => x.start_date).sort()[0])} → ${fD(items.flatMap((x) => [x.end_date, ...x.kids.map((k) => k.end_date)]).sort().pop())}</div>
+        ${dups.length ? `<div class="alert" style="margin:6px 0"><b>${dups.length} tekrarlanan görev adı var:</b><br><small>${dups.map(esc).join('<br>')}</small><label class="chk" style="margin-top:6px"><input type="checkbox" id="wbdup" checked> Tekrarlananları atla</label></div>` : ''}
+        ${tree.length ? `<div class="alert" style="margin:6px 0"><label class="chk"><input type="checkbox" id="wbrep"> Bu projedeki mevcut WBS (${tree.length} satır) silinsin ve yerine bu dosya gelsin</label><small>İşaretlemezseniz dosyadaki aşamalar mevcut WBS'in sonuna eklenir.</small></div>` : ''}
+        <div class="wb-prev">${items.map((x, i) => `<div class="wph"><b>${i + 1}. ${esc(x.title)}</b><span>${x.kids.length} görev</span></div>${x.kids.slice(0, 4).map((k, j) => `<div><span>${i + 1}.${j + 1} ${esc(k.title)}</span><span>${esc(k.owner_id ? pname(k.owner_id) : k.owner_text || '—')} · ${fDs(k.start_date)}→${fDs(k.end_date)} · %${k.progress}</span></div>`).join('')}${x.kids.length > 4 ? `<div class="muted">… ${x.kids.length - 4} görev daha</div>` : ''}`).join('')}</div>`;
+      $('#wbgo', f).disabled = false;
+    } catch (err) { plan = null; $('#wbgo', f).disabled = true; $('#wbp', f).innerHTML = `<div class="alert">${esc(err.message)}</div>`; }
+  };
+  f.onsubmit = async (ev) => {
+    ev.preventDefault(); if (!plan) return;
+    const btn = $('#wbgo', f); btn.disabled = true; btn.textContent = 'Aktarılıyor…';
+    try {
+      if ($('#wbrep', f)?.checked) {
+        if (!confirm(`Mevcut ${tree.length} WBS satırı ve tarih geçmişleri silinecek. Emin misiniz?`)) { btn.disabled = false; btn.textContent = 'Aktar'; return; }
+        const { error } = await sb.from('wbs_items').delete().eq('work_item_id', w.id).is('parent_id', null); if (error) throw error;
+      }
+      const skip = !!$('#wbdup', f)?.checked, seen = {};
+      const base = $('#wbrep', f)?.checked ? 0 : Math.max(0, ...tree.filter((x) => !x.parent_id).map((x) => x.sort));
+      for (let i = 0; i < plan.length; i++) {
+        const x = plan[i];
+        const { data: ph, error } = await sb.from('wbs_items').insert({ work_item_id: w.id, title: x.title, start_date: x.start_date, end_date: x.end_date, sort: base + (i + 1) * 10 }).select('id').single();
+        if (error) throw error;
+        const kids = x.kids.filter((k) => { const n = k.title.toLocaleLowerCase('tr-TR'); if (skip && seen[n]) return false; seen[n] = 1; return true; })
+          .map((k, j) => ({ ...k, work_item_id: w.id, parent_id: ph.id, sort: (j + 1) * 10 }));
+        if (kids.length) { const { error: e2 } = await sb.from('wbs_items').insert(kids); if (e2) throw e2; }
+      }
+      toast('WBS aktarıldı; proje tarihleri ve tamamlanma oranı WBS\'ten hesaplandı.'); close(); reload();
+    } catch (err) { toast(err.message, true); btn.disabled = false; btn.textContent = 'Aktar'; }
+  };
+}

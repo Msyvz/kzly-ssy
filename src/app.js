@@ -6569,7 +6569,7 @@ async function wbsCard(box, w, edit, reload) {
   const ms = leaves.filter((r) => r.is_milestone).sort((a, b) => (a.end_date < b.end_date ? -1 : 1));
   const nextMs = ms.find((r) => Number(r.progress) < 100) || ms[ms.length - 1];
   const slip = bEnd && e0 ? dDiff(bEnd, e0) : 0;
-  const head = `<div class="ch">${ico('list')}WBS · İş Kırılım Yapısı ${tree.length ? `<span class="muted" style="font-weight:500;font-size:12px">${leaves.length} görev</span>` : ''}<span class="sp"></span>
+  const head = `<div class="ch"><a class="wb-tg" id="wbTg" title="Aç / Kapat"><i class="car">▾</i>${ico('list')}WBS · İş Kırılım Yapısı</a> ${tree.length ? `<span class="muted" style="font-weight:500;font-size:12px">${leaves.length} görev</span><span class="wb-sum">%${Math.round(pct)} tamamlandı · ${fDs(s0)} → ${fDs(e0)}${nLate ? ` · <b class="late">${nLate} geciken</b>` : ''}${plan.conflicts.length ? ` · <b style="color:#D97706">${plan.conflicts.length} çakışma</b>` : ''}</span>` : ''}<span class="sp"></span>
     ${edit ? `<button class="btn sm" id="wbAdd">${ico('plus')}Aşama</button>${tree.length ? `<button class="btn sm o" id="wbAddT">${ico('plus')}Görev</button>` : ''}<button class="btn sm o" id="wbImp">${ico('upload')}Excel'den Aktar</button>` : ''}
     ${tree.length ? `<button class="btn sm o" id="wbExp">${ico('down')}Excel'e İndir</button>` : ''}</div>
     ${edit && (plan.changes.length || plan.conflicts.length || plan.loop) ? `<div class="wb-plan ${plan.loop || plan.conflicts.length ? 'bad' : ''}">${ico('warn')}<span>${plan.loop ? 'Bağımlılıklar döngü oluşturuyor.' : ''}${plan.changes.length ? `Bağımlılıklara göre <b>${plan.changes.length} görevin</b> tarihi güncellenmeli${plan.end1 !== plan.end0 ? ` · proje bitişi ${fD(plan.end0)} → <b>${fD(plan.end1)}</b>` : ''}.` : ''}${plan.conflicts.length ? ` <b>${plan.conflicts.length} çakışma:</b> başlamış veya sabit tarihli görev öncülünden önce başlıyor.` : ''}</span>${plan.changes.length || plan.conflicts.length ? '<button class="btn sm" id="wbPlan">Önizle ve Uygula</button>' : ''}</div>` : ''}`;
@@ -6649,6 +6649,9 @@ async function wbsCard(box, w, edit, reload) {
 }
 
 function bindWbsHead(box, w, edit, tree, reload) {
+  const cl = () => localStorage.getItem('ssy_wbs_cl') === '1';
+  box.classList.toggle('cl', cl());
+  $('#wbTg', box) && ($('#wbTg', box).onclick = () => { localStorage.setItem('ssy_wbs_cl', cl() ? '0' : '1'); box.classList.toggle('cl', cl()); });
   $('#wbAdd', box) && ($('#wbAdd', box).onclick = () => wbsForm(w, tree, null, {}, edit, reload, null));
   $('#wbAddT', box) && ($('#wbAddT', box).onclick = () => wbsForm(w, tree, null, {}, edit, reload, (tree.filter((r) => r.lvl < 2).pop() || {}).id || null));
   $('#wbImp', box) && ($('#wbImp', box).onclick = () => wbsImport(w, tree, reload));

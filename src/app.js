@@ -3496,30 +3496,50 @@ const ragPill = (k, auto) => `<span class="kst ${RAGS[k][1]}" title="${esc(RAGS[
 // Haftalık rapora WBS özeti: bu hafta biten, önümüzdeki hafta başlayacak, geciken görevler ve sıradaki kilometre taşı
 async function wkWbs(R) {
   const ps = R.projects || []; if (!ps.length) return;
-  const { data } = await rawFrom('wbs_items').select('id,work_item_id,parent_id,title,start_date,end_date,progress,is_milestone,actual_end').in('work_item_id', ps.map((p) => p.id));
+  // alt projeler: ana proje kartının içinde, o hafta WBS hareketi varsa gösterilir
+  const subs = (S.items || []).filter((w) => w.parent_id && PLAN_TYPES.includes(w.item_type) && w.status !== 'iptal' && ps.some((p) => p.id === w.parent_id));
+  const ids = [...ps.map((p) => p.id), ...subs.map((w) => w.id)];
+  const { data } = await rawFrom('wbs_items').select('id,work_item_id,parent_id,title,start_date,end_date,progress,is_milestone,actual_end').in('work_item_id', ids);
   if (!data?.length) return;
   const par = new Set(data.map((r) => r.parent_id).filter(Boolean)), t0 = isoToday();
-  const ws = R.week_start, we = R.week_end, ns = addD(we, 1), ne = addD(we, 7);
-  ps.forEach((p) => {
-    const L = data.filter((r) => r.work_item_id === p.id && !par.has(r.id)); if (!L.length) return;
-    const it = itemById(p.id), done = (r) => Number(r.progress) >= 100;
+  const ws = R.week_start, we = R.week_end, ns = addD(we, 1), ne = addD(we, 7), mse = addD(we, 14);
+  const calc = (id) => {
+    const L = data.filter((r) => r.work_item_id === id && !par.has(r.id)); if (!L.length) return null;
+    const it = itemById(id), done = (r) => Number(r.progress) >= 100;
     const ms = L.filter((r) => r.is_milestone && !done(r)).sort((a, b) => (a.end_date < b.end_date ? -1 : 1))[0];
-    p.wbs = { n: L.length, pct: it?.progress_pct != null ? Math.round(Number(it.progress_pct)) : null,
+    return { n: L.length, pct: it?.progress_pct != null ? Math.round(Number(it.progress_pct)) : null,
+      s: L.map((r) => r.start_date).sort()[0], e: L.map((r) => r.end_date).sort().pop(),
       doneW: L.filter((r) => done(r) && r.actual_end >= ws && r.actual_end <= we),
+      nowW: L.filter((r) => !done(r) && r.start_date <= we && r.end_date >= ws && r.end_date >= t0),
       nextW: L.filter((r) => !done(r) && r.start_date >= ns && r.start_date <= ne),
       late: L.filter((r) => !done(r) && r.end_date < t0), ms };
-    if (p.wbs.pct != null && !(p.manual || {}).progress) p.progress = p.wbs.pct;
+  };
+  ps.forEach((p) => {
+    p.wbs = calc(p.id);
+    if (p.wbs?.pct != null && !(p.manual || {}).progress) p.progress = p.wbs.pct;
+    // alt proje WBS'i yalnızca "günü geldiğinde": bu hafta biten/süren/geciken iş, gelecek hafta başlayan iş ya da 2 hafta içinde kilometre taşı
+    p.subWbs = subs.filter((w) => w.parent_id === p.id).map((w) => ({ w, x: calc(w.id) }))
+      .filter(({ x }) => x && (x.doneW.length || x.nowW.length || x.late.length || x.nextW.length || (x.ms && x.ms.end_date <= mse)))
+      .sort((a, b) => b.x.late.length - a.x.late.length || String(a.x.s).localeCompare(String(b.x.s)));
   });
 }
+const wkSubH = (p) => {
+  const A = p.subWbs || []; if (!A.length) return '';
+  const ls = (a) => a.slice(0, 2).map((r) => esc(r.title)).join(' · ') + (a.length > 2 ? ` <span class="muted">+${a.length - 2}</span>` : '');
+  const one = ({ w, x }) => `<div class="wk-sub${x.late.length ? ' bad' : ''}"><a class="wk-subt" href="#/wbs?p=${w.item_no}"><span class="code">${esc(rc(w))}</span>${esc(w.title)}</a>
+    <span class="wk-subp"><span class="wk-bar"><u style="width:${Math.max(2, Math.min(100, x.pct || 0))}%"></u></span><b>%${x.pct ?? 0}</b><span class="muted">${fD(x.s)} → ${fD(x.e)}</span></span>
+    <div class="wk-subl">${x.doneW.length ? `<div><b>Bu hafta biten ${x.doneW.length}:</b> ${ls(x.doneW)}</div>` : ''}${x.nowW.length ? `<div><b>Bu hafta süren ${x.nowW.length}:</b> ${ls(x.nowW)}</div>` : ''}${x.nextW.length ? `<div><b>Önümüzdeki hafta ${x.nextW.length}:</b> ${ls(x.nextW)}</div>` : ''}${x.late.length ? `<div class="late"><b>Geciken ${x.late.length}:</b> ${ls(x.late)}</div>` : ''}${x.ms ? `<div>◆ ${esc(x.ms.title)} <span class="wk-d">${fD(x.ms.end_date)}</span></div>` : ''}</div></div>`;
+  return `<div class="wk-subs"><span class="wk-lbl">Alt projeler · WBS<em>sistemden</em></span>${A.slice(0, 4).map(one).join('')}${A.length > 4 ? `<div class="muted" style="font-size:12px">+${A.length - 4} alt projede daha hareket var · <a href="#/wbs">WBS Planları</a></div>` : ''}</div>`;
+};
 const wkWbsH = (p) => {
-  const x = p.wbs; if (!x) return '';
+  const x = p.wbs; if (!x) return wkSubH(p);
   const ls = (a) => a.slice(0, 3).map((r) => esc(r.title)).join(' · ') + (a.length > 3 ? ` <span class="muted">+${a.length - 3}</span>` : '');
   return `<div class="wk-wbs"><span class="wk-lbl">WBS${x.pct != null ? ` · %${x.pct}` : ''}<em>sistemden</em></span><div>
     ${x.doneW.length ? `<div><b>Bu hafta biten ${x.doneW.length}:</b> ${ls(x.doneW)}</div>` : ''}
     ${x.nextW.length ? `<div><b>Önümüzdeki hafta başlayacak ${x.nextW.length}:</b> ${ls(x.nextW)}</div>` : ''}
     ${x.late.length ? `<div class="late"><b>Geciken ${x.late.length} görev:</b> ${ls(x.late)}</div>` : ''}
     ${x.ms ? `<div>◆ <b>Sıradaki kilometre taşı:</b> ${esc(x.ms.title)} <span class="wk-d">${fD(x.ms.end_date)}</span></div>` : ''}
-    ${!x.doneW.length && !x.nextW.length && !x.late.length && !x.ms ? '<div class="muted">Bu hafta WBS hareketi yok.</div>' : ''}</div></div>`;
+    ${!x.doneW.length && !x.nextW.length && !x.late.length && !x.ms ? '<div class="muted">Bu hafta WBS hareketi yok.</div>' : ''}</div></div>${wkSubH(p)}`;
 };
 function wkCard(p, ws) {
   const k = wkRag(p), m = p.manual || {}, n = p.n || {}, prog = m.progress ?? p.progress, done = p.status === 'tamamlandi';

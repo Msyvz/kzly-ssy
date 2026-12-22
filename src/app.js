@@ -6839,7 +6839,7 @@ function wbsImport(w, tree, reload) {
 // “sabit tarih” görevler kaydırılmaz; kısıtı ihlal ediyorlarsa çakışma olarak bildirilir.
 const DEP_T = { FS: 'Bitir → Başla', SS: 'Başla → Başla', FF: 'Bitir → Bitir' };
 const depLbl = (d, no) => `${no}${d.dep_type === 'SS' ? '·BB' : d.dep_type === 'FF' ? '·BiBi' : ''}${d.lag_days ? (d.lag_days > 0 ? '+' : '') + d.lag_days + 'g' : ''}`;
-function wbsSchedule(tree, deps) {
+function wbsSchedule(tree, deps, force = false) {
   const by = Object.fromEntries(tree.map((r) => [r.id, r]));
   const kids = {}; tree.forEach((r) => r.parent_id && (kids[r.parent_id] ||= []).push(r.id));
   const leafs = tree.filter((r) => !r.kids);
@@ -6862,7 +6862,7 @@ function wbsSchedule(tree, deps) {
     anc(L).forEach((A) => { if (!preds[A.id]) return; const sp = span(A.id); reqOf(A.id, dDiff(sp.s, sp.e)).forEach((x) => take(x, dDiff(s0[A.id], L.start_date))); });
     return best;
   };
-  const movable = (L) => !L.fixed && !(Number(L.progress) > 0);
+  const movable = (L) => !L.fixed && (force || !(Number(L.progress) > 0));
   const why = {}; let loop = false, it = 0;
   for (; it < 400; it++) {
     let ch = false;
@@ -6877,9 +6877,9 @@ function wbsSchedule(tree, deps) {
   if (it >= 400) loop = true;
   const changes = leafs.filter((L) => cur[L.id].s !== L.start_date || cur[L.id].e !== L.end_date)
     .map((L) => ({ id: L.id, no: L.no, title: L.title, s0: L.start_date, e0: L.end_date, s1: cur[L.id].s, e1: cur[L.id].e, why: why[L.id] }));
-  const conflicts = leafs.filter((L) => !movable(L)).map((L) => { const n = need(L); return n && n.v > cur[L.id].s ? { id: L.id, no: L.no, title: L.title, req: n.v, why: n.why, s: cur[L.id].s, kind: L.fixed ? 'sabit tarih' : 'başlamış' } : null; }).filter(Boolean);
+  const conflicts = leafs.filter((L) => !movable(L)).map((L) => { const n = need(L); return n && n.v > cur[L.id].s ? { id: L.id, no: L.no, title: L.title, req: n.v, why: n.why, s: cur[L.id].s, kind: L.fixed ? 'sabit tarih' : Number(L.progress) >= 100 ? '%100 bitmiş' : `başlamış (%${Math.round(L.progress)})` } : null; }).filter(Boolean);
   const ends = Object.values(cur).map((x) => x.e).sort();
-  return { changes, conflicts, loop, end0: leafs.map((L) => L.end_date).sort().pop(), end1: ends.pop() };
+  return { force, tree, deps, changes, conflicts, loop, end0: leafs.map((L) => L.end_date).sort().pop(), end1: ends.pop() };
 }
 
 function wbsPlanPreview(w, plan, reload) {
@@ -6890,8 +6890,9 @@ function wbsPlanPreview(w, plan, reload) {
     <div class="tw" style="max-height:340px;overflow:auto"><table class="wb-pt"><thead><tr><th>WBS</th><th>Görev</th><th>Şu an</th><th>Yeni</th><th>Fark</th><th>Sebep (öncül)</th></tr></thead><tbody>
     ${plan.changes.map((c) => { const d = dDiff(c.s0, c.s1); return `<tr><td>${c.no}</td><td>${esc(c.title)}</td><td>${fDs(c.s0)} → ${fDs(c.e0)}</td><td><b>${fDs(c.s1)} → ${fDs(c.e1)}</b></td><td class="${d > 0 ? 'late' : 'ok'}">${d > 0 ? '+' : ''}${d} gün</td><td class="muted">${esc(c.why || '')}</td></tr>`; }).join('')}
     </tbody></table></div>
-    ${plan.conflicts.length ? `<div class="alert" style="margin-top:10px;display:block"><b>${plan.conflicts.length} çakışma</b> (kaydırılmadı, kontrol edin):<br><small>${plan.conflicts.map((c) => `${c.no} ${esc(c.title)} · ${c.kind}; en erken ${fD(c.req)} başlamalıydı (öncül: ${esc(c.why)})`).join('<br>')}</small></div>` : ''}
+    ${plan.conflicts.length ? `<div class="alert" style="margin-top:10px;display:block"><b>${plan.conflicts.length} çakışma</b> (başlamış veya bitmiş görev; kaydırılmadı):${plan.tree && !plan.force ? ` <button type="button" class="btn sm" id="wbForce" style="margin-left:8px">Çakışanları da kaydır</button>` : ''}<br><small>${plan.conflicts.map((c) => `${c.no} ${esc(c.title)} · ${c.kind}; en erken ${fD(c.req)} başlamalıydı (öncül: ${esc(c.why)})`).join('<br>')}</small></div>` : ''}
     <div class="form-actions"><span class="muted" style="font-size:12px">Her değişiklik görevin tarih geçmişine “Otomatik kaydırma” olarak yazılır.</span><span class="sp"></span><button type="button" class="btn o" data-close>Şimdi değil</button>${plan.changes.length && !plan.loop ? '<button class="btn" type="submit">Uygula</button>' : ''}</div>`, 860);
+  $('#wbForce', f) && ($('#wbForce', f).onclick = () => { close(); wbsPlanPreview(w, wbsSchedule(plan.tree, plan.deps, true), reload); });
   f.onsubmit = async (ev) => {
     ev.preventDefault();
     const btn = $('button[type=submit]', f); btn.disabled = true;

@@ -6592,7 +6592,7 @@ function wbsTree(rows) {
 // Tüm WBS'ler: proje bazında özet liste + seçilen projenin WBS kartı
 async function viewWbsAll(main, q) {
   await loadItems();
-  const { data, error } = await rawFrom('wbs_items').select('id,work_item_id,parent_id,start_date,end_date,progress,is_milestone,title,base_end');
+  const { data, error } = await rawFrom('wbs_items').select('id,work_item_id,parent_id,start_date,end_date,progress,is_milestone,title,base_end,owner_id,owner_text');
   if (error) { main.innerHTML = `<div class="card empty">${esc(trErr(error))}</div>`; return; }
   const t0 = isoToday(), par = new Set((data || []).map((r) => r.parent_id).filter(Boolean));
   const P = {};
@@ -6607,8 +6607,11 @@ async function viewWbsAll(main, q) {
   const sel = q.get('p') && list.find((x) => String(x.w.item_no) === q.get('p'));
   const opt = list.map((x) => `<option value="${x.w.item_no}" ${sel && sel === x ? 'selected' : ''}>${esc(rc(x.w))} · ${esc(x.w.title)}</option>`).join('');
   const T = list.reduce((a, x) => { a.n += x.n; a.late += x.late; a.act += x.act; return a; }, { n: 0, late: 0, act: 0 });
+  const yuk = q.get('v') === 'yuk';
+  const tabs = `<div class="seg wb-tabs"><a href="#/wbs${sel ? '?p=' + sel.w.item_no : ''}" class="${yuk ? '' : 'on'}">${ico('list')}Projeler</a><a href="#/wbs?v=yuk${sel ? '&p=' + sel.w.item_no : ''}" class="${yuk ? 'on' : ''}">${ico('users')}Kişi Yükü</a></div>`;
+  if (yuk) return wbsLoad(main, q, data || [], par, list, sel, opt, tabs);
   main.innerHTML = `<div class="ph"><div><h1>WBS Planları</h1><p>Tüm projelerin iş kırılım planları. Bir proje seçin; WBS’i burada görüntüleyip düzenleyebilirsiniz.</p></div></div>
-    <div class="filters wbsf"><select id="wbP" aria-label="Proje"><option value="">Tüm projeler (${list.length})</option>${opt}</select>
+    <div class="filters wbsf">${tabs}<select id="wbP" aria-label="Proje"><option value="">Tüm projeler (${list.length})</option>${opt}</select>
       ${sel ? `<a class="btn o" href="#/kayit/${sel.w.item_no}">${ico('right')}Proje sayfasına git</a><a class="btn o" href="#/wbs">${ico('list')}Tüm listeye dön</a>` : ''}</div>
     ${sel ? '<div class="card wbc" id="wbsc"><div class="ch">' + ico('list') + 'WBS</div><div class="muted">Yükleniyor…</div></div>' : !list.length ? '<div class="card empty">Henüz WBS’i olan proje yok. Proje sayfasındaki “WBS” kartından plan oluşturabilir ya da Excel yükleyebilirsiniz.</div>' : `
     <div class="kpis">${kpiH('', 'b', 'list', 'WBS’li proje', list.length, `<small>${T.n} görev</small>`)}${kpiH('', 'g', 'clock', 'Şu an süren görev', T.act, '<small>bugün tarih aralığında</small>')}${kpiH('', T.late ? 'r' : 'g', 'warn', 'Geciken görev', T.late, `<small>${list.filter((x) => x.late).length} projede</small>`)}</div>
@@ -6621,6 +6624,49 @@ async function viewWbsAll(main, q) {
   $$('tr[data-p]', main).forEach((r) => (r.onclick = () => { location.hash = '#/wbs?p=' + r.dataset.p; }));
   if (sel) { const box = $('#wbsc'); let cur = sel.w; const soft = async () => { const y = window.scrollY; cur = await wbsFresh(cur); await wbsCard(box, cur, canEdit(cur), soft); window.scrollTo(0, y); }; wbsCard(box, cur, canEdit(cur), soft).catch((e) => console.error(e)); }
 }
+// Kişi yükü: tamamlanmamış WBS görevlerinin kişilere ve haftalara dağılımı (tüm projeler birlikte)
+const WL_HI = 5, WL_MID = 3; // haftada 5+ görev aşırı yük, 3-4 yoğun
+function wbsLoad(main, q, data, par, list, sel, opt, tabs) {
+  const NW = 12, ws0 = q.get('w') || wkMon(new Date()), weeks = Array.from({ length: NW }, (_, i) => wkAdd(ws0, i * 7));
+  const pj = Object.fromEntries(list.map((x) => [x.w.id, x.w]));
+  const L = data.filter((r) => !par.has(r.id) && Number(r.progress) < 100 && pj[r.work_item_id] && (!sel || r.work_item_id === sel.w.id) && pj[r.work_item_id].status !== 'tamamlandi');
+  const P = {};
+  // dış sorumlular "Axata & KT & Lojistik" gibi grup yazılmış olabilir: & , / ile ayrılır, her ekip ayrı satırda sayılır
+  const owners = (r) => r.owner_id ? [[r.owner_id, pname(r.owner_id), false]]
+    : r.owner_text ? r.owner_text.split(/\s*(?:&|,|\/|\+)\s*/).map((s) => s.trim()).filter(Boolean).map((s) => ['t:' + s.toLocaleLowerCase('tr-TR'), s.charAt(0).toLocaleUpperCase('tr-TR') + s.slice(1), true]) : [['_', 'Sorumlusu atanmamış', false]];
+  L.forEach((r) => owners(r).forEach(([k, name, ext]) => {
+    const o = (P[k] ||= { k, name, ext, none: k === '_', W: weeks.map(() => []), all: 0 });
+    weeks.forEach((w, i) => { if (r.start_date <= wkAdd(w, 6) && r.end_date >= w) o.W[i].push(r); });
+    o.all++;
+  }));
+  const people = Object.values(P).filter((o) => o.W.some((x) => x.length)).sort((a, b) => a.none - b.none || Math.max(...b.W.map((x) => x.length)) - Math.max(...a.W.map((x) => x.length)) || a.name.localeCompare(b.name, 'tr'));
+  const lvl = (n) => (n >= WL_HI ? 'hi' : n >= WL_MID ? 'mid' : n ? 'lo' : '');
+  const over = people.filter((o) => !o.none && o.W.some((x) => x.length >= WL_HI));
+  const thisW = wkMon(new Date());
+  main.innerHTML = `<div class="ph"><div><h1>WBS Planları</h1><p>Kişi yükü: tamamlanmamış WBS görevlerinin kişilere ve haftalara dağılımı. Bir görev başlangıç–bitiş aralığına giren her haftada sayılır. Hücreye tıklayınca görevler listelenir.</p></div></div>
+    <div class="filters wbsf">${tabs}<select id="wbP" aria-label="Proje"><option value="">Tüm projeler (${list.length})</option>${opt}</select>
+      <span class="sp"></span><div class="seg"><a id="wlP" title="Önceki 4 hafta">‹</a><a id="wlT" class="${ws0 === thisW ? 'on' : ''}">Bu hafta</a><a id="wlN" title="Sonraki 4 hafta">›</a></div></div>
+    <div class="kpis">${kpiH('', 'b', 'users', 'Görevi olan kişi', people.filter((o) => !o.none).length, `<small>${fD(weeks[0])} – ${fD(wkAdd(weeks[NW - 1], 6))}</small>`)}${kpiH('', over.length ? 'r' : 'g', 'warn', 'Aşırı yüklenen kişi', over.length, `<small>${over.length ? esc(over.slice(0, 3).map((o) => o.name).join(', ')) : 'Haftada ' + WL_HI + '+ görevi olan yok'}</small>`)}${kpiH('', P._ ? 'y' : 'g', 'task', 'Sorumlusu atanmamış görev', P._ ? P._.all : 0, '<small>WBS’te sorumlu seçilmemiş</small>')}</div>
+    ${people.length ? `<div class="card tw"><table class="tbl wl"><thead><tr><th>Kişi</th>${weeks.map((w) => `<th class="c ${w === thisW ? 'now' : ''}" title="${fD(w)} – ${fD(wkAdd(w, 6))}">${fD(w).slice(0, 5)}<small>${w === thisW ? 'bu hafta' : 'H' + isoWeek(w)}</small></th>`).join('')}</tr></thead><tbody>
+      ${people.map((o) => `<tr class="${o.none ? 'none' : ''}"><td><span class="av s">${esc(o.none ? '?' : initials(o.name))}</span> ${esc(o.name)}${o.ext ? ' <span class="muted">(dış)</span>' : ''}</td>${o.W.map((x, i) => `<td class="c ${weeks[i] === thisW ? 'now' : ''}">${x.length ? `<a class="wl-c ${lvl(x.length)}" data-wl="${o.k}|${i}">${x.length}</a>` : ''}</td>`).join('')}</tr>`).join('')}
+    </tbody></table></div>
+    <p class="muted" style="font-size:11.5px;margin-top:8px"><span class="wl-c lo">1–2</span> normal · <span class="wl-c mid">${WL_MID}–${WL_HI - 1}</span> yoğun · <span class="wl-c hi">${WL_HI}+</span> aşırı yük (aynı haftada süren görev sayısı)</p>`
+    : '<div class="card empty">Bu dönemde sorumluya atanmış, tamamlanmamış WBS görevi yok.</div>'}`;
+  const go = (w, p) => { const s = new URLSearchParams({ v: 'yuk' }); if (p) s.set('p', p); if (w && w !== thisW) s.set('w', w); location.hash = '#/wbs?' + s.toString(); };
+  const curP = sel ? sel.w.item_no : '';
+  $('#wbP').onchange = (e) => go(q.get('w'), e.target.value);
+  $('#wlP').onclick = () => go(wkAdd(ws0, -28), curP); $('#wlN').onclick = () => go(wkAdd(ws0, 28), curP); $('#wlT').onclick = () => go(thisW, curP);
+  $$('[data-wl]', main).forEach((a) => (a.onclick = () => {
+    const [k, i] = a.dataset.wl.split('|'), o = P[k], R = o.W[i].slice().sort((x, y) => (x.end_date < y.end_date ? -1 : 1)), w = weeks[i];
+    const { f } = modal(`${mHead('users', `${esc(o.name)} · ${fD(w)} – ${fD(wkAdd(w, 6))}`)}
+      <p class="muted" style="margin-top:0;font-size:12.5px">Bu hafta süren ${R.length} görev${R.length >= WL_HI ? ' · <b class="late">aşırı yük</b>' : ''}</p>
+      <div class="tw"><table class="tbl"><thead><tr><th>Proje</th><th>Görev</th><th>Sorumlu (WBS)</th><th>Başlangıç</th><th>Bitiş</th><th class="r">İlerleme</th></tr></thead><tbody>
+      ${R.map((r) => { const p = pj[r.work_item_id]; return `<tr><td><a href="#/wbs?p=${p.item_no}" data-close><span class="code">${esc(rc(p))}</span></a></td><td>${r.is_milestone ? '◆ ' : ''}${esc(r.title)}</td><td class="muted">${esc(r.owner_id ? pname(r.owner_id) : r.owner_text || '—')}</td><td>${fD(r.start_date)}</td><td>${fD(r.end_date)}${r.end_date < isoToday() ? ' <span class="late">gecikti</span>' : ''}</td><td class="r">%${Math.round(Number(r.progress))}</td></tr>`; }).join('')}
+      </tbody></table></div><div class="form-actions"><span class="sp"></span><button type="button" class="btn o" data-close>Kapat</button></div>`, 760);
+    f.onsubmit = (e) => e.preventDefault();
+  }));
+}
+const isoWeek = (iso) => { const d = dt(iso); d.setDate(d.getDate() + 3 - ((d.getDay() + 6) % 7)); const y = new Date(d.getFullYear(), 0, 4); return 1 + Math.round(((d - y) / 864e5 - 3 + ((y.getDay() + 6) % 7)) / 7); };
 // WBS değişince projenin hesaplanan alanlarını (tarih, % tamamlanma) tazele; liste önbelleğini de güncelle
 async function wbsFresh(w) {
   const { data } = await rawFrom('work_items').select('*').eq('id', w.id).maybeSingle();

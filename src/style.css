@@ -1400,3 +1400,10 @@ p .wl-c{height:20px;min-width:0;cursor:default;font-size:11px}
 .wb-xadd{margin-top:6px}.wb-xadd select{flex:1;min-width:0}
 .wb-xout{display:flex;gap:8px;align-items:flex-start;margin-top:8px;padding:8px 10px;border-radius:8px;background:var(--amber-l);color:var(--amber-d);font-size:12.5px}.wb-xout svg.i{flex:none;width:16px;height:16px;margin-top:1px}.wb-xout a{font-weight:700}
 .wb-xadd[hidden]{display:none!important}
+/* WBS test kanıtı */
+.wb-test{background:var(--soft);border-radius:10px;padding:10px 12px}.wb-test[hidden]{display:none!important}
+.wb-ev{display:flex;flex-direction:column;gap:6px;align-items:flex-start}
+.wb-evr{display:flex;gap:10px;align-items:center;font-size:12.5px}.wb-evr a{display:inline-flex;align-items:center;gap:5px;cursor:pointer;color:var(--navy);font-weight:600}.wb-evr svg.i{width:14px;height:14px}
+.wb-tb{font-style:normal;font-size:10px;font-weight:800;padding:0 5px;border-radius:5px;margin-right:4px;background:var(--soft2);color:var(--mute);line-height:16px}
+.wb-tb.gecti{background:var(--green-l);color:var(--green)}.wb-tb.kaldi{background:var(--red);color:#fff}
+.wb-test .sub{border-top:0;padding-top:0;margin-top:0!important}

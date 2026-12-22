@@ -4029,7 +4029,7 @@ async function viewContracts(main) {
 }
 
 // ---- DOKÜMAN ARŞİVİ ----
-const DCAT = { eposta: 'E-posta', teknik_sartname: 'Teknik Şartname', kapsam: 'Kapsam / İş Tanımı', onay: 'Onay', teklif: 'Teklif', liste: 'Liste / Tablo', sozlesme: 'Sözleşme / Protokol', toplanti: 'Toplantı Notu', rapor: 'Rapor', diger: 'Diğer' };
+const DCAT = { eposta: 'E-posta', teknik_sartname: 'Teknik Şartname', kapsam: 'Kapsam / İş Tanımı', onay: 'Onay', teklif: 'Teklif', liste: 'Liste / Tablo', sozlesme: 'Sözleşme / Protokol', toplanti: 'Toplantı Notu', rapor: 'Rapor', test: 'Test Kanıtı', diger: 'Diğer' };
 const DICO = { eposta: 'mail', teknik_sartname: 'doc', kapsam: 'list', onay: 'check', teklif: 'money', liste: 'list', sozlesme: 'doc', toplanti: 'chat', rapor: 'chart', diger: 'clip' };
 const DAPPR = { bekliyor: 'Onay bekliyor', onaylandi: 'Onaylandı', reddedildi: 'Reddedildi' };
 const DAPPR_T = { bekliyor: 't-bekliyor', onaylandi: 't-tamamlandi', reddedildi: 't-devam' };
@@ -6710,6 +6710,7 @@ async function wbsCard(box, w, edit, reload) {
   const nCrit = tree.filter((r) => !r.kids && CP.crit.has(r.id)).length;
   const cfl = new Set(plan.conflicts.map((c) => c.id));
   U.deps = deps; U.CP = CP;
+  const tstC = tree.filter((r) => !r.kids && !r.is_test && /test|uat/i.test(r.title.replace(/İ/g, 'i')));
   deps.forEach((d) => d.ext && (noOf[d.pred_id] = '↗' + d.ext.code.replace(/^[A-ZÇĞİÖŞÜ]+-/, '')));
   const H = {}; (hist || []).forEach((h) => (H[h.wbs_id] ||= []).push(h));
   const leaves = tree.filter((r) => !r.kids), today0 = isoToday();
@@ -6771,7 +6772,7 @@ async function wbsCard(box, w, edit, reload) {
     const who = r.owner_id ? pname(r.owner_id) : r.owner_text || '';
     const htip = hh.length ? '\nTarih geçmişi:\n' + hh.map((h) => `• ${fD(h.changed_at)} ${pname(h.changed_by)}: ${h.old_start !== h.new_start ? `başl. ${fD(h.old_start)}→${fD(h.new_start)} ` : ''}${h.old_end !== h.new_end ? `bitiş ${fD(h.old_end)}→${fD(h.new_end)} (${dDiff(h.old_end, h.new_end) > 0 ? '+' : ''}${dDiff(h.old_end, h.new_end)} gün)` : ''}${h.reason ? ` · “${h.reason}”` : ''}`).join('\n') : '';
     return `<div class="wb-r ${r.kids ? 'wph' : ''} ${cfl.has(r.id) ? 'cf' : ''} ${CP.crit.has(r.id) ? 'kr' : ''} l${r.lvl}" data-id="${r.id}" title="${esc(`${r.no} · ${r.title}${who ? '\nSorumlu: ' + who : ''}\n${fD(r.start_date)} → ${fD(r.end_date)} · %${Math.round(p)}${CP.crit.has(r.id) ? '\nKRİTİK YOL: gecikirse proje bitişi kayar' : CP.fl[r.id] != null && p < 100 ? `\nEsneklik: ${CP.fl[r.id]} gün (proje bitişini kaydırmadan)` : ''}${r.actual_start ? `\nFiili: ${fD(r.actual_start)} → ${r.actual_end ? fD(r.actual_end) : 'devam ediyor'}` : ''}${r.base_end && (r.base_end !== r.end_date || r.base_start !== r.start_date) ? `\nİlk plan: ${fD(r.base_start)} → ${fD(r.base_end)}` : ''}${r.note ? '\nNot: ' + r.note : ''}${htip}`)}">
-      <span class="no">${r.no}</span><span class="t">${r.kids ? `<a class="car" data-tg="${r.id}">${U.closed.has(r.id) ? '▸' : '▾'}</a>` : ''}${r.is_milestone ? '<i class="wb-ms">◆</i>' : ''}${r.fixed ? `<i class="wb-lk" title="Sabit tarih: bağımlılıkla kaydırılmaz">${ico('lock')}</i>` : ''}${CP.crit.has(r.id) && !r.kids ? '<i class="wb-kb" title="Kritik yol">K</i>' : ''}${cfl.has(r.id) ? `<i class="wb-cf" title="${esc((plan.conflicts.find((c) => c.id === r.id) || {}).why ? `Çakışma: öncül (${plan.conflicts.find((c) => c.id === r.id).why}) nedeniyle en erken ${fD(plan.conflicts.find((c) => c.id === r.id).req)} başlamalı` : '')}">⚠</i>` : ''}<span class="tt">${esc(r.title)}</span>${r.kids && U.closed.has(r.id) ? `<em class="wb-more">${tree.filter((x) => x.parent_id === r.id).length} alt satır</em>` : ''}${hh.length ? `<em class="wb-rev">↻ ${hh.length}</em>` : ''}</span>
+      <span class="no">${r.no}</span><span class="t">${r.kids ? `<a class="car" data-tg="${r.id}">${U.closed.has(r.id) ? '▸' : '▾'}</a>` : ''}${r.is_milestone ? '<i class="wb-ms">◆</i>' : ''}${r.fixed ? `<i class="wb-lk" title="Sabit tarih: bağımlılıkla kaydırılmaz">${ico('lock')}</i>` : ''}${CP.crit.has(r.id) && !r.kids ? '<i class="wb-kb" title="Kritik yol">K</i>' : ''}${r.is_test && !r.kids ? `<i class="wb-tb ${r.test_result || ''}" title="Test görevi · ${r.test_result === 'gecti' ? 'Geçti' : r.test_result === 'kaldi' ? 'Kaldı' : 'henüz test edilmedi'}">${r.test_result === 'gecti' ? 'T✓' : r.test_result === 'kaldi' ? 'T✗' : 'T'}</i>` : ''}${cfl.has(r.id) ? `<i class="wb-cf" title="${esc((plan.conflicts.find((c) => c.id === r.id) || {}).why ? `Çakışma: öncül (${plan.conflicts.find((c) => c.id === r.id).why}) nedeniyle en erken ${fD(plan.conflicts.find((c) => c.id === r.id).req)} başlamalı` : '')}">⚠</i>` : ''}<span class="tt">${esc(r.title)}</span>${r.kids && U.closed.has(r.id) ? `<em class="wb-more">${tree.filter((x) => x.parent_id === r.id).length} alt satır</em>` : ''}${hh.length ? `<em class="wb-rev">↻ ${hh.length}</em>` : ''}</span>
       <span class="pd" title="${esc(deps.filter((d) => d.succ_id === r.id).map((d) => `${noOf[d.pred_id]} · ${DEP_T[d.dep_type]}${d.lag_days ? ` ${d.lag_days > 0 ? '+' : ''}${d.lag_days} gün` : ''}`).join('\n'))}">${deps.filter((d) => d.succ_id === r.id).map((d) => depLbl(d, noOf[d.pred_id])).join(', ')}</span><span class="who">${who ? `<i class="gav">${esc(initials(who))}</i>${esc(who)}` : ''}</span><span class="d c">${dDiff(r.start_date, r.end_date)}</span>${prc(p)}<span class="d">${fDs(r.start_date)}</span><span class="d ${lt ? 'late' : ''}">${fDs(r.end_date)}</span></div>`;
   }).join('');
   const R = vis.map((r) => {
@@ -6787,7 +6788,7 @@ async function wbsCard(box, w, edit, reload) {
     if (r.base_end && (r.base_end !== r.end_date || r.base_start !== r.start_date)) b += `<i class="wb-gh" style="left:${X(r.base_start)}px;width:${Math.max(dDiff(r.base_start, r.base_end), 0.5) * DW}px" title="İlk plan ${fD(r.base_start)} → ${fD(r.base_end)}"></i>`;
     return `<div class="wb-tr ${r.kids ? 'wph' : ''}" data-id="${r.id}">${b}</div>`;
   }).join('');
-  box.innerHTML = head + kp + `<div class="wb-bar"><span class="seg" id="wbZ">${[['gun', 'Gün'], ['hafta', 'Hafta'], ['ay', 'Ay']].map(([k, l]) => `<a data-z="${k}" class="${U.z === k ? 'on' : ''}">${l}</a>`).join('')}</span><span class="seg"><a id="wbOpen">Tümünü Aç</a><a id="wbClose">Kapat</a></span><span class="seg"><a id="wbCp" class="${U.cp ? 'on' : ''}" title="Gecikirse proje bitişini kaydıran görevler">Kritik Yol${nCrit ? ` (${nCrit})` : ''}</a></span>${edit && tops.length > 1 ? '<span class="seg"><a id="wbSeq" title="Her aşama bir öncekinin bitişine bağlanır (Bitir → Başla)">Aşamaları Sırayla Bağla</a></span>' : ''}<span class="sp"></span>
+  box.innerHTML = head + kp + `<div class="wb-bar"><span class="seg" id="wbZ">${[['gun', 'Gün'], ['hafta', 'Hafta'], ['ay', 'Ay']].map(([k, l]) => `<a data-z="${k}" class="${U.z === k ? 'on' : ''}">${l}</a>`).join('')}</span><span class="seg"><a id="wbOpen">Tümünü Aç</a><a id="wbClose">Kapat</a></span><span class="seg"><a id="wbCp" class="${U.cp ? 'on' : ''}" title="Gecikirse proje bitişini kaydıran görevler">Kritik Yol${nCrit ? ` (${nCrit})` : ''}</a></span>${edit && tops.length > 1 ? '<span class="seg"><a id="wbSeq" title="Her aşama bir öncekinin bitişine bağlanır (Bitir → Başla)">Aşamaları Sırayla Bağla</a></span>' : ''}${edit && tstC.length ? `<span class="seg"><a id="wbTst" title="Adında “test” veya “UAT” geçen görevleri test görevi (kanıt gerekli) olarak işaretler">Test Görevlerini İşaretle (${tstC.length})</a></span>` : ''}<span class="sp"></span>
     <span class="wb-lg"><span><i class="wb-b" style="position:static;display:inline-block;width:16px;height:8px"></i>Görev (dolu kısım = ilerleme)</span><span><i class="wb-b late" style="position:static;display:inline-block;width:16px;height:8px"></i>Gecikmiş</span><span><i style="display:inline-block;width:16px;height:3px;background:#9AA2B4;vertical-align:2px"></i>İlk plan</span><span><i class="wb-b crit" style="position:static;display:inline-block;width:16px;height:8px"></i>Kritik</span><span><i class="wb-ac" style="position:static;display:inline-block;width:16px;vertical-align:2px"></i>Fiili</span><span>◆ Kilometre taşı</span></span></div>
     <div class="wb-g"><div class="wb-L"><div class="wb-hd"><span>WBS</span><span>Görev</span><span>Öncül</span><span>Sorumlu</span><span class="c">Gün</span><span>İlerleme</span><span>Başl.</span><span>Bitiş</span></div>${L}</div>
     <div class="wb-R" id="wbR"><div style="position:relative;width:${Wd}px;min-height:100%"><div class="wb-hd">${hd}</div>${cols}${wbsArrows(vis, deps, X, DW, cfl)}${today0 >= isoD(S0) ? `<i class="wb-td" style="left:${X(today0) + (U.z === 'gun' ? DW / 2 : 0)}px"></i>` : ''}${R}</div></div></div>`;
@@ -6799,6 +6800,11 @@ async function wbsCard(box, w, edit, reload) {
   $('#wbOpen', box).onclick = () => { U.closed.clear(); re(); };
   $('#wbClose', box).onclick = () => { tree.filter((r) => r.kids).forEach((r) => U.closed.add(r.id)); re(); };
   $('#wbCp', box).onclick = () => { U.cp = !U.cp; if (U.cp) U.closed.clear(); re(); };
+  $('#wbTst', box) && ($('#wbTst', box).onclick = async () => {
+    if (!confirm(`Adında “test” veya “UAT” geçen ${tstC.length} görev “Test görevi (kanıt gerekli)” olarak işaretlensin mi?\n\n${tstC.slice(0, 12).map((r) => `${r.no} ${r.title}`).join('\n')}${tstC.length > 12 ? `\n… +${tstC.length - 12}` : ''}\n\nBu görevler ancak sonuç “Geçti” ve kanıt dosyası varsa %100 yapılabilir. Zaten %100 olanlar etkilenmez.`)) return;
+    const { error } = await sb.from('wbs_items').update({ is_test: true }).in('id', tstC.map((r) => r.id)); if (error) return toast(error.message, true);
+    toast(`${tstC.length} görev test görevi olarak işaretlendi.`); reload();
+  });
   $('#wbSeq', box) && ($('#wbSeq', box).onclick = async () => {
     const T = tops.slice().sort((a, b) => a.sort - b.sort), add = [];
     for (let i = 1; i < T.length; i++) if (!deps.some((d) => d.pred_id === T[i - 1].id && d.succ_id === T[i].id)) add.push({ work_item_id: w.id, pred_id: T[i - 1].id, succ_id: T[i].id, dep_type: 'FS', lag_days: 0 });
@@ -6859,7 +6865,12 @@ function wbsForm(w, tree, r, H, edit, reload, parent0, deps = []) {
       <div class="full wb-pa">${(() => { const fl = U.CP?.fl?.[r.id], cr = U.CP?.crit?.has(r.id), ds = r.actual_start ? dDiff(r.start_date, r.actual_start) : null, de = r.actual_end ? dDiff(r.end_date, r.actual_end) : null;
         return `<span><small>Plan</small>${fD(r.start_date)} → ${fD(r.end_date)}</span><span><small>Fiili</small>${r.actual_start ? `${fD(r.actual_start)} → ${r.actual_end ? fD(r.actual_end) : 'devam ediyor'}` : 'başlamadı'}</span><span><small>Fark</small>${ds == null ? '—' : `başl. <b class="${ds > 0 ? 'late' : 'ok'}">${ds > 0 ? '+' : ''}${ds} gün</b>${de != null ? ` · bitiş <b class="${de > 0 ? 'late' : 'ok'}">${de > 0 ? '+' : ''}${de} gün</b>` : ''}`}</span><span><small>Kritik Yol</small>${Number(r.progress) >= 100 ? 'tamamlandı' : cr ? '<b class="late">Kritik: gecikirse proje bitişi kayar</b>' : fl != null ? `${fl} gün esneklik` : '—'}</span>`; })()}</div>
       <div class="full muted" style="font-size:11.5px;margin-top:-6px">Fiili başlangıç, ilerleme ilk girildiğinde bugünün tarihiyle otomatik dolar; fiili bitiş %100 olunca dolar. Gerçek tarih farklıysa elle düzeltebilirsiniz.</div>` : ''}
-      <div class="fld full wb-chks"><label class="chk"><input type="checkbox" name="is_milestone" ${r?.is_milestone ? 'checked' : ''} ${dis ? 'disabled' : ''}> Kilometre taşı (ör. Canlıya geçiş)</label>${kids ? '' : `<label class="chk"><input type="checkbox" name="fixed" ${r?.fixed ? 'checked' : ''} ${dis ? 'disabled' : ''}> Sabit tarih (bağımlılıkla kaydırılmasın)</label>`}</div>
+      <div class="fld full wb-chks"><label class="chk"><input type="checkbox" name="is_milestone" ${r?.is_milestone ? 'checked' : ''} ${dis ? 'disabled' : ''}> Kilometre taşı (ör. Canlıya geçiş)</label>${kids ? '' : `<label class="chk"><input type="checkbox" name="fixed" ${r?.fixed ? 'checked' : ''} ${dis ? 'disabled' : ''}> Sabit tarih (bağımlılıkla kaydırılmasın)</label><label class="chk"><input type="checkbox" name="is_test" ${r?.is_test ? 'checked' : ''} ${dis ? 'disabled' : ''}> Test görevi (kanıt gerekli)</label>`}</div>
+      ${kids ? '' : `<div class="full wb-test" id="wbT" ${r?.is_test ? '' : 'hidden'}><div class="sub" style="margin-top:4px">Test Sonucu ve Kanıt</div>
+        <div class="grid2">${fSel('test_result', 'Sonuç', { gecti: '✓ Geçti', kaldi: '✗ Kaldı' }, r?.test_result || '', { empty: 'Henüz test edilmedi', dis })}<div class="fld"><label>Son güncelleme</label><div class="muted" style="padding-top:8px;font-size:12.5px">${r?.test_at ? `${fDT(r.test_at)} · ${esc(pname(r.test_by))}` : '—'}</div></div></div>
+        <div class="fld full"><label>Test notu</label><textarea name="test_note" rows="2" maxlength="2000" placeholder="Ör. 25 senaryo çalıştırıldı, 2 hata giderildi" ${dis ? 'disabled' : ''}>${esc(r?.test_note || '')}</textarea></div>
+        <div class="fld full"><label>Kanıt dosyaları <span class="muted" style="font-weight:400">(ekran görüntüsü, tutanak, test raporu)</span></label><div id="wbEv" class="wb-ev">${ed ? '<span class="muted">Yükleniyor…</span>' : '<span class="muted">Kanıt dosyalarını satırı kaydettikten sonra ekleyebilirsiniz.</span>'}</div></div>
+        <p class="muted" style="font-size:11.5px;margin:0">Test görevi ancak sonuç <b>Geçti</b> ve en az bir kanıt dosyası varsa %100 yapılabilir. Dosyalar projenin Doküman Arşivi’ne “Test Kanıtı” olarak da kaydedilir.</p></div>`}
       ${ed ? `<div class="sub full">Bağımlılıklar</div><div class="full wb-deps">
         ${deps.filter((d) => d.succ_id === r.id).map((d) => { const p = tree.find((x) => x.id === d.pred_id) || { no: `<a href="#/wbs?p=${d.ext.pno}" class="wb-xp">${esc(d.ext.code)}</a>`, title: d.ext.title + ` (bitiş ${fD(d.ext.e)} · %${Math.round(d.ext.prog)})`, x: 1 }; return `<div class="wb-dp ${p.x ? 'ext' : ''}"><span><b>${p.no}</b> ${esc(p.title)}</span><span class="muted">${DEP_T[d.dep_type]}${d.lag_days ? ` · ${d.lag_days > 0 ? '+' : ''}${d.lag_days} gün` : ''}</span>${edit ? `<a data-dd="${d.id}" title="Kaldır">${ico('x')}</a>` : ''}</div>`; }).join('') || '<div class="muted" style="font-size:12.5px">Öncülü yok: bu satır başka bir satıra bağlı değil.</div>'}
         ${edit ? `<div class="wb-dadd"><select id="dpP"><option value="">+ Öncül seç (bu satırdan önce gelmesi gereken)…</option>${tree.filter((x) => x.id !== r.id && !String(x.no + '.').startsWith(r.no + '.') && !String(r.no + '.').startsWith(x.no + '.') && !deps.some((d) => d.succ_id === r.id && d.pred_id === x.id)).map((x) => `<option value="${x.id}">${'\u2003'.repeat(x.lvl)}${x.no} ${esc(x.title.slice(0, 70))}</option>`).join('')}</select><select id="dpT">${Object.entries(DEP_T).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select><input id="dpL" type="number" value="0" title="Gün farkı (+ bekleme, − örtüşme)" style="width:70px"><button type="button" class="btn sm" id="dpAdd">Ekle</button></div>
@@ -6926,11 +6937,41 @@ function wbsForm(w, tree, r, H, edit, reload, parent0, deps = []) {
     const { error } = await sb.from('wbs_items').delete().eq('id', r.id); if (error) return toast(error.message, true);
     toast('WBS satırı silindi.'); close(); reload();
   });
+  let evN = 0;
+  const tb = f.querySelector('[name=is_test]'); tb && (tb.onchange = () => { $('#wbT', f).hidden = !tb.checked; });
+  const evLoad = async () => {
+    const box = $('#wbEv', f); if (!box || !ed) return;
+    const { data } = await rawFrom('documents').select('id,title,file_name,file_path,file_size,created_at,created_by').eq('wbs_id', r.id).order('created_at');
+    evN = (data || []).length;
+    box.innerHTML = (data || []).map((d) => `<div class="wb-evr"><a data-evo="${esc(d.file_path)}">${ico('clip')}${esc(d.file_name || d.title)}</a><span class="muted">${fDT(d.created_at)} · ${esc(pname(d.created_by))}</span></div>`).join('')
+      + (edit ? `<button type="button" class="btn sm o" id="wbEvAdd">${ico('upload')}Kanıt Ekle</button>` : '') + (!evN && !edit ? '<span class="muted">Kanıt yok.</span>' : '');
+    $$('[data-evo]', box).forEach((a) => (a.onclick = async () => { const { data: u, error } = await sb.storage.from('belgeler').createSignedUrl(a.dataset.evo, 120); if (error) return toast(error.message, true); window.open(u.signedUrl, '_blank', 'noopener'); }));
+    $('#wbEvAdd', box) && ($('#wbEvAdd', box).onclick = () => pickFiles(async (files) => {
+      const b = $('#wbEvAdd', box); b.disabled = true; let ok = 0;
+      for (const file of files) {
+        if (file.size > 26214400) { toast(`${file.name}: 25 MB sınırını aşıyor.`, true); continue; }
+        b.textContent = `Yükleniyor… ${ok + 1}/${files.length}`;
+        const path = `${w.id}/${crypto.randomUUID()}/${safeKey(file.name)}`;
+        const up = await sb.storage.from('belgeler').upload(path, file, { contentType: file.type || 'application/octet-stream', upsert: false });
+        if (up.error) { toast(`${file.name}: ${up.error.message}`, true); continue; }
+        const ins = await sb.from('documents').insert({ work_item_id: w.id, wbs_id: r.id, created_by: S.me.id, category: 'test', title: `Test kanıtı · ${r.no} ${r.title}`.slice(0, 300), doc_date: new Date().toISOString(), file_path: path, file_name: file.name.slice(0, 250), file_size: file.size, mime_type: file.type || null });
+        if (ins.error) { await sb.storage.from('belgeler').remove([path]); toast(`${file.name}: ${trErr(ins.error)}`, true); continue; }
+        ok++;
+      }
+      if (ok) toast(ok === 1 ? 'Kanıt dosyası eklendi.' : `${ok} kanıt dosyası eklendi.`);
+      evLoad();
+    }));
+  };
+  evLoad();
   f.onsubmit = async (ev) => {
     ev.preventDefault();
     const fd = Object.fromEntries(new FormData(f));
     const row = { title: fd.title.trim(), parent_id: fd.parent_id || null, owner_id: fd.owner_id || null, owner_text: (fd.owner_text || '').trim() || null, is_milestone: !!fd.is_milestone, note: (fd.note || '').trim() || null };
-    if (!kids) row.fixed = !!fd.fixed;
+    if (!kids) { row.fixed = !!fd.fixed; row.is_test = !!fd.is_test; if (row.is_test) { row.test_result = fd.test_result || null; row.test_note = (fd.test_note || '').trim() || null; } }
+    if (!kids && row.is_test && Number(fd.progress || 0) >= 100 && !(Number(r?.progress) >= 100)) {
+      if (row.test_result !== 'gecti') return toast('Test görevi %100 yapılamaz: önce test sonucunu “Geçti” olarak girin.', true);
+      if (!evN) return toast('Test görevi %100 yapılamaz: en az bir test kanıtı dosyası ekleyin.', true);
+    }
     if (!kids) { row.start_date = fd.start_date; row.end_date = fd.end_date; row.progress = Number(fd.progress || 0); }
     if (ed && !kids) { row.actual_start = row.progress > 0 || fd.actual_start !== (r.actual_start || '') ? fd.actual_start || null : null; row.actual_end = row.progress >= 100 ? fd.actual_end || null : null; if (row.actual_start && row.actual_end && row.actual_end < row.actual_start) return toast('Fiili bitiş, fiili başlangıçtan önce olamaz.', true); }
     if (!kids && row.end_date < row.start_date) return toast('Bitiş, başlangıçtan önce olamaz.', true);

@@ -60,7 +60,7 @@ const RAG: Record<string, { c: string; bg: string; t: string }> = {
   yesil: { c: '#1E8E4E', bg: '#E7F6EE', t: 'Yeşil' },
 };
 const ragOf = (p: P) => (p.manual?.rag || p.auto_rag) as string;
-const ST: Record<string, string> = { bekliyor: 'Beklemede', yapilacak: 'Yapılacak', devam: 'Devam ediyor', test: 'Test', tamamlandi: 'Tamamlandı', iptal: 'İptal' };
+const ST: Record<string, string> = { planlama: 'Planlamada', bekliyor: 'Beklemede', yapilacak: 'Yapılacak', devam: 'Devam ediyor', test: 'Test', tamamlandi: 'Tamamlandı', iptal: 'İptal' };
 
 // eksik bilgi bölümü (ana sayfadaki "Eksik Bilgiler" kartıyla aynı kontroller)
 function missingH(M: P) {
@@ -98,7 +98,7 @@ function render(R: P, name?: string | null, co?: P) {
       <table width="100%" cellpadding="0" cellspacing="0"><tr>
         <td style="font:700 14px Arial,sans-serif"><a href="${esc(APP_URL)}#/kayit/${esc(p.no)}" style="color:#0B084B;text-decoration:none">${esc(p.code)} · ${esc(p.title)}</a></td>
         <td align="right" style="white-space:nowrap"><span style="background:${RAG[k].bg};color:${RAG[k].c};padding:3px 9px;border-radius:10px;font:700 11px Arial,sans-serif">${p.status === 'tamamlandi' ? 'TAMAMLANDI' : RAG[k].t.toUpperCase()}</span>${trend}</td></tr></table>
-      <div style="color:#5B6472;font-size:12px;margin-top:3px">${esc(p.owner || '—')} · ${esc(ST[p.status] || p.status)} · ${fD(p.start)} → ${fD(p.due)}${prog != null ? ` · İlerleme <b>%${prog}</b>` : ''}</div>
+      <div style="color:#5B6472;font-size:12px;margin-top:3px">${esc(p.owner || '—')} · ${esc(ST[p.status] || p.status)} · ${fD(p.start)} → ${p.due ? fD(p.due) : p.est_due ? '~' + fD(p.est_due) + ' (tahmini)' : '—'}${prog != null ? ` · İlerleme <b>%${prog}</b>` : ''}</div>
       ${prog != null ? `<div style="background:#E3E6EC;height:6px;border-radius:3px;margin-top:6px"><div style="background:${RAG[k].c};width:${Math.max(2, Math.min(100, prog))}%;height:6px;border-radius:3px"></div></div>` : ''}
       ${(() => { const b = Number(p.budget) || 0, r = Number(p.cost?.real) || 0, pl = Number(p.cost?.plan) || 0; if (!b && !r && !pl) return ''; const pc = b ? Math.round((r / b) * 100) : null; return `<div style="color:#5B6472;font-size:12px;margin-top:6px">Harcanan <b style="color:#1A1F2B">${tl(r)}</b>${b ? ` / Bütçe <b style="color:#1A1F2B">${tl(b)}</b> <b style="color:${pc! > 100 ? '#C8102E' : pc! >= 80 ? '#C98A00' : '#1E8E4E'}">(%${pc})</b>` : ' · bütçe girilmedi'}${pl ? ` · planlanan ${tl(pl)}` : ''}</div>`; })()}
       ${m.summary ? `<div style="margin-top:8px">${nl(m.summary)}</div>` : ''}

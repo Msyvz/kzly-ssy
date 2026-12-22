@@ -80,6 +80,10 @@ svg.i{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 .t-devam{background:var(--red-l);color:var(--red)}
 .t-test{background:var(--navy-l);color:var(--navy)}
 .t-bekliyor{background:var(--amber-l);color:var(--amber-d)}
+.t-planlama{background:#ECE9FA;color:#4B3FA0}
+[data-theme=dark] .t-planlama{background:#2C2750;color:#C9C1F5}
+.est{font-style:italic;color:var(--ink3)}
+.gbar.g-est{background-image:repeating-linear-gradient(45deg,rgba(255,255,255,.35) 0 6px,transparent 6px 12px);outline:1.5px dashed rgba(0,0,0,.25);outline-offset:-1.5px}
 .t-tamamlandi{background:var(--green-l);color:var(--green)}
 .t-yapilacak,.t-iptal{background:var(--soft2);color:var(--ink3)}
 .pr{font-size:11px;font-weight:700;border-radius:5px;padding:2px 7px;white-space:nowrap}

@@ -125,7 +125,51 @@ export async function kurulPptx(D) {
     s.addNotes('Durum renkleri Haftalık Durum ekranındaki değerlendirmeden gelir; elle renk girilmemişse sistem otomatik hesaplar.');
   });
 
-  // 4) risk özeti + risk listesi
+  // 4) maliyet özeti + şirket tablosu (dönem paneldeki seçimle aynı)
+  const K = D.cost;
+  if (K) {
+    pres.addSection({ title: 'Maliyetler' });
+    const s5 = pres.addSlide({ masterName: 'ICERIK', sectionTitle: 'Maliyetler' });
+    s5.addText(K.title, { placeholder: 'title' });
+    K.stats.forEach(([v, l, sub, warn], i) => {
+      const x = 0.5 + i * (sw + sg);
+      s5.addShape(pres.shapes.ROUNDED_RECTANGLE, { x, y: 1.15, w: sw, h: 1.25, rectRadius: 0.08, fill: { color: C.background2 }, line: { type: 'none' }, objectName: 'Maliyet karti ' + (i + 1) });
+      s5.addText(v, tb({ x: x + 0.18, y: 1.25, w: sw - 0.36, h: 0.55, fontSize: 28, bold: true, color: warn ? C.accent1 : C.text2, fit: 'shrink' }));
+      s5.addText(l, tb({ x: x + 0.18, y: 1.8, w: sw - 0.36, h: 0.27, fontSize: 12, bold: true, color: C.text1 }));
+      s5.addText(sub, tb({ x: x + 0.18, y: 2.06, w: sw - 0.36, h: 0.27, fontSize: 10, color: '6B7383', fit: 'shrink' }));
+    });
+    const mx = Math.max(0, ...K.byCo.map((c) => c.tot)), mn = mx >= 1e6, dv = mn ? 1e6 : 1e3, thr = Math.round((mx / dv) * 0.07 * 100) / 100; // küçük dilimlerde etiket gizlenir
+    const SC = { it: HEX.dk2, D: HEX.accent1, L: HEX.accent4, G: HEX.accent3, O: HEX.accent5 };
+    if (K.series.length) {
+      s5.addChart(pres.charts.BAR, K.series.map(([nm, k]) => ({ name: nm, labels: K.byCo.map((c) => c.short), values: K.byCo.map((c) => Math.round((c[k] / dv) * 10) / 10) })), {
+        x: 0.5, y: 2.6, w: 5.6, h: 2.5, barDir: 'bar', barGrouping: 'stacked', chartColors: K.series.map(([, k]) => SC[k]),
+        showTitle: true, title: `Şirketlere göre dönem maliyeti (${mn ? 'milyon ₺' : 'bin ₺'})`, titleFontSize: 12, titleColor: HEX.dk2, titleFontFace: '+mj-lt',
+        showValue: true, dataLabelPosition: 'ctr', dataLabelColor: 'FFFFFF', dataLabelFontSize: 9, dataLabelFormatCode: `[<${thr}]"";${mn ? '0.0' : '#,##0'}`, dataLabelFontFace: '+mn-lt',
+        catAxisLabelColor: '5A6272', catAxisLabelFontSize: 11, catAxisLabelFontFace: '+mn-lt', catAxisOrientation: 'maxMin',
+        valAxisHidden: true, valGridLine: { style: 'none' }, catGridLine: { style: 'none' },
+        showLegend: true, legendPos: 'b', legendFontSize: 10, legendColor: '5A6272', legendFontFace: '+mn-lt', barGapWidthPct: 60, objectName: 'Maliyet grafigi' });
+    } else {
+      s5.addShape(pres.shapes.ROUNDED_RECTANGLE, { x: 0.5, y: 2.6, w: 5.6, h: 2.5, rectRadius: 0.08, fill: { color: C.background2 }, line: { type: 'none' }, objectName: 'Maliyet bos' });
+      s5.addText('Bu dönem için gerçekleşen maliyet ya da IT faturası kaydı yok.', tb({ x: 0.8, y: 2.6, w: 5.0, h: 2.5, fontSize: 14, color: '6B7383', align: 'center', valign: 'middle' }));
+    }
+    s5.addShape(pres.shapes.ROUNDED_RECTANGLE, { x: 6.4, y: 2.6, w: 3.1, h: 2.5, rectRadius: 0.08, fill: { color: C.background2 }, line: { type: 'none' }, objectName: 'Maliyet one cikanlar karti' });
+    s5.addText('Öne çıkanlar', tb({ x: 6.6, y: 2.72, w: 2.7, h: 0.3, fontSize: 13, bold: true, color: C.text2 }));
+    s5.addText(K.bullets.map((t, i) => ({ text: t, options: { bullet: true, breakLine: i < K.bullets.length - 1 } })),
+      tb({ x: 6.6, y: 3.05, w: 2.75, h: 1.95, fontSize: 11, color: C.text1, paraSpaceAfter: 6, valign: 'top', fit: 'shrink', objectName: 'Maliyet one cikanlar' }));
+    s5.addNotes(`Dönem: ${K.label} (Denge Grubu panelinde seçili dönem). Gerçekleşen maliyetler: donanım = donanım, cihaz, kira; lisans = lisans, bakım; geliştirme = geliştirme, danışmanlık. IT faturası, IT Fatura Kontrolü ekranındaki dönem faturalarının toplamıdır.`);
+
+    const s6 = pres.addSlide({ masterName: 'ICERIK', sectionTitle: 'Maliyetler' });
+    s6.addText(`Şirket bazında maliyet ve açık talepler · ${K.label.replace(/ \(.*\)$/, '')}`, { placeholder: 'title' });
+    const m = (v) => (v ? (v >= 1e6 ? (v / 1e6).toLocaleString('tr-TR', { maximumFractionDigits: 1 }) + ' mn ₺' : v >= 1e3 ? Math.round(v / 1e3).toLocaleString('tr-TR') + ' bin ₺' : Math.round(v).toLocaleString('tr-TR') + ' ₺') : '—');
+    const hdr = ['Şirket', 'IT faturası', 'Donanım', 'Lisans', 'Geliştirme', 'Diğer', 'Toplam', 'Açık talep'].map((t, j) => ({ text: t, options: { bold: true, color: 'FFFFFF', fill: { color: HEX.dk2 }, align: j && j < 7 ? 'right' : 'left' } }));
+    const row = (r, i, tot) => r.map((v, j) => ({ text: j === 0 || j === 7 ? String(v) : m(v), options: { fill: { color: tot ? 'E6E8F0' : i % 2 ? HEX.lt2 : 'FFFFFF' }, bold: tot || j === 0 || j === 6, align: j && j < 7 ? 'right' : 'left', fontSize: j === 7 ? 9.5 : 10.5 } }));
+    const rows = [...K.rows.map((r, i) => row(r, i, false)), row(K.total, 0, true)];
+    s6.addTable([hdr, ...rows], { x: 0.5, y: 1.15, w: 9, colW: [1.25, 1.05, 0.95, 0.95, 1.0, 0.8, 1.1, 1.9], fontSize: 10.5, color: HEX.dk1, rowH: 0.42, valign: 'middle', margin: [0, 0.08, 0, 0.08], border: { type: 'solid', pt: 0.5, color: 'E2E5EA' }, autoPage: false, objectName: 'Maliyet tablosu' });
+    s6.addText('Açık talep: maliyeti henüz gerçekleşmemiş donanım (D), lisans (L) ve geliştirme (G) talepleri; onaylandıkça önümüzdeki dönem maliyetlerine yansır.',
+      tb({ x: 0.5, y: Math.min(4.6, 1.15 + (rows.length + 1) * 0.42 + 0.2), w: 9, h: 0.45, fontSize: 10, color: '6B7383', objectName: 'Maliyet aciklamasi' }));
+  }
+
+  // 5) risk özeti + risk listesi
   const R = D.risk, LC = { 4: HEX.accent1, 3: 'E8711A', 2: HEX.accent4, 1: HEX.accent3 };
   if (R) {
     pres.addSection({ title: 'Riskler' });

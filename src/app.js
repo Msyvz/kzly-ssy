@@ -6667,6 +6667,23 @@ function wbsLoad(main, q, data, par, list, sel, opt, tabs) {
   }));
 }
 const isoWeek = (iso) => { const d = dt(iso); d.setDate(d.getDate() + 3 - ((d.getDay() + 6) % 7)); const y = new Date(d.getFullYear(), 0, 4); return 1 + Math.round(((d - y) / 864e5 - 3 + ((y.getDay() + 6) % 7)) / 7); };
+// Projeler arası bağımlılık: dış öncüllerin tarihleri (d.ext) ve bu projeye bağlı dış ardıllar (WBS_UI[w.id].out)
+async function wbsExt(w, deps0, inT) {
+  const U = (WBS_UI[w.id] ||= { closed: new Set(), z: 'gun' });
+  const extIds = [...new Set(deps0.filter((d) => !inT.has(d.pred_id)).map((d) => d.pred_id))];
+  const outQ = inT.size ? rawFrom('wbs_deps').select('*').in('pred_id', [...inT]).neq('work_item_id', w.id).then((r) => r, () => ({ data: [] })) : { data: [] };
+  const [{ data: ex }, { data: out }] = await Promise.all([extIds.length ? rawFrom('wbs_items').select('id,work_item_id,title,start_date,end_date,progress').in('id', extIds) : { data: [] }, outQ]);
+  const proj = (id) => itemById(id);
+  const E = Object.fromEntries((ex || []).map((r) => [r.id, r]));
+  deps0.forEach((d) => { const r = E[d.pred_id]; if (!r) return; const p = proj(r.work_item_id);
+    d.ext = { s: r.start_date, e: r.end_date, prog: Number(r.progress), title: r.title, pid: r.work_item_id, pno: p?.item_no, code: p ? rc(p) : 'Diğer proje', lbl: `${p ? rc(p) : 'Diğer proje'} › ${r.title}` }; });
+  U.out = [];
+  if (out?.length) {
+    const { data: sx } = await rawFrom('wbs_items').select('id,work_item_id,title,start_date').in('id', [...new Set(out.map((d) => d.succ_id))]);
+    const S = Object.fromEntries((sx || []).map((r) => [r.id, r]));
+    U.out = out.filter((d) => S[d.succ_id]).map((d) => { const s = S[d.succ_id], p = proj(s.work_item_id); return { ...d, code: p ? rc(p) : 'Diğer proje', pno: p?.item_no, title: s.title, s: s.start_date }; });
+  }
+}
 // WBS değişince projenin hesaplanan alanlarını (tarih, % tamamlanma) tazele; liste önbelleğini de güncelle
 async function wbsFresh(w) {
   const { data } = await rawFrom('work_items').select('*').eq('id', w.id).maybeSingle();
@@ -6684,13 +6701,16 @@ async function wbsCard(box, w, edit, reload) {
   if (error) { box.innerHTML = `<div class="ch">${ico('list')}WBS</div><div class="muted">WBS yüklenemedi: ${esc(error.message)}</div>`; return; }
   const U = (WBS_UI[w.id] ||= { closed: new Set(), z: 'gun' });
   const tree = wbsTree(rows || []);
-  const deps = (deps0 || []).filter((d) => tree.some((r) => r.id === d.pred_id) && tree.some((r) => r.id === d.succ_id));
+  const inT = new Set(tree.map((r) => r.id));
+  await wbsExt(w, deps0 || [], inT);
+  const deps = (deps0 || []).filter((d) => inT.has(d.succ_id) && (inT.has(d.pred_id) || d.ext));
   const noOf = Object.fromEntries(tree.map((r) => [r.id, r.no]));
   const plan = tree.length ? wbsSchedule(tree, deps) : { changes: [], conflicts: [] };
   const CP = tree.length ? wbsCritical(tree, deps) : { fl: {}, crit: new Set() };
   const nCrit = tree.filter((r) => !r.kids && CP.crit.has(r.id)).length;
   const cfl = new Set(plan.conflicts.map((c) => c.id));
   U.deps = deps; U.CP = CP;
+  deps.forEach((d) => d.ext && (noOf[d.pred_id] = '↗' + d.ext.code.replace(/^[A-ZÇĞİÖŞÜ]+-/, '')));
   const H = {}; (hist || []).forEach((h) => (H[h.wbs_id] ||= []).push(h));
   const leaves = tree.filter((r) => !r.kids), today0 = isoToday();
   const late = (r) => Number(r.progress) < 100 && r.end_date < today0;
@@ -6807,7 +6827,7 @@ function bindWbsHead(box, w, edit, tree, reload) {
   $('#wbExp', box) && ($('#wbExp', box).onclick = () => {
     const deps = WBS_UI[w.id]?.deps || [];
     const rows = [['WBS', 'Görev', 'Öncül', 'Sorumlu', 'Süre (gün)', 'İlerleme %', 'Başlangıç', 'Bitiş', 'İlk Plan Başlangıç', 'İlk Plan Bitiş', 'Kilometre Taşı', 'Not']].concat(
-      tree.map((r) => [r.no, '  '.repeat(r.lvl) + r.title, deps.filter((d) => d.succ_id === r.id).map((d) => depLbl(d, (tree.find((x) => x.id === d.pred_id) || {}).no)).join(', '), r.owner_id ? pname(r.owner_id) : r.owner_text || '', dDiff(r.start_date, r.end_date), Math.round(Number(r.progress)), fD(r.start_date), fD(r.end_date), r.base_start ? fD(r.base_start) : '', r.base_end ? fD(r.base_end) : '', r.is_milestone ? 'Evet' : '', r.note || '']));
+      tree.map((r) => [r.no, '  '.repeat(r.lvl) + r.title, deps.filter((d) => d.succ_id === r.id).map((d) => depLbl(d, (tree.find((x) => x.id === d.pred_id) || {}).no || d.ext?.code)).join(', '), r.owner_id ? pname(r.owner_id) : r.owner_text || '', dDiff(r.start_date, r.end_date), Math.round(Number(r.progress)), fD(r.start_date), fD(r.end_date), r.base_start ? fD(r.base_start) : '', r.base_end ? fD(r.base_end) : '', r.is_milestone ? 'Evet' : '', r.note || '']));
     const csv = '\ufeff' + rows.map((r) => r.map((c) => `"${String(c ?? '').replace(/"/g, '""')}"`).join(';')).join('\r\n');
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })); a.download = `${rc(w)}_WBS.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   });
@@ -6841,9 +6861,12 @@ function wbsForm(w, tree, r, H, edit, reload, parent0, deps = []) {
       <div class="full muted" style="font-size:11.5px;margin-top:-6px">Fiili başlangıç, ilerleme ilk girildiğinde bugünün tarihiyle otomatik dolar; fiili bitiş %100 olunca dolar. Gerçek tarih farklıysa elle düzeltebilirsiniz.</div>` : ''}
       <div class="fld full wb-chks"><label class="chk"><input type="checkbox" name="is_milestone" ${r?.is_milestone ? 'checked' : ''} ${dis ? 'disabled' : ''}> Kilometre taşı (ör. Canlıya geçiş)</label>${kids ? '' : `<label class="chk"><input type="checkbox" name="fixed" ${r?.fixed ? 'checked' : ''} ${dis ? 'disabled' : ''}> Sabit tarih (bağımlılıkla kaydırılmasın)</label>`}</div>
       ${ed ? `<div class="sub full">Bağımlılıklar</div><div class="full wb-deps">
-        ${deps.filter((d) => d.succ_id === r.id).map((d) => { const p = tree.find((x) => x.id === d.pred_id); return `<div class="wb-dp"><span><b>${p.no}</b> ${esc(p.title)}</span><span class="muted">${DEP_T[d.dep_type]}${d.lag_days ? ` · ${d.lag_days > 0 ? '+' : ''}${d.lag_days} gün` : ''}</span>${edit ? `<a data-dd="${d.id}" title="Kaldır">${ico('x')}</a>` : ''}</div>`; }).join('') || '<div class="muted" style="font-size:12.5px">Öncülü yok: bu satır başka bir satıra bağlı değil.</div>'}
-        ${edit ? `<div class="wb-dadd"><select id="dpP"><option value="">+ Öncül seç (bu satırdan önce gelmesi gereken)…</option>${tree.filter((x) => x.id !== r.id && !String(x.no + '.').startsWith(r.no + '.') && !String(r.no + '.').startsWith(x.no + '.') && !deps.some((d) => d.succ_id === r.id && d.pred_id === x.id)).map((x) => `<option value="${x.id}">${'\u2003'.repeat(x.lvl)}${x.no} ${esc(x.title.slice(0, 70))}</option>`).join('')}</select><select id="dpT">${Object.entries(DEP_T).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select><input id="dpL" type="number" value="0" title="Gün farkı (+ bekleme, − örtüşme)" style="width:70px"><button type="button" class="btn sm" id="dpAdd">Ekle</button></div>` : ''}
+        ${deps.filter((d) => d.succ_id === r.id).map((d) => { const p = tree.find((x) => x.id === d.pred_id) || { no: `<a href="#/wbs?p=${d.ext.pno}" class="wb-xp">${esc(d.ext.code)}</a>`, title: d.ext.title + ` (bitiş ${fD(d.ext.e)} · %${Math.round(d.ext.prog)})`, x: 1 }; return `<div class="wb-dp ${p.x ? 'ext' : ''}"><span><b>${p.no}</b> ${esc(p.title)}</span><span class="muted">${DEP_T[d.dep_type]}${d.lag_days ? ` · ${d.lag_days > 0 ? '+' : ''}${d.lag_days} gün` : ''}</span>${edit ? `<a data-dd="${d.id}" title="Kaldır">${ico('x')}</a>` : ''}</div>`; }).join('') || '<div class="muted" style="font-size:12.5px">Öncülü yok: bu satır başka bir satıra bağlı değil.</div>'}
+        ${edit ? `<div class="wb-dadd"><select id="dpP"><option value="">+ Öncül seç (bu satırdan önce gelmesi gereken)…</option>${tree.filter((x) => x.id !== r.id && !String(x.no + '.').startsWith(r.no + '.') && !String(r.no + '.').startsWith(x.no + '.') && !deps.some((d) => d.succ_id === r.id && d.pred_id === x.id)).map((x) => `<option value="${x.id}">${'\u2003'.repeat(x.lvl)}${x.no} ${esc(x.title.slice(0, 70))}</option>`).join('')}</select><select id="dpT">${Object.entries(DEP_T).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select><input id="dpL" type="number" value="0" title="Gün farkı (+ bekleme, − örtüşme)" style="width:70px"><button type="button" class="btn sm" id="dpAdd">Ekle</button></div>
+          <a class="wb-xtg" id="dpXo">${ico('plus')}Başka projedeki bir göreve bağla</a>
+          <div class="wb-dadd wb-xadd" id="dpX" hidden><select id="dpXp"><option value="">Proje seçin…</option>${(S.items || []).filter((x) => x.id !== w.id && PLAN_TYPES.includes(x.item_type) && x.status !== 'iptal').sort((a, b) => String(rc(a)).localeCompare(String(rc(b)))).map((x) => `<option value="${x.id}">${esc(rc(x))} · ${esc(x.title.slice(0, 60))}</option>`).join('')}</select><select id="dpXt" disabled><option value="">Önce proje seçin</option></select></div>` : ''}
         ${deps.filter((d) => d.pred_id === r.id).length ? `<div class="muted" style="font-size:12px;margin-top:6px">Bu satıra bağlı olanlar (ardıllar): ${deps.filter((d) => d.pred_id === r.id).map((d) => { const s = tree.find((x) => x.id === d.succ_id); return `<b>${s.no}</b>`; }).join(', ')}</div>` : ''}
+        ${(WBS_UI[w.id]?.out || []).filter((d) => d.pred_id === r.id).length ? `<div class="wb-xout">${ico('warn')}<span><b>Başka projeler bu göreve bağlı:</b> ${(WBS_UI[w.id].out).filter((d) => d.pred_id === r.id).map((d) => `<a href="#/wbs?p=${d.pno}">${esc(d.code)}</a> › ${esc(d.title)} <span class="muted">(${fD(d.s)})</span>`).join(' · ')}<br><small>Bu görevin tarihini kaydırırsanız o projelerde uyarı çıkar.</small></span></div>` : ''}
       </div>` : '<div class="full muted" style="font-size:12px">Bağımlılıkları (öncül) satırı kaydettikten sonra ekleyebilirsiniz.</div>'}
       ${fTa('note', 'Not / Teslimat', r?.note, { dis })}
       <div class="fld full wb-shf" id="wsh" style="display:none"><label class="chk"><input type="checkbox" name="shift_next" checked ${dis ? 'disabled' : ''}> <span id="wsht"></span></label></div>
@@ -6881,8 +6904,17 @@ function wbsForm(w, tree, r, H, edit, reload, parent0, deps = []) {
     close(); reload();
   };
   $$('[data-dd]', f).forEach((a) => (a.onclick = async () => { const { error } = await sb.from('wbs_deps').delete().eq('id', a.dataset.dd); if (error) return toast(error.message, true); toast('Bağımlılık kaldırıldı.'); U.auto = true; close(); reload(); }));
+  $('#dpXo', f) && ($('#dpXo', f).onclick = () => { const x = $('#dpX', f); x.hidden = !x.hidden; $('#dpP', f).disabled = !x.hidden; $('#dpXo', f).classList.toggle('on', !x.hidden); });
+  $('#dpXp', f) && ($('#dpXp', f).onchange = async (e) => {
+    const s = $('#dpXt', f); s.disabled = true; s.innerHTML = '<option value="">Yükleniyor…</option>';
+    if (!e.target.value) { s.innerHTML = '<option value="">Önce proje seçin</option>'; return; }
+    const { data } = await rawFrom('wbs_items').select('*').eq('work_item_id', e.target.value);
+    const T = wbsTree(data || []);
+    s.innerHTML = T.length ? `<option value="">Görev seçin…</option>${T.map((x) => `<option value="${x.id}">${'\u2003'.repeat(x.lvl)}${x.no} ${esc(x.title.slice(0, 60))} · ${fD(x.end_date)}</option>`).join('')}` : '<option value="">Bu projede WBS yok</option>';
+    s.disabled = !T.length;
+  });
   $('#dpAdd', f) && ($('#dpAdd', f).onclick = async () => {
-    const pid = $('#dpP', f).value; if (!pid) return toast('Önce öncül satırı seçin.', true);
+    const xo = !$('#dpX', f).hidden, pid = xo ? $('#dpXt', f).value : $('#dpP', f).value; if (!pid) return toast(xo ? 'Önce başka projeden görevi seçin.' : 'Önce öncül satırı seçin.', true);
     const { error } = await sb.from('wbs_deps').insert({ work_item_id: w.id, pred_id: pid, succ_id: r.id, dep_type: $('#dpT', f).value, lag_days: Number($('#dpL', f).value || 0) });
     if (error) return toast(error.message, true);
     toast('Bağımlılık eklendi; tarihler kontrol ediliyor…'); U.auto = true; close(); reload();
@@ -7039,8 +7071,9 @@ function wbsSchedule(tree, deps, force = false) {
   const preds = {}; deps.forEach((d) => (preds[d.succ_id] ||= []).push(d));
   const anc = (r) => { const a = []; let p = by[r.parent_id]; while (p) { a.push(p); p = by[p.parent_id]; } return a; };
   const reqOf = (id, dur) => (preds[id] || []).map((d) => {
-    if (!by[d.pred_id]) return null;
-    const P = span(d.pred_id);
+    if (!by[d.pred_id] && !d.ext) return null;
+    const P = by[d.pred_id] ? span(d.pred_id) : { s: d.ext.s, e: d.ext.e };
+    if (!by[d.pred_id]) { const v = d.dep_type === 'SS' ? addD(P.s, d.lag_days) : d.dep_type === 'FF' ? addD(P.e, d.lag_days - dur) : addD(P.e, d.lag_days); return { v, why: d.ext.lbl }; }
     const v = d.dep_type === 'SS' ? addD(P.s, d.lag_days) : d.dep_type === 'FF' ? addD(P.e, d.lag_days - dur) : addD(P.e, d.lag_days);
     return { v, why: `${by[d.pred_id].no} ${by[d.pred_id].title}` };
   }).filter(Boolean);

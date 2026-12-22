@@ -1394,3 +1394,9 @@ html[data-theme=dark] .wb-b.crit{box-shadow:0 0 0 2px #F87171}
 .wl-c{display:inline-grid;place-items:center;min-width:30px;height:26px;padding:0 6px;border-radius:7px;font-weight:700;font-size:12.5px;cursor:pointer}
 .wl-c.lo{background:var(--green-l);color:var(--green)}.wl-c.mid{background:var(--amber-l);color:var(--amber-d)}.wl-c.hi{background:var(--red);color:#fff}
 p .wl-c{height:20px;min-width:0;cursor:default;font-size:11px}
+/* projeler arası bağımlılık */
+.wb-dp.ext{background:var(--navy-l)}.wb-xp{color:var(--navy);font-weight:700}
+.wb-xtg{display:inline-flex;align-items:center;gap:5px;font-size:12.5px;color:var(--navy);cursor:pointer;margin-top:6px}.wb-xtg svg.i{width:14px;height:14px}.wb-xtg.on{font-weight:700}
+.wb-xadd{margin-top:6px}.wb-xadd select{flex:1;min-width:0}
+.wb-xout{display:flex;gap:8px;align-items:flex-start;margin-top:8px;padding:8px 10px;border-radius:8px;background:var(--amber-l);color:var(--amber-d);font-size:12.5px}.wb-xout svg.i{flex:none;width:16px;height:16px;margin-top:1px}.wb-xout a{font-weight:700}
+.wb-xadd[hidden]{display:none!important}

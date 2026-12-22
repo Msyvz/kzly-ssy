@@ -412,7 +412,7 @@ async function route() {
     else if (path === '/tedarikciler') await viewVendors(main);
     else if (path.startsWith('/tedarikci/')) await viewVendor(main, path.split('/')[2]);
     else if (path === '/sistemler') await viewProducts(main);
-    else if (path === '/cihazlar') await viewAssets(main);
+    else if (path === '/cihazlar') await viewAssets(main, q);
     else if (path === '/katalog') await viewCatalog(main);
     else if (path === '/zaman-plani') await viewPlan(main, q);
     else if (path === '/masraf-merkezleri') await viewCC(main);
@@ -1117,13 +1117,14 @@ async function viewDetail(main, no) {
   if (w && S.co && w.company_id !== S.co && canPickCo() && coById(w.company_id)) return setCo(w.company_id, { msg: coById(w.company_id).name + ' kaydı açıldı; şirket seçimi ' + coShort(coById(w.company_id)) + ' olarak değiştirildi.' });
   await loadItems();
   if (!w) { main.innerHTML = `<div class="card empty">${code(no)} bulunamadı veya görme yetkiniz yok.</div>`; return; }
+  await loadAllItems();
   const [crR, prR, notesR, auditR, wProds, wAssets, wDocs] = await Promise.all([
     w.item_type === 'cr' ? sb.from('change_requests').select('*').eq('work_item_id', w.id).maybeSingle() : { data: null },
     w.item_type === 'talep' ? sb.from('procurement_requests').select('*').eq('work_item_id', w.id).maybeSingle() : { data: null },
     sb.from('work_notes').select('*').eq('work_item_id', w.id).order('created_at', { ascending: false }),
     sb.from('audit_logs').select('*').or(`and(table_name.eq.work_items,record_id.eq.${w.id}),new_data->>work_item_id.eq.${w.id},old_data->>work_item_id.eq.${w.id}`).order('changed_at', { ascending: false }).limit(300),
     loadProducts((q) => q.eq('work_item_id', w.id)).catch(() => []),
-    loadAssets((q) => q.eq('work_item_id', w.id)).catch(() => []),
+    rawFrom('assets').select('*').or(`work_item_id.eq.${w.id},cost_work_item_id.eq.${w.id}`).order('created_at', { ascending: false }).then((r) => r.data || [], () => []),
     loadDocs((q) => q.eq('work_item_id', w.id)).catch(() => null),
   ]);
   const cr = crR.data, pr = prR.data;
@@ -1220,7 +1221,7 @@ async function viewDetail(main, no) {
       ${!sir && (PLAN_TYPES.includes(w.item_type) || wProds.length || wAssets.length) ? `<div class="card" style="margin-top:14px" id="buys"><div class="ch">${ico('cart')}Satın Alınan Sistem / Ürünler<span class="sp"></span>${edit || isManager() ? `<button class="btn sm" id="wpn">${ico('plus')}Sistem / Ürün Ekle</button>` : ''}</div>
         ${productTable(wProds, { item: false, empty: 'Bu projeye bağlı sistem / ürün yok. Ör. “XX tedarikçisinden YY sistemi”: lisans, bakım ve danışmanlık bedelleriyle ekleyin.' })}
         <div class="ch" style="margin-top:16px">${ico('device')}Cihazlar (kalem kalem)<span class="sp"></span>${edit || isManager() ? `<button class="btn sm" id="wan">${ico('plus')}Cihaz Ekle</button>` : ''}</div>
-        ${assetTable(wAssets, { item: false, empty: 'Bu projeye bağlı cihaz yok. Ör. CCTV projesinde kameraları marka, model, seri no ile tek tek ekleyin.' })}
+        ${assetTable(wAssets, { item: false, here: w.id, empty: 'Bu projeye bağlı cihaz yok. Ör. CCTV projesinde kameraları marka, model, seri no ile tek tek ekleyin.' })}
       </div>` : ''}
       <div class="card" style="margin-top:14px" id="riskc"></div>
       ${sir ? '' : `<div class="card" style="margin-top:14px" id="ctrc"></div>
@@ -1791,6 +1792,12 @@ const vendName = (id) => S.vendors.find((v) => v.id === id)?.name || '—';
 const maintEq = (p) => { const y = yearlyMaint(p); if (!y) return ''; const m = y / 12, cur = p.currency, r = p.fx_rate; const t = (x) => money(Math.round(cur && cur !== 'TRY' ? toTry(x, cur, r) : x)); return `<small class="meq">Aylık ≈ ${t(m)}<br>Yıllık ≈ ${t(y)}</small>`; };
 const amtH = (v, cur, rate) => (v == null ? '—' : `${money(v, cur)}${cur && cur !== 'TRY' ? `<br><small class="muted">≈ ${money(Math.round(toTry(v, cur, rate)))}</small>` : ''}`);
 const loadProducts = async (filter) => { let q = sb.from('vendor_products').select('*, consultancy_logs(quantity,amount,currency,fx_rate)').order('purchase_date', { ascending: false, nullsFirst: false }); if (filter) q = filter(q); const { data, error } = await q; if (error) throw error; return data || []; };
+async function loadAllItems(force) {
+  if (S.allItems && !force) return S.allItems;
+  const { data } = await rawFrom('work_items').select('id,item_no,ref_code,title,status,item_type,parent_id,company_id').eq('is_deleted', false);
+  return (S.allItems = data || []);
+}
+const itemAny = (id) => itemById(id) || (S.allItems || []).find((w) => w.id === id);
 const loadAssets = async (filter) => { let q = sb.from('assets').select('*').order('created_at', { ascending: false }); if (filter) q = filter(q); const { data, error } = await q; if (error) throw error; return data || []; };
 function modal(html, width) {
   const bg = document.createElement('div');
@@ -1993,15 +2000,18 @@ function bindProducts(root, rows, after) {
 // ---- cihaz formu (kalem kalem: marka, model, seri no, garanti, fiyat)
 function assetForm(d = {}, after) {
   if (!S.me.is_active) return;
-  const ed = !!d.id;
+  const ed = !!d.id, copy = !!d._copy;
   const items = (S.items || []).filter((x) => OPEN(x) || x.id === d.work_item_id);
+  // başka şirkete transfer edilmiş cihazın projesi listede yoksa ekle (kaydedince bağlantı kopmasın)
+  if (d.work_item_id && !items.some((x) => x.id === d.work_item_id) && itemAny(d.work_item_id)) items.unshift(itemAny(d.work_item_id));
   let added = 0;
   const { f, close } = modal(`${mHead(ed ? 'edit' : 'device', ed ? 'Cihazı Düzenle' : 'Yeni Cihaz')}
     <div class="grid2">
       ${fSel('asset_type', 'Cihaz Türü', ASSET_T, d.asset_type || 'kamera', { req: true })}
       ${fSel('status', 'Durum', ASSET_ST, d.status || 'stokta')}
       ${fIn('brand', 'Marka', d.brand, { ph: 'Ör. Hikvision' })}${fIn('model', 'Model', d.model, { ph: 'Ör. DS-2CD2143G2' })}
-      ${fIn('serial_no', 'Seri No', d.serial_no, { req: true })}${fIn('asset_tag', 'Demirbaş No (varsa)', d.asset_tag)}
+      ${fIn('serial_no', 'Seri No', d.serial_no, { req: !ed ? false : true, ph: ed ? '' : 'Tek cihaz için' })}${fIn('asset_tag', 'Demirbaş No (varsa)', d.asset_tag)}
+      ${ed ? '' : `<div class="fld full"><label>Birden çok cihaz: seri numaraları <small class="muted">(her satıra bir tane · Excel'den sütunu kopyalayıp yapıştırabilirsiniz)</small></label><textarea name="serials" rows="3" placeholder="25020B736F&#10;25020B7370&#10;25020B7371"></textarea><small class="muted" id="scnt"></small></div>`}
       <div class="fld"><label>Bağlı Proje</label><select name="work_item_id"><option value="">— Yok</option>${items.map((x) => `<option value="${x.id}" ${x.id === d.work_item_id ? 'selected' : ''}>${rc(x)} · ${esc(x.title)}</option>`).join('')}</select></div>
       <div class="fld"><label>Tedarikçi</label><select name="vendor_id"><option value="">— Yok</option>${S.vendors.filter((v) => v.is_active !== false || v.id === d.vendor_id).map((v) => `<option value="${v.id}" ${v.id === d.vendor_id ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select></div>
       <div class="sub full">Alım, Fiyat ve Garanti</div>
@@ -2013,29 +2023,51 @@ function assetForm(d = {}, after) {
       <div class="fld"><label>Garanti Bitişi</label><div class="ro" id="wend">—</div></div>
       ${fTa('notes', 'Not / Konum', d.notes, { ph: 'Ör. Depo A giriş kapısı' })}
     </div>
-    <p class="muted" id="acnt" style="font-size:12px;margin-top:8px">${ed ? '' : '“Kaydet ve Yenisini Ekle” ile aynı marka/model/fiyat bilgileri korunur; sadece seri numarasını değiştirip hızlıca çok sayıda cihaz girebilirsiniz.'}</p>
-    <div class="form-actions">${ed ? `<button type="button" class="btn ghost" id="adel">${ico('x')}Sil</button><button type="button" class="btn o sm" id="acc">${ico('money')}Masraf Merkezi</button><span class="sp"></span>` : ''}<button type="button" class="btn o" data-close>${ed ? 'Vazgeç' : 'Kapat'}</button>${ed ? '' : `<button type="button" class="btn o" id="again">${ico('plus')}Kaydet ve Yenisini Ekle</button>`}<button class="btn" type="submit">${ico('check')}Kaydet</button></div>`, 720);
+    ${ed ? `<div id="amv" class="amv"></div>` : ''}
+    <p class="muted" id="acnt" style="font-size:12px;margin-top:8px">${ed ? '' : copy ? '<b>Kopya:</b> marka, model, fiyat, tedarikçi ve garanti bilgileri kopyalandı. Yeni seri numarasını (ya da birden çok seri numarasını) girin. ' : '“Kaydet ve Yenisini Ekle” ile aynı marka/model/fiyat bilgileri korunur; sadece seri numarasını değiştirip hızlıca çok sayıda cihaz girebilirsiniz.'}</p>
+    <div class="form-actions">${ed ? `<button type="button" class="btn ghost" id="adel">${ico('x')}Sil</button><button type="button" class="btn o sm" id="acc">${ico('money')}Masraf Merkezi</button><button type="button" class="btn o sm" id="acopy">${ico('plus')}Kopyala</button><button type="button" class="btn o sm" id="atr">${ico('truck')}Transfer Et</button><span class="sp"></span>` : ''}<button type="button" class="btn o" data-close>${ed ? 'Vazgeç' : 'Kapat'}</button>${ed ? '' : `<button type="button" class="btn o" id="again">${ico('plus')}Kaydet ve Yenisini Ekle</button>`}<button class="btn" type="submit">${ico('check')}Kaydet</button></div>`, 720);
   const wend = () => { const pd = f.purchase_date.value, m = num(f.warranty_months.value); $('#wend', f).textContent = pd && m != null ? fD(addMonths(d.warranty_start || pd, m)) : '—'; };
   f.purchase_date.addEventListener('input', wend); f.warranty_months.addEventListener('input', wend); wend();
   bindFx(f, '', 'purchase_date');
+  const serialsOf = () => [...new Set((f.serials?.value || '').split(/[\r\n\t;,]+/).map((x) => x.trim()).filter(Boolean))];
+  f.serials && (f.serials.oninput = () => { const n = serialsOf().length; $('#scnt', f).textContent = n ? `${n} seri no · kaydedince ${n} ayrı cihaz oluşur` : ''; });
   const save = async (again) => {
     const v = readForm(f).w;
-    if (!v.serial_no) { f.serial_no.focus(); return toast('Seri no zorunlu.', true); }
+    delete v.serials;
+    const many = ed ? [] : serialsOf();
+    if (v.serial_no && !many.includes(v.serial_no)) many.unshift(v.serial_no);
+    if (!ed && !many.length) { f.serial_no.focus(); return toast('Seri no girin (birden çok cihaz için alttaki kutuya her satıra bir tane).', true); }
+    if (ed && !v.serial_no) { f.serial_no.focus(); return toast('Seri no zorunlu.', true); }
     if (v.currency !== 'TRY' && !v.fx_rate) return toast('Döviz kuru girin (TCMB düğmesiyle getirebilirsiniz).', true);
     if (v.warranty_months != null && ed && v.purchase_date !== d.purchase_date) v.warranty_start = v.purchase_date;
     $$('.form-actions button', f).forEach((b) => (b.disabled = true));
-    const { error } = ed ? await sb.from('assets').update(v).eq('id', d.id) : await sb.from('assets').insert(v);
+    const rowsIns = many.length > 1 ? many.map((sn) => ({ ...v, serial_no: sn, asset_tag: null })) : null;
+    const { error } = ed ? await sb.from('assets').update(v).eq('id', d.id) : await sb.from('assets').insert(rowsIns || { ...v, serial_no: many[0] });
     $$('.form-actions button', f).forEach((b) => (b.disabled = false));
-    if (error) return toast(trErr(error), true);
-    added++;
-    toast(`${ASSET_T[v.asset_type]} ${v.serial_no} kaydedildi.`);
-    if (again) { f.serial_no.value = ''; f.asset_tag.value = ''; $('#acnt', f).innerHTML = `<b>${added} cihaz eklendi.</b> Sıradaki cihazın seri numarasını girin.`; f.serial_no.focus(); return; }
+    if (error) return toast(/duplicate|unique/i.test(error.message || '') ? 'Bu seri numaralarından biri zaten kayıtlı. Listeyi kontrol edin.' : trErr(error), true);
+    added += rowsIns ? rowsIns.length : 1;
+    toast(rowsIns ? `${rowsIns.length} cihaz kaydedildi.` : `${ASSET_T[v.asset_type]} ${v.serial_no || many[0]} kaydedildi.`);
+    if (again) { f.serial_no.value = ''; f.asset_tag.value = ''; f.serials && (f.serials.value = '', $('#scnt', f).textContent = ''); $('#acnt', f).innerHTML = `<b>${added} cihaz eklendi.</b> Sıradaki cihazın seri numarasını girin.`; f.serial_no.focus(); return; }
     close(); after && after();
   };
   f.onsubmit = (e) => { e.preventDefault(); save(false); };
   $('#again', f) && ($('#again', f).onclick = () => save(true));
   $$('[data-close]', f.parentElement).forEach((b) => b.addEventListener('click', () => added && after && after()));
   $('#acc', f) && ($('#acc', f).onclick = async () => { const r = await loadCost((q) => q.eq('kind', 'cihaz').eq('source_id', d.id), 'raw').catch(() => []); overrideAlloc('cihaz', d.id, [d.brand, d.model, d.serial_no].filter(Boolean).join(' '), r.length ? Number(r[0].amount_try) : null, r.length && r[0].allocation_source !== 'ozel' ? r : [], after); });
+  $('#acopy', f) && ($('#acopy', f).onclick = () => {
+    const c = { ...d, _copy: true }; ['id', 'serial_no', 'asset_tag', 'created_at', 'updated_at', 'cost_work_item_id', 'warranty_start', 'warranty_end'].forEach((k) => delete c[k]);
+    close(); assetForm(c, after);
+  });
+  $('#atr', f) && ($('#atr', f).onclick = () => { close(); transferForm(d, after); });
+  if (ed) (async () => {
+    await loadAllItems();
+    const { data } = await rawFrom('asset_transfers').select('*').eq('asset_id', d.id).order('transfer_date', { ascending: false }).order('created_at', { ascending: false });
+    const box = $('#amv', f); if (!box) return;
+    const cw = d.cost_work_item_id && itemAny(d.cost_work_item_id);
+    const L = (id) => { const w = itemAny(id); return w ? `<b>${rc(w)}</b> ${esc(w.title)}` : '—'; };
+    box.innerHTML = (data || []).length || cw ? `<div class="sub">Hareket Geçmişi</div>${cw ? `<p class="amv-c">${ico('money')}Maliyet <b>${rc(cw)}</b> projesinde kalıyor (transfer sırasında garanti bitmişti).</p>` : ''}
+      <ol class="amv-l">${(data || []).map((t) => `<li><span class="amv-d">${fD(t.transfer_date)}</span><div>${L(t.from_work_item_id)} ${ico('right')} ${L(t.to_work_item_id)}${t.from_company_id !== t.to_company_id && coById(t.to_company_id) ? ` <span class="cotag">${esc(coShort(coById(t.to_company_id)))}</span>` : ''}<small>${t.cost_moved ? 'Garanti sürüyordu · maliyet de taşındı' : 'Garanti bitmişti · maliyet eski projede kaldı'}${t.note ? ` · ${esc(t.note)}` : ''} · ${esc(pname(t.created_by))}</small></div></li>`).join('')}</ol>` : '';
+  })();
   $('#adel', f) && ($('#adel', f).onclick = async () => {
     if (!confirm(`${d.brand || ''} ${d.model || ''} (${d.serial_no}) silinsin mi?`)) return;
     const { error } = await sb.from('assets').delete().eq('id', d.id);
@@ -2044,12 +2076,49 @@ function assetForm(d = {}, after) {
   });
   (ed ? f.brand : f.serial_no).focus();
 }
+// ---- cihaz transferi: başka projeye (grup içinde başka şirkete de) taşı
+async function transferForm(d, after) {
+  const all = await loadAllItems(true);
+  const cur = itemAny(d.work_item_id);
+  const projs = all.filter((x) => x.id !== d.work_item_id && x.item_type === 'proje' && !x.parent_id && OPEN(x)).sort((a, b) => String(a.company_id).localeCompare(String(b.company_id)) || rc(a).localeCompare(rc(b)));
+  const byCo = S.companies.map((c) => [c, projs.filter((x) => x.company_id === c.id)]).filter(([, L]) => L.length);
+  const { f, close } = modal(`${mHead('truck', 'Cihaz Transferi')}
+    <p class="muted" style="margin:0 0 12px;font-size:13px"><b>${esc([d.brand, d.model].filter(Boolean).join(' '))}</b> · SN <span class="code">${esc(d.serial_no)}</span><br>Şu an: ${cur ? `<b>${rc(cur)}</b> ${esc(cur.title)}` : 'projeye bağlı değil'}</p>
+    <div class="grid2">
+      <div class="fld full"><label>Yeni Proje *</label><select name="to" required><option value="">— Seçin</option>${byCo.map(([c, L]) => `<optgroup label="${esc(c.name)}">${L.map((x) => `<option value="${x.id}">${rc(x)} · ${esc(x.title)}</option>`).join('')}</optgroup>`).join('')}</select></div>
+      ${fIn('tdate', 'Transfer Tarihi', isoToday(), { type: 'date' })}
+      ${fSel('tstatus', 'Yeni Durum', { '': '— Değişmesin', ...ASSET_ST }, '')}
+      ${fTa('tnote', 'Not / Yeni Konum', '', { ph: 'Ör. Gebze deposuna gönderildi, zimmet: …' })}
+    </div>
+    <div class="wkauto" id="tcost" style="margin-top:10px"></div>
+    <div class="form-actions"><button type="button" class="btn o" data-close>Vazgeç</button><button class="btn">${ico('truck')}Transfer Et</button></div>`, 620);
+  const info = () => {
+    const td = f.tdate.value || isoToday(), on = d.warranty_end && d.warranty_end >= td;
+    const keep = d.cost_work_item_id || d.work_item_id, kw = itemAny(keep);
+    $('#tcost', f).innerHTML = on ? `${ico('check')} <b>Garanti ${fD(d.warranty_end)} tarihine kadar sürüyor:</b> cihazın maliyeti de yeni projeye geçer.`
+      : `${ico('money')} <b>${d.warranty_end ? `Garanti ${fD(d.warranty_end)} tarihinde bitmiş` : 'Garanti bilgisi yok'}:</b> maliyet ${kw ? `<b>${rc(kw)}</b> projesinde` : 'alındığı projede'} kalır, cihaz yeni projede kullanılır.`;
+  };
+  f.tdate.oninput = info; info();
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    if (!f.to.value) return toast('Yeni projeyi seçin.', true);
+    const b = $('button.btn:not(.o)', f); b.disabled = true;
+    const { data, error } = await sb.rpc('transfer_asset', { p_asset: d.id, p_to: f.to.value, p_date: f.tdate.value || isoToday(), p_note: f.tnote.value.trim() || null, p_status: f.tstatus.value || null });
+    b.disabled = false;
+    if (error) return toast(trErr(error), true);
+    const t = itemAny(f.to.value);
+    toast(`Cihaz ${t ? rc(t) : 'yeni projeye'} transfer edildi${data?.cost_moved ? ' · maliyet de taşındı' : ' · maliyet eski projede kaldı'}.`);
+    close(); after && after();
+  };
+}
 function assetTable(rows, o = {}) {
   if (!rows.length) return `<div class="empty" style="padding:14px">${o.empty || 'Kayıtlı cihaz yok.'}</div>`;
   const tot = rows.reduce((a, x) => a + (toTry(x.purchase_cost, x.currency, x.fx_rate) || 0), 0);
   const soon = rows.filter((x) => { const l = warrantyLeft(x.warranty_end); return l != null && l >= 0 && l <= 60; }).length;
   return `<div class="tw"><table class="mtable"><thead><tr><th>Tür</th><th>Marka / Model</th><th>Seri No</th>${o.item !== false ? '<th>Proje</th>' : ''}${o.vendor !== false ? '<th>Tedarikçi</th>' : ''}<th>Alım</th><th>Fiyat</th><th>Garanti</th><th>Durum</th></tr></thead><tbody>
-  ${rows.map((x) => { const w = x.work_item_id && itemById(x.work_item_id); return `<tr data-asset="${x.id}"><td>${esc(ASSET_T[x.asset_type] || x.asset_type)}</td><td><b>${esc(x.brand || '—')}</b> ${esc(x.model || '')}${x.notes ? `<br><small class="muted">${esc(x.notes)}</small>` : ''}</td><td class="code">${esc(x.serial_no)}${x.asset_tag ? `<br><small class="muted">Demirbaş: ${esc(x.asset_tag)}</small>` : ''}</td>${o.item !== false ? `<td>${w ? `<a class="code" href="#/kayit/${w.item_no}">${rc(w)}</a>` : '—'}</td>` : ''}${o.vendor !== false ? `<td>${x.vendor_id ? `<a href="#/tedarikci/${x.vendor_id}">${esc(vendName(x.vendor_id))}</a>` : '—'}</td>` : ''}<td>${fD(x.purchase_date)}</td><td>${amtH(x.purchase_cost, x.currency, x.fx_rate)}</td><td>${warH(x.warranty_end)}</td><td>${esc(ASSET_ST[x.status] || x.status)}</td></tr>`; }).join('')}
+  ${rows.map((x) => { const w = x.work_item_id && itemAny(x.work_item_id), cw = x.cost_work_item_id && itemAny(x.cost_work_item_id), away = o.here && x.work_item_id !== o.here;
+    const mv = away ? `<br><span class="dvx out">${ico('right')}Transfer edildi: ${w ? rc(w) : 'başka proje'} · maliyet bu projede</span>` : cw ? `<br><span class="dvx">${ico('money')}Maliyet ${rc(cw)} projesinde</span>` : '';
+    return `<tr data-asset="${x.id}" class="${away ? 'dim' : ''}"><td>${esc(ASSET_T[x.asset_type] || x.asset_type)}</td><td><b>${esc(x.brand || '—')}</b> ${esc(x.model || '')}${x.notes ? `<br><small class="muted">${esc(x.notes)}</small>` : ''}</td><td class="code">${esc(x.serial_no)}${x.asset_tag ? `<br><small class="muted">Demirbaş: ${esc(x.asset_tag)}</small>` : ''}${mv}</td>${o.item !== false ? `<td>${w ? `<a class="code" href="#/kayit/${w.item_no}">${rc(w)}</a>${w.company_id !== S.co && S.co !== 'all' && coById(w.company_id) ? ` <span class="cotag">${esc(coShort(coById(w.company_id)))}</span>` : ''}` : '—'}</td>` : ''}${o.vendor !== false ? `<td>${x.vendor_id ? `<a href="#/tedarikci/${x.vendor_id}">${esc(vendName(x.vendor_id))}</a>` : '—'}</td>` : ''}<td>${fD(x.purchase_date)}</td><td>${amtH(x.purchase_cost, x.currency, x.fx_rate)}</td><td>${warH(x.warranty_end)}</td><td>${esc(ASSET_ST[x.status] || x.status)}</td></tr>`; }).join('')}
   </tbody></table></div><p class="muted" style="font-size:12px;margin:8px 2px 0">${rows.length} cihaz · Toplam ${money(Math.round(tot))} (TL karşılığı)${soon ? ` · <span class="late">${soon} cihazın garantisi 60 gün içinde bitiyor</span>` : ''}</p>`;
 }
 function bindAssets(root, rows, after) {
@@ -2150,11 +2219,13 @@ async function viewProducts(main) {
 }
 
 // ---- CİHAZLAR
-async function viewAssets(main) {
-  await Promise.all([loadRefs(), loadItems()]);
-  const all = await loadAssets();
-  const f = { q: '', t: '', w: '', g: '' };
-  const projs = [...new Set(all.map((x) => x.work_item_id).filter(Boolean))].map(itemById).filter(Boolean);
+async function viewAssets(main, q) {
+  await Promise.all([loadRefs(), loadItems(), loadAllItems()]);
+  const u0 = q?.get('urun') || '';
+  // katalogdan gelince grup genelindeki tüm cihazlar (katalog sayısıyla aynı)
+  const all = u0 ? await rawFrom('assets').select('*').eq('catalog_item_id', u0).order('created_at', { ascending: false }).then((r) => r.data || []) : await loadAssets();
+  const f = { q: '', t: '', w: '', g: '', u: u0 };
+  const projs = [...new Set(all.map((x) => x.work_item_id).filter(Boolean))].map(itemAny).filter(Boolean);
   main.innerHTML = `
   <div class="ph"><div><h1>Cihazlar</h1><p>Projelerde alınan cihazlar kalem kalem: marka, model, seri no, fiyat ve garanti.</p></div><span class="sp"></span>
     <button class="btn o" id="xcsv">${ico('doc')}Excel'e Aktar</button><button class="btn" id="anew">${ico('plus')}Yeni Cihaz</button></div>
@@ -2166,8 +2237,9 @@ async function viewAssets(main) {
   let shown = [];
   const draw = () => {
     const ql = f.q.toLocaleLowerCase('tr-TR');
-    shown = all.filter((x) => (!f.t || x.asset_type === f.t) && (!f.w || x.work_item_id === f.w) && (!ql || [x.brand, x.model, x.serial_no, x.asset_tag, x.notes].some((y) => (y || '').toLocaleLowerCase('tr-TR').includes(ql))) && (() => { const l = warrantyLeft(x.warranty_end); return !f.g || (f.g === 'var' ? l != null && l >= 0 : f.g === 'yakin' ? l != null && l >= 0 && l <= 60 : l != null && l < 0); })());
-    $('#xl').innerHTML = assetTable(shown, { empty: all.length ? 'Filtrelere uyan cihaz yok.' : 'Henüz cihaz girilmedi.' });
+    shown = all.filter((x) => (!f.u || x.catalog_item_id === f.u) && (!f.t || x.asset_type === f.t) && (!f.w || x.work_item_id === f.w) && (!ql || [x.brand, x.model, x.serial_no, x.asset_tag, x.notes].some((y) => (y || '').toLocaleLowerCase('tr-TR').includes(ql))) && (() => { const l = warrantyLeft(x.warranty_end); return !f.g || (f.g === 'var' ? l != null && l >= 0 : f.g === 'yakin' ? l != null && l >= 0 && l <= 60 : l != null && l < 0); })());
+    const cu = f.u && (all.find((x) => x.catalog_item_id === f.u) || {});
+    $('#xl').innerHTML = (f.u ? `<div class="chipf">${ico('folder')}Katalog ürünü: <b>${esc([cu.brand, cu.model].filter(Boolean).join(' ') || '—')}</b><a href="#/cihazlar" title="Süzgeci kaldır">${ico('x')}</a></div>` : '') + assetTable(shown, { empty: all.length ? 'Filtrelere uyan cihaz yok.' : 'Henüz cihaz girilmedi.' });
     bindAssets($('#xl'), shown, () => viewAssets(main));
   };
   $('#xq').oninput = (e) => { f.q = e.target.value.trim(); draw(); };
@@ -2417,7 +2489,8 @@ function bindCr(form, lines, dis) {
 
 // ---- ÜRÜN KATALOĞU
 async function viewCatalog(main) {
-  await Promise.all([loadRefs(), loadCatalog()]);
+  const [, , inv] = await Promise.all([loadRefs(), loadCatalog(), rawFrom('assets').select('catalog_item_id,work_item_id,company_id,status').not('catalog_item_id', 'is', null).then((r) => r.data || [], () => [])]);
+  const invOf = (id) => inv.filter((a) => a.catalog_item_id === id);
   const f = { q: '', k: '', v: '' };
   main.innerHTML = `
   <div class="ph"><div><h1>Ürün Kataloğu</h1><p>Donanım ve lisans ürünleri ile tedarikçi bazında fiyatları. Talepte bir tedarikçinin fiyatı değiştirilirse yalnızca o tedarikçinin fiyatı güncellenir.</p></div><span class="sp"></span><button class="btn" id="cnew">${ico('plus')}Yeni Ürün</button></div>
@@ -2428,15 +2501,16 @@ async function viewCatalog(main) {
     if (!$('#cl')) return;
     const ql = f.q.toLocaleLowerCase('tr-TR');
     const rows = S.catalog.filter((c) => (!f.k || c.kind === f.k) && (!f.v || (c.catalog_prices || []).some((p) => p.vendor_id === f.v)) && (!ql || catLabel(c).toLocaleLowerCase('tr-TR').includes(ql)));
-    $('#cl').innerHTML = rows.length ? `<div class="tw"><table class="mtable"><thead><tr><th>Ürün</th><th>Tür</th><th>Tedarikçi Fiyatları</th><th>Durum</th></tr></thead><tbody>${rows.map((c) => {
+    $('#cl').innerHTML = rows.length ? `<div class="tw"><table class="mtable"><thead><tr><th>Ürün</th><th>Tür</th><th>Tedarikçi Fiyatları</th><th>Envanter</th><th>Durum</th></tr></thead><tbody>${rows.map((c) => {
       const ps = c.catalog_prices || [];
       const best = {}; ps.forEach((p) => { const k = acqKey(p), t = pTry(p); if (t != null && (best[k] == null || t < best[k])) best[k] = t; });
       const multi = (k) => ps.filter((p) => acqKey(p) === k).length > 1;
       return `<tr data-c="${c.id}"><td><b>${esc(c.name)}</b>${c.brand || c.model ? `<br><small class="muted">${esc([c.brand, c.model].filter(Boolean).join(' '))}</small>` : ''}</td><td>${CAT_KIND[c.kind]}</td>
         <td>${ps.length ? `<table class="cpl">${ps.map((p) => { const t = pTry(p), k = acqKey(p); return `<tr class="${f.v && p.vendor_id !== f.v ? 'dim' : ''}"><td>${esc(vnOr(p.vendor_id))}</td><td class="r nw"><b>${money(p.unit_price, p.currency)}</b> <small class="muted">/ ${esc(c.unit)}${p.acquisition === 'kira' ? (p.rent_period === 'yillik' ? ' / yıl' : ' / ay') : ''}</small></td><td class="r nw muted">${p.currency !== 'TRY' && t != null ? '≈ ' + money(Math.round(t)) : ''}</td><td class="nw">${multi(k) && t != null && t === best[k] ? '<span class="tag t-tamamlandi">en uygun</span>' : ''}${p.acquisition === 'kira' ? '<span class="tag t-yapilacak">kiralık</span>' : ''}</td><td class="nw muted"><small>${fD(p.price_date)}</small></td></tr>`; }).join('')}</table>` : '<span class="muted">Fiyat yok</span>'}</td>
+        <td>${(() => { const L = invOf(c.id); if (!L.length) return '<span class="muted">—</span>'; const pr = new Set(L.map((a) => a.work_item_id).filter(Boolean)).size, co = new Set(L.map((a) => a.company_id)).size; return `<a class="invl" href="#/cihazlar?urun=${c.id}"><b>${L.length}</b> cihaz</a><br><small class="muted">${pr} proje${co > 1 ? ` · ${co} şirket` : ''}</small>`; })()}</td>
         <td>${c.is_active === false ? '<span class="tag t-iptal">Pasif</span>' : '<span class="tag t-tamamlandi">Aktif</span>'}</td></tr>`;
     }).join('')}</tbody></table></div>` : `<div class="empty">${S.catalog.length ? 'Aramaya uyan ürün yok.' : 'Katalog boş. Ürünleri buradan ya da talep açarken “yeni ürün ekle” ile ekleyebilirsiniz.'}</div>`;
-    $$('#cl tr[data-c]').forEach((tr) => (tr.onclick = () => catalogForm(catById(tr.dataset.c), draw)));
+    $$('#cl tr[data-c]').forEach((tr) => (tr.onclick = (e) => { if (e.target.closest('a')) return; catalogForm(catById(tr.dataset.c), draw); }));
   };
   $('#cq').oninput = (e) => { f.q = e.target.value.trim(); draw(); };
   $('#ck').onchange = (e) => { f.k = e.target.value; draw(); };

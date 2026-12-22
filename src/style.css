@@ -1157,3 +1157,15 @@ html[data-theme=dark] .gp-logo .klogo.lg-c{color:#fff}
 .su-todo .su-i{background:var(--soft2);color:var(--ink3);border:1.5px dashed var(--ink3)}
 .su-go{flex:none;font-size:12px;font-weight:700;color:var(--red);display:flex;align-items:center;gap:2px;text-decoration:none}
 .su-go .i{width:12px;height:12px}
+
+/* cihaz transferi */
+.dvx{display:inline-flex;align-items:center;gap:4px;font-family:inherit;font-size:11.5px;font-weight:600;color:var(--amber-d);background:var(--amber-l);border-radius:6px;padding:1px 7px;margin-top:3px;white-space:nowrap}
+.dvx .i{width:12px;height:12px}.dvx.out{color:var(--ink2);background:var(--soft2)}
+.mtable tr.dim td{opacity:.72}
+.amv{margin-top:10px}.amv .sub{margin-bottom:6px}
+.amv-c{display:flex;align-items:center;gap:6px;font-size:12.5px;margin:0 0 6px;color:var(--amber-d)}.amv-c .i{width:14px;height:14px}
+.amv-l{list-style:none;margin:0;padding:0;border:1px solid var(--line);border-radius:10px}
+.amv-l li{display:flex;gap:10px;padding:8px 10px;font-size:12.5px}.amv-l li+li{border-top:1px solid var(--line)}
+.amv-l .amv-d{flex:none;font-weight:700;color:var(--ink2);min-width:74px}.amv-l small{display:block;color:var(--mute);margin-top:2px}.amv-l .i{width:12px;height:12px;vertical-align:-2px}
+.chipf{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;background:var(--soft);border:1px solid var(--line);border-radius:999px;padding:4px 6px 4px 10px;margin:4px 0 10px}.chipf .i{width:14px;height:14px}.chipf a{display:grid;place-items:center;color:var(--mute)}
+.invl{font-size:13px;text-decoration:none}.invl b{font-size:14px}

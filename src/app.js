@@ -6693,6 +6693,7 @@ function wbsForm(w, tree, r, H, edit, reload, parent0, deps = []) {
         ${deps.filter((d) => d.pred_id === r.id).length ? `<div class="muted" style="font-size:12px;margin-top:6px">Bu satıra bağlı olanlar (ardıllar): ${deps.filter((d) => d.pred_id === r.id).map((d) => { const s = tree.find((x) => x.id === d.succ_id); return `<b>${s.no}</b>`; }).join(', ')}</div>` : ''}
       </div>` : '<div class="full muted" style="font-size:12px">Bağımlılıkları (öncül) satırı kaydettikten sonra ekleyebilirsiniz.</div>'}
       ${fTa('note', 'Not / Teslimat', r?.note, { dis })}
+      <div class="fld full wb-shf" id="wsh" style="display:none"><label class="chk"><input type="checkbox" name="shift_next" checked ${dis ? 'disabled' : ''}> <span id="wsht"></span></label></div>
       <div class="fld full" id="wrs" style="display:none"><label>Tarih değişikliğinin sebebi <span id="wrq"></span></label><input name="change_reason" placeholder="Ör. Tedarikçi donanım teslimini erteledi"></div>
     </div>
     ${hh.length ? `<div class="sub" style="margin-top:12px">Tarih geçmişi</div><div class="wb-hist">${hh.map((h) => `<div><b>${h.old_start !== h.new_start ? `Başl. ${fD(h.old_start)} → ${fD(h.new_start)} ` : ''}${h.old_end !== h.new_end ? `Bitiş ${fD(h.old_end)} → ${fD(h.new_end)} <em class="${dDiff(h.old_end, h.new_end) > 0 ? 'late' : 'ok'}">${dDiff(h.old_end, h.new_end) > 0 ? '+' : ''}${dDiff(h.old_end, h.new_end)} gün</em>` : ''}</b><small>${fDT(h.changed_at)} · ${esc(pname(h.changed_by))}${h.reason ? ` · “${esc(h.reason)}”` : ''}</small></div>`).join('')}</div>` : ''}
@@ -6702,7 +6703,19 @@ function wbsForm(w, tree, r, H, edit, reload, parent0, deps = []) {
   const chk = () => {
     if (!ed || kids) return;
     const ch = iS.value !== r.start_date || iE.value !== r.end_date, later = iE.value > r.end_date, req = later && w.status !== 'planlama';
-    rs.style.display = ch ? '' : 'none'; $('#wrq', f).textContent = req ? '*' : '(isteğe bağlı)'; $('[name=change_reason]', f).required = req;
+    rs.style.display = ch ? '' : 'none';
+    const sh = shiftSet(); $('#wsh', f).style.display = sh.ids.length ? '' : 'none';
+    if (sh.ids.length) $('#wsht', f).innerHTML = `Bundan sonraki <b>${sh.ids.length} görevi</b> de <b>${sh.d > 0 ? '+' : ''}${sh.d} gün</b> kaydır <span class="muted">(%100 bitmiş ve sabit tarihli görevler hariç)</span>`;
+    $('#wrq', f).textContent = req ? '*' : '(isteğe bağlı)'; $('[name=change_reason]', f).required = req;
+  };
+  // toplu kaydırma: başlangıç değiştiyse aynı gün/sonra başlayanlar; yalnız bitiş uzadıysa bu görevin bitişinden sonra başlayanlar
+  const shiftSet = () => {
+    if (!ed || kids || !iS.value || !iE.value) return { ids: [], d: 0 };
+    const ds = dDiff(r.start_date, iS.value), de = dDiff(r.end_date, iE.value);
+    const d = ds || de, from = ds ? r.start_date : r.end_date;
+    if (!d) return { ids: [], d: 0 };
+    const ids = tree.filter((x) => !x.kids && x.id !== r.id && !x.fixed && Number(x.progress) < 100 && x.start_date >= from).map((x) => x.id);
+    return { ids, d };
   };
   iS.oninput = () => { if (iS.value && iD.value !== '') iE.value = addD(iS.value, Math.max(0, Number(iD.value))); chk(); };
   iD.oninput = () => { if (iS.value && iD.value !== '') iE.value = addD(iS.value, Math.max(0, Number(iD.value))); chk(); };
@@ -6739,6 +6752,12 @@ function wbsForm(w, tree, r, H, edit, reload, parent0, deps = []) {
     if (!ed) { const L = tree.filter((x) => (x.parent_id || null) === row.parent_id); row.sort = (L.length ? Math.max(...L.map((x) => x.sort)) : 0) + 10; row.work_item_id = w.id; }
     const q = ed ? sb.from('wbs_items').update(row).eq('id', r.id) : sb.from('wbs_items').insert(row);
     const { error } = await q; if (error) return toast(error.message, true);
+    const sh = fd.shift_next ? shiftSet() : { ids: [] };
+    if (sh.ids.length) {
+      const { data: n, error: e2 } = await sb.rpc('wbs_shift', { p_ids: sh.ids, p_days: sh.d, p_reason: `Toplu kaydırma: ${r.no} ${r.title} (${sh.d > 0 ? '+' : ''}${sh.d} gün)${row.change_reason ? ' · ' + row.change_reason : ''}` });
+      if (e2) return toast(e2.message, true);
+      toast(`WBS güncellendi; sonraki ${n} görev ${sh.d > 0 ? '+' : ''}${sh.d} gün kaydırıldı, proje tarihleri yeniden hesaplandı.`); U.auto = true; close(); reload(); return;
+    }
     toast(ed ? 'WBS güncellendi; proje tarihleri ve tamamlanma oranı yeniden hesaplandı.' : 'WBS satırı eklendi.'); U.auto = true; close(); reload();
   };
 }

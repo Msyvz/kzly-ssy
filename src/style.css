@@ -1339,3 +1339,5 @@ html[data-theme=dark] .wb-plan{background:#1B2A4A;color:#C7D7FE}html[data-theme=
 .wbc.cl .wb-sum{display:inline}
 .wbc.cl > :not(.ch){display:none!important}
 .wbc.cl > .ch{margin-bottom:0}
+.wb-shf{background:#EEF4FF;border-radius:8px;padding:8px 10px}.wb-shf .chk{font-size:13px}
+html[data-theme=dark] .wb-shf{background:#1B2A4A}

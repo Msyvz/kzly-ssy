@@ -2080,12 +2080,16 @@ function assetForm(d = {}, after) {
 async function transferForm(d, after) {
   const all = await loadAllItems(true);
   const cur = itemAny(d.work_item_id);
-  const projs = all.filter((x) => x.id !== d.work_item_id && x.item_type === 'proje' && !x.parent_id && OPEN(x)).sort((a, b) => String(a.company_id).localeCompare(String(b.company_id)) || rc(a).localeCompare(rc(b)));
-  const byCo = S.companies.map((c) => [c, projs.filter((x) => x.company_id === c.id)]).filter(([, L]) => L.length);
+  // ana projeler ve altındaki alt projeler (ağaç sırasıyla, alt projeler girintili)
+  const ok = (x) => x.item_type === 'proje' && OPEN(x);
+  const kids = (id) => all.filter((x) => x.parent_id === id && ok(x)).sort((a, b) => rc(a).localeCompare(rc(b), 'tr', { numeric: true }));
+  const tree = (x, lv, out) => { out.push({ x, lv }); kids(x.id).forEach((k) => tree(k, lv + 1, out)); return out; };
+  const roots = all.filter((x) => ok(x) && (!x.parent_id || !all.some((y) => y.id === x.parent_id && ok(y)))).sort((a, b) => rc(a).localeCompare(rc(b), 'tr', { numeric: true }));
+  const byCo = S.companies.map((c) => [c, roots.filter((x) => x.company_id === c.id).flatMap((x) => tree(x, 0, []))]).filter(([, L]) => L.length);
   const { f, close } = modal(`${mHead('truck', 'Cihaz Transferi')}
     <p class="muted" style="margin:0 0 12px;font-size:13px"><b>${esc([d.brand, d.model].filter(Boolean).join(' '))}</b> · SN <span class="code">${esc(d.serial_no)}</span><br>Şu an: ${cur ? `<b>${rc(cur)}</b> ${esc(cur.title)}` : 'projeye bağlı değil'}</p>
     <div class="grid2">
-      <div class="fld full"><label>Yeni Proje *</label><select name="to" required><option value="">— Seçin</option>${byCo.map(([c, L]) => `<optgroup label="${esc(c.name)}">${L.map((x) => `<option value="${x.id}">${rc(x)} · ${esc(x.title)}</option>`).join('')}</optgroup>`).join('')}</select></div>
+      <div class="fld full"><label>Yeni Proje *</label><select name="to" required><option value="">— Seçin</option>${byCo.map(([c, L]) => `<optgroup label="${esc(c.name)}">${L.map(({ x, lv }) => `<option value="${x.id}" ${x.id === d.work_item_id ? 'disabled' : ''}>${'\u00A0\u00A0\u00A0\u00A0'.repeat(lv)}${lv ? '└ ' : ''}${rc(x)} · ${esc(x.title)}${x.id === d.work_item_id ? ' (şu an burada)' : ''}</option>`).join('')}</optgroup>`).join('')}</select></div>
       ${fIn('tdate', 'Transfer Tarihi', isoToday(), { type: 'date' })}
       ${fSel('tstatus', 'Yeni Durum', { '': '— Değişmesin', ...ASSET_ST }, '')}
       ${fTa('tnote', 'Not / Yeni Konum', '', { ph: 'Ör. Gebze deposuna gönderildi, zimmet: …' })}

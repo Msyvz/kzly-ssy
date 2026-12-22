@@ -6710,6 +6710,16 @@ async function wbsFresh(w) {
   if (!data) return w;
   const n = { ...w, ...data }, i = (S.items || []).findIndex((x) => x.id === w.id); if (i >= 0) S.items[i] = { ...S.items[i], ...data };
   const pc = $('#main .det [data-wpct]'); if (pc && data.progress_pct != null) pc.textContent = '%' + Math.round(Number(data.progress_pct));
+  // Genel Bilgiler formundaki tarihleri WBS'ten gelen yeni değerlerle eşitle (sayfayı yeniden açmaya gerek kalmasın)
+  const df = $('#df');
+  if (df) {
+    const { count } = await rawFrom('wbs_items').select('id', { count: 'exact', head: true }).eq('work_item_id', w.id);
+    ['start_date', 'due_date', 'est_start_date', 'est_due_date'].forEach((k) => {
+      const el = df.querySelector(`[name="${k}"]`); if (!el) return;
+      const v = data[k] || ''; if (el.value !== v) { el.value = v; el.classList.add('wb-flash'); setTimeout(() => el.classList.remove('wb-flash'), 1600); }
+      if (count) el.disabled = true;
+    });
+  }
   return n;
 }
 async function wbsCard(box, w, edit, reload) {

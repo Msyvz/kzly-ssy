@@ -1413,3 +1413,4 @@ p .wl-c{height:20px;min-width:0;cursor:default;font-size:11px}
 .wk-subt{font-weight:700;color:var(--navy);display:block}.wk-subt .code{font-size:11px;color:var(--mute);margin-right:6px;font-weight:600}
 .wk-subp{display:flex;align-items:center;gap:8px;margin:3px 0}.wk-subp .wk-bar{flex:0 0 90px}.wk-subp .muted{font-size:11.5px}
 .wk-subl > div{margin:1px 0}.wk-subl .late{color:#B91C1C}
+.wb-flash{animation:wbFlash 1.6s ease}@keyframes wbFlash{0%{background:#FEF3C7}100%{background:inherit}}

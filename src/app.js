@@ -292,6 +292,7 @@ const MENU = [
   ['device', 'IT Fatura Kontrolü', '#/it-fatura', 'mgr'],
   ['grp', 'Diğer'],
   ['chart', 'Raporlar', '#/raporlar'],
+  ['bldg', 'Şirket Kurulumu', '#/kurulum', 'mgr'],
   ['gear', 'Süreç KPI', '#/raporlar?r=kpi'],
   ['users', 'Kullanıcılar', '#/kullanicilar', 'admin'],
   ['folder', 'Silinen Kayıtlar', '#/silinenler', 'admin'],
@@ -426,6 +427,7 @@ async function route() {
     else if (path === '/yeni') await viewNew(main, q);
     else if (path === '/kullanicilar' && isAdmin()) await viewUsers(main);
     else if (path === '/silinenler' && isAdmin()) await viewDeleted(main);
+    else if (path === '/kurulum' && isManager()) await viewSetup(main);
     else if (path === '/sozlesmeler') await viewContracts(main);
     else if (path === '/arsiv') await viewDocs(main);
     else if (path === '/raporlar') await viewReports(main, q);
@@ -3371,22 +3373,30 @@ const wkFn = async (body) => {
 const ragPill = (k, auto) => `<span class="kst ${RAGS[k][1]}" title="${esc(RAGS[k][2])}">${RAGS[k][0]}${auto ? ' · otomatik' : ''}</span>`;
 function wkCard(p, ws) {
   const k = wkRag(p), m = p.manual || {}, n = p.n || {}, prog = m.progress ?? p.progress, done = p.status === 'tamamlandi';
-  const tr = p.prev_rag && p.prev_rag !== k ? `<small class="wktr ${RAG_ORD[k] < RAG_ORD[p.prev_rag] ? 'dn' : 'up'}" title="Geçen hafta ${RAGS[p.prev_rag][0]}">${RAG_ORD[k] < RAG_ORD[p.prev_rag] ? '▼ kötüleşti' : '▲ iyileşti'}</small>` : '';
+  const worse = p.prev_rag && p.prev_rag !== k ? RAG_ORD[k] < RAG_ORD[p.prev_rag] : null;
+  const tr = worse == null ? '' : `<span class="wk-tr ${worse ? 'dn' : 'up'}" title="Geçen hafta ${RAGS[p.prev_rag][0]}">${worse ? '▼ kötüleşti' : '▲ iyileşti'}</span>`;
   const doneT = m.done_text ? esc(m.done_text) : (p.closed_week || []).map(esc).join(' · ');
-  const nextT = m.next_text ? esc(m.next_text) : (p.upcoming || []).map((u) => `${esc(u.t)} <span class="muted">(${fD(u.d)})</span>`).join(' · ') || esc(p.next_action || '');
+  const nextT = m.next_text ? esc(m.next_text) : (p.upcoming || []).map((u) => `${esc(u.t)} <span class="wk-d">${fD(u.d)}</span>`).join(' · ') || esc(p.next_action || '');
   const issT = m.issues_text ? esc(m.issues_text) : '';
-  const sec = (t, v, auto) => (v ? `<div class="wks"><b>${t}${auto ? ' <span class="muted">(sistemden)</span>' : ''}</b><div>${v}</div></div>` : '');
-  return `<div class="card wk r-${k}" data-wk="${p.id}">
-    <div class="wkh"><a class="code" href="#/kayit/${p.no}">${esc(p.code)}</a><b>${esc(p.title)}</b><span class="sp"></span>${done ? '<span class="kst k0">Tamamlandı</span>' : ragPill(k, !m.rag)}${tr}</div>
-    <div class="wkm">${esc(p.owner || '—')} · ${fD(p.start)} → ${p.due ? fD(p.due) : p.est_due ? `<span class="est">~${fD(p.est_due)} (tahmini)</span>` : '<span class="muted">bitiş yok</span>'}${prog != null ? ` · İlerleme <b>%${prog}</b>` : ''}</div>
-    ${prog != null ? `<div class="prog wkp"><u style="width:${Math.max(2, Math.min(100, prog))}%;background:var(--${k === 'kirmizi' ? 'red' : k === 'sari' ? 'amber' : 'green'})"></u></div>` : ''}
-    ${p.budget > 0 || p.cost?.real || p.cost?.plan ? (() => { const b = Number(p.budget) || 0, r = p.cost?.real || 0, pc = b ? (r / b) * 100 : null; return `<div class="wkm wkc">${ico('money')}Harcanan <b>${moneyK(r)}</b>${b ? ` / Bütçe <b>${moneyK(b)}</b> <span class="kst ${budCls(pc)}">%${Math.round(pc)}</span>` : ' <span class="muted">· bütçe girilmedi</span>'}${p.cost?.plan ? ` · planlanan ${moneyK(p.cost.plan)}` : ''}</div>`; })() : ''}
-    ${!done && p.reasons?.length ? `<div class="wkr">${p.reasons.map((r) => `<span>${ico('warn')}${esc(r)}</span>`).join('')}</div>` : ''}
-    ${m.summary ? `<p class="wksum">${esc(m.summary)}</p>` : ''}
-    ${sec('Bu hafta yapılanlar', doneT, !m.done_text)}${sec('Önümüzdeki hafta', nextT, !m.next_text)}${sec('Sorun / destek ihtiyacı', issT)}
-    <div class="wkf"><small class="muted">Açık aksiyon ${n.acts_open || 0} · <span class="${n.acts_late ? 'late' : ''}">geciken ${n.acts_late || 0}</span> · bu hafta kapanan ${n.acts_closed_week || 0}${n.acts_wait ? ` · onayda ${n.acts_wait}` : ''} · açık risk ${n.risks_open || 0}${n.risks_crit ? ` (<span class="late">${n.risks_crit} kritik</span>)` : ''}</small><span class="sp"></span>
-      ${m.rag ? `<small class="muted" title="${fDT(m.updated_at)}">${esc(p.manual_by || '')} güncelledi</small>` : !done ? '<small class="late">Bu hafta güncellenmedi</small>' : ''}
-      ${wkCan(p) ? `<button class="btn sm ${m.rag ? 'o' : ''} noprint" data-wku="${p.id}">${ico('edit')}${m.rag ? 'Düzenle' : 'Durumu Güncelle'}</button>` : ''}</div>
+  const sec = (t, v, auto, cls = '') => (v ? `<div class="wk-sec ${cls}"><span class="wk-lbl">${t}${auto ? '<em>sistemden</em>' : ''}</span><div>${v}</div></div>` : '');
+  const due = p.due ? fD(p.due) : p.est_due ? `<span class="est">~${fD(p.est_due)}</span>` : '<span class="muted">bitiş yok</span>';
+  const lbl = done ? 'Tamamlandı' : RAGS[k][0];
+  const b = Number(p.budget) || 0, r = p.cost?.real || 0, bpc = b ? (r / b) * 100 : null;
+  const money = b || r || p.cost?.plan ? `<div class="wk-mn">${ico('money')}<span>Harcanan <b>${moneyK(r)}</b>${b ? ` / ${moneyK(b)} <span class="kst ${budCls(bpc)}">%${Math.round(bpc)}</span>` : ' <span class="muted">· bütçe yok</span>'}${p.cost?.plan ? ` <span class="muted">· planlanan ${moneyK(p.cost.plan)}</span>` : ''}</span></div>` : '';
+  const body = sec('Bu hafta', doneT, !m.done_text) + sec('Önümüzdeki hafta', nextT, !m.next_text) + sec('Sorun / destek', issT, false, 'iss');
+  const stat = (v, l, bad) => `<span class="wk-st ${bad ? 'bad' : ''}"><b>${v}</b>${l}</span>`;
+  return `<div class="card wk wk-${done ? 'done' : k}" data-wk="${p.id}">
+    <div class="wk-top"><span class="wk-rag"><i></i>${lbl}${!done && !m.rag ? '<em>otomatik</em>' : ''}</span>${tr}<span class="sp"></span>
+      ${m.rag ? `<small class="wk-upd ok" title="${fDT(m.updated_at)}">${ico('check')}${esc(p.manual_by || 'Güncellendi')}</small>` : !done ? `<small class="wk-upd">${ico('clock')}Güncellenmedi</small>` : ''}</div>
+    <a class="wk-t" href="#/kayit/${p.no}"><span class="code">${esc(p.code)}</span>${esc(p.title)}</a>
+    <div class="wk-meta"><span class="av s">${esc(initials(p.owner || '—'))}</span><span>${esc(p.owner || '—')}</span><span class="wk-dot">·</span><span>${fD(p.start)} → ${due}</span></div>
+    ${prog != null ? `<div class="wk-pg"><div class="wk-bar"><u style="width:${Math.max(2, Math.min(100, prog))}%"></u></div><b>%${prog}</b></div>` : ''}
+    ${!done && p.reasons?.length ? `<div class="wk-rs">${p.reasons.map((x) => `<span>${ico('warn')}${esc(x)}</span>`).join('')}</div>` : ''}
+    ${m.summary ? `<p class="wk-sum">${esc(m.summary)}</p>` : ''}
+    ${body ? `<div class="wk-body">${body}</div>` : `<div class="wk-empty">Bu hafta için not yok${wkCan(p) && !done ? ' · durumu güncelleyerek kısa bir özet ekleyin' : ''}.</div>`}
+    ${money}
+    <div class="wk-ft"><div class="wk-sts">${stat(n.acts_open || 0, 'açık aksiyon')}${stat(n.acts_late || 0, 'geciken', n.acts_late)}${stat(n.acts_closed_week || 0, 'kapanan')}${n.acts_wait ? stat(n.acts_wait, 'onayda') : ''}${stat(n.risks_open || 0, 'risk', n.risks_crit)}</div>
+      ${wkCan(p) ? `<button class="btn sm ${m.rag ? 'o' : ''} noprint" data-wku="${p.id}">${ico('edit')}${m.rag ? 'Düzenle' : 'Güncelle'}</button>` : ''}</div>
   </div>`;
 }
 function wkForm(p, ws, after) {
@@ -6174,6 +6184,76 @@ async function kurulDownload(btn) {
   } catch (e) { console.error(e); toast('Sunum hazırlanamadı: ' + trErr(e), true); }
   btn.disabled = false; btn.innerHTML = old;
 }
+// ---------------------------------------------------------------- ŞİRKET KURULUMU
+// Her şirket için 11 kurulum adımı verilerden otomatik kontrol edilir (rehberdeki tabloyla aynı sıra).
+async function setupData() {
+  const all = (q) => q.then((r) => r.data || [], () => []);
+  const Y = new Date().getFullYear();
+  const [prof, wi, ctr, vp, cc, bud, itf, st, ...mi] = await Promise.all([
+    all(rawFrom('profiles').select('id,role,is_active,company_id,expires_at')),
+    all(rawFrom('work_items').select('id,company_id,parent_id,item_type,status,due_date,est_due_date,budget_try,project_team(role)').eq('is_deleted', false)),
+    all(rawFrom('contracts').select('id,company_id,status')),
+    all(rawFrom('vendor_products').select('id,company_id,is_active')),
+    all(rawFrom('cost_centers').select('id,company_id,is_active')),
+    all(rawFrom('cc_budgets').select('cost_center_id,year,amount_try').eq('year', Y)),
+    all(rawFrom('itf_periods').select('company_id,period').order('period', { ascending: false })),
+    wkFn({ mode: 'status' }).catch(() => null),
+    ...S.companies.map((c) => sb.rpc('missing_info', { p_limit: 1, p_company: c.id }).then((r) => r.data || null, () => null)),
+  ]);
+  const now = today(), m1 = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+  const out = S.companies.map((c, ci) => {
+    const f = (L) => L.filter((x) => x.company_id === c.id);
+    const users = f(prof).filter((x) => x.role === 'sirket' && x.is_active && (!x.expires_at || dt(x.expires_at) >= now));
+    const kisi = f(prof).filter((x) => x.role === 'kisi' && x.is_active);
+    const w = f(wi), roots = w.filter((x) => x.item_type === 'proje' && !x.parent_id), open = roots.filter(OPEN);
+    const noDue = open.filter((x) => !x.due_date && !(x.status === 'planlama' && x.est_due_date)).length, noBud = open.filter((x) => !(Number(x.budget_try) > 0)).length;
+    const noTeam = open.filter((x) => new Set((x.project_team || []).map((t) => t.role).filter((r) => ['sponsor', 'sahip', 'yonetici'].includes(r))).size < 3).length;
+    const crs = w.filter((x) => x.item_type === 'cr'), crOpen = crs.filter(OPEN).length;
+    const ct = f(ctr).filter((x) => x.status === 'aktif').length, pr = f(vp).filter((x) => x.is_active).length;
+    const ccs = f(cc).filter((x) => x.is_active), ccIds = new Set(ccs.map((x) => x.id)), budT = bud.filter((b) => ccIds.has(b.cost_center_id)).reduce((t, b) => t + Number(b.amount_try || 0), 0);
+    const lastIt = f(itf)[0];
+    const sc = (st?.scopes || []).find((x) => x.scope === c.id);
+    const M = mi[ci], miN = M ? M.reduce((t, g) => t + Number(g.n || 0), 0) : null, noRisk = M ? Number((M.find((g) => g.k === 'norisk') || {}).n || 0) : null;
+    const has = roots.length > 0;
+    const steps = [
+      ['Şirket kullanıcısı', users.length ? ['ok', `${users.length} aktif kullanıcı`] : ['todo', 'Şirket kullanıcısı açılmamış'], '#/kullanicilar', true],
+      ['Girişsiz paydaşlar (kişi)', kisi.length ? ['ok', `${kisi.length} kişi`] : ['opt', 'İsteğe bağlı · sponsor ya da irtibat kişisi yok'], '#/kullanicilar', true],
+      ['Projeler', !has ? ['todo', 'Proje kaydı yok'] : noDue || noBud ? ['part', [noDue ? `${noDue} projede bitiş / tahmini bitiş yok` : '', noBud ? `${noBud} projede bütçe yok` : ''].filter(Boolean).join(' · ')] : ['ok', `${roots.length} proje, ${open.length} açık`], '#/kayitlar'],
+      ['Proje ekibi (sponsor, sahip, yönetici)', !has ? ['todo', 'Önce projeler girilmeli'] : noTeam ? ['part', `${noTeam} açık projede ekip eksik`] : ['ok', 'Tüm açık projelerde ekip tam'], '#/kayitlar'],
+      ['Talepler (donanım, lisans, geliştirme)', crs.length ? ['ok', `${crs.length} talep, ${crOpen} açık`] : ['opt', 'Talep kaydı yok · açık talep yoksa sorun değil'], '#/kayitlar?tur=cr'],
+      ['Sözleşmeler ve lisanslar', ct ? ['ok', `${ct} aktif sözleşme · ${pr} ürün / lisans`] : pr ? ['part', `${pr} ürün / lisans var, sözleşme yok`] : ['todo', 'Sözleşme ve ürün kaydı yok'], '#/sozlesmeler'],
+      ['Masraf merkezleri ve bütçe', !ccs.length ? ['todo', 'Masraf merkezi tanımlı değil'] : budT ? ['ok', `${ccs.length} masraf merkezi · ${Y} bütçesi ${moneyS(budT)}`] : ['part', `${ccs.length} masraf merkezi · ${Y} bütçesi girilmemiş`], '#/masraf-merkezleri'],
+      ['IT faturası', !lastIt ? ['todo', 'Hiç fatura yüklenmemiş'] : dt(lastIt.period) >= m1 ? ['ok', `Son fatura: ${dt(lastIt.period).toLocaleDateString('tr-TR', { month: 'long', year: 'numeric' })}`] : ['part', `Son fatura: ${dt(lastIt.period).toLocaleDateString('tr-TR', { month: 'long', year: 'numeric' })} · güncel değil`], '#/it-fatura'],
+      ['Riskler', !has ? ['todo', 'Önce projeler girilmeli'] : noRisk == null ? ['part', 'Kontrol edilemedi'] : noRisk ? ['part', `${noRisk} kırmızı / sarı projede risk kaydı yok`] : ['ok', 'Kırmızı / sarı projelerin riskleri girilmiş'], '#/riskler'],
+      ['Haftalık e-posta alıcıları', !sc ? ['part', 'Kontrol edilemedi'] : sc.enabled === false ? ['part', 'Bu şirketin haftalık raporu kapalı'] : sc.recipients?.length ? ['ok', `${sc.recipients.length} alıcı${has ? '' : ' · proje girilince gönderilmeye başlar'}`] : ['todo', 'Alıcı seçilmemiş'], '#/haftalik', true],
+      ['Eksik bilgiler', !has ? ['todo', 'Önce projeler girilmeli'] : miN == null ? ['part', 'Kontrol edilemedi'] : miN ? ['part', `${miN} eksik bilgi`] : ['ok', 'Eksik bilgi yok'], '#/'],
+    ];
+    const done = steps.filter((x) => ['ok', 'opt'].includes(x[1][0])).length;
+    return { c, steps, done };
+  });
+  return out;
+}
+async function viewSetup(main) {
+  main.innerHTML = `<div class="ph"><h1>Şirket Kurulumu</h1></div><div class="card"><i class="spin"></i> Kurulum durumu kontrol ediliyor…</div>`;
+  const D = await setupData();
+  const IC = { ok: ['check', 'su-ok', 'Tamam'], part: ['clock', 'su-part', 'Eksik var'], todo: ['x', 'su-todo', 'Yapılmadı'], opt: ['check', 'su-opt', 'İsteğe bağlı'] };
+  const card = (x) => {
+    const pc = Math.round((x.done / x.steps.length) * 100);
+    return `<div class="card su-card"><div class="su-h">${coLogo(x.c.ref_prefix, 'su-lg')}<div><b>${esc(x.c.name)}</b><small>${x.done} / ${x.steps.length} adım tamam</small></div><span class="su-pc ${pc === 100 ? 'ok' : ''}">%${pc}</span></div>
+      <div class="prog"><u style="width:${Math.max(2, pc)}%"></u></div>
+      <ol class="su-l">${x.steps.map(([t, [k, d], h, noCo], i) => `<li class="${IC[k][1]}"><span class="su-i" title="${IC[k][2]}">${k === 'todo' ? `<em>${i + 1}</em>` : ico(IC[k][0])}</span><div><b>${esc(t)}</b><small>${esc(d)}</small></div>${k === 'ok' || k === 'opt' ? '' : `<a href="${h}" class="su-go" data-co="${noCo ? '' : x.c.id}">Git${ico('right')}</a>`}</li>`).join('')}</ol></div>`;
+  };
+  const tot = D.reduce((t, x) => t + x.done, 0), max = D.reduce((t, x) => t + x.steps.length, 0);
+  main.innerHTML = `<div class="ph"><h1>Şirket Kurulumu</h1><button type="button" class="btn ghost" id="suRe">${ico('clock')}Yeniden kontrol et</button></div>
+    <p class="muted" style="margin:-6px 0 14px">Dört şirketin sisteme geçişi: her adım kayıtlardan otomatik kontrol edilir, kimsenin işaretlemesi gerekmez. Grup geneli <b>${tot} / ${max}</b> adım tamam. “Git” bağlantısı ilgili ekranı o şirket seçili olarak açar.</p>
+    <div class="su-grid">${D.map(card).join('')}</div>`;
+  $('#suRe').onclick = () => viewSetup(main);
+  $$('.su-go', main).forEach((a) => (a.onclick = async (e) => {
+    const co = a.dataset.co, h = a.getAttribute('href');
+    if (co && S.co !== co) { e.preventDefault(); history.replaceState(null, '', h); await setCo(co, { msg: `${coShort(coById(co))} seçildi` }); }
+  }));
+}
+
 async function viewGroup(main) {
   if (S.co) {
     main.innerHTML = `<div class="hero"><h1>Denge Grubu <span>Paneli</span></h1><p>Bu panel dört şirketin genel özetidir; yalnızca <b>Tüm şirketler</b> görünümünde açılır. Şu an <b>${esc(coCur()?.name || '')}</b> seçili.</p>${heroArt()}</div>

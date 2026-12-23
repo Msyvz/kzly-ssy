@@ -6,7 +6,37 @@ import { logo, coLogo, CO_LOGOS, IMG } from './brand.js';
 // ---------------------------------------------------------------- ayarlar
 const SUPABASE_URL = 'https://wjuzgxgezhzplmzbywtm.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_LOoFrsDGGb_3663a4wnE0Q_qqcQKYLu'; // herkese açık anahtar; güvenlik RLS kurallarıyla sağlanır
-const sb = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
+// ---------------------------------------------------------------- önbellek
+// Okunan listeler kısa süre bellekte tutulur. Veri değiştiren her istek (kayıt, silme, rpc) önbelleği geçersiz kılar,
+// böylece kaydettikten sonra her zaman güncel veri gelir; yalnızca sayfa geçişlerinde aynı veri tekrar çekilmez.
+const READ_RPC = new Set(['missing_info', 'weekly_report', 'deleted_items', 'my_digest', 'cc_headcount', 'backup_settings']);
+let MUT = 0;
+const CACHE = new Map();
+const cacheClear = () => CACHE.clear();
+const cached = (key, ttl, fn) => {
+  const c = CACHE.get(key);
+  if (c && c.at > MUT && Date.now() - c.at < ttl) return c.p;
+  const e = { at: Date.now(), p: null };
+  e.p = Promise.resolve().then(fn);
+  e.p.catch(() => { if (CACHE.get(key) === e) CACHE.delete(key); });
+  CACHE.set(key, e);
+  return e.p;
+};
+const isMut = (url, m) => {
+  if (!m || m === 'GET' || m === 'HEAD') return false;
+  const u = String(url);
+  if (!/\/(rest|functions|storage)\/v1\//.test(u)) return false;
+  if (/\/functions\/v1\/weekly-report/.test(u)) return false; // rapor durumu / önizleme / gönderim: listelenen veriyi değiştirmez
+  const r = u.match(/\/rpc\/([a-z_]+)/);
+  return !(r && READ_RPC.has(r[1]));
+};
+const sbFetch = async (url, o = {}) => {
+  const mut = isMut(url instanceof Request ? url.url : url, (o.method || (url instanceof Request ? url.method : 'GET')).toUpperCase());
+  if (mut) { MUT = Date.now(); cacheClear(); }
+  try { return await fetch(url, o); } finally { if (mut) { MUT = Date.now(); cacheClear(); } }
+};
+const sb = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true }, global: { fetch: sbFetch } });
+sb.auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_OUT' || ev === 'SIGNED_IN' || ev === 'USER_UPDATED') { MUT = Date.now(); cacheClear(); } });
 window.__sb = sb;
 
 // ---------------------------------------------------------------- sözlükler
@@ -207,7 +237,7 @@ const coShort = (c) => (c ? c.short_name || c.name.replace(/^(Türk )?Kızılay 
 const canPickCo = () => !isSirket();
 // seçili şirketi değiştir: verileri yeniden yükle, iskeleti ve sayfayı yeniden çiz
 async function setCo(id, o = {}) {
-  S.co = id || null;
+  S.co = id || null; cacheClear();
   try { localStorage.setItem(CO_KEY, id || 'all'); } catch (e) {}
   for (const k of Object.keys(S)) if (!['session', 'me', 'profiles', 'pmap', 'companies', 'vendors', 'co', 'recovery', 'curHash', 'prevHash', 'openTree', 'ticketReady'].includes(k)) delete S[k];
   Object.assign(S, { catalog: [], items: null, actions: [], actionsReady: true });
@@ -243,7 +273,11 @@ const TEAM_EDIT = ['sahip', 'yonetici', 'teknik', 'uye'];
 const onTeam = (w, uid = S.me?.id) => (w.project_team || []).some((t) => t.user_id === uid);
 const canEdit = (w) => isManager() || (S.me?.is_active && !isSirket() && (w.owner_id === S.me.id || (w.work_assignees || []).some((a) => a.user_id === S.me.id) || (w.project_team || []).some((t) => t.user_id === S.me.id && TEAM_EDIT.includes(t.role))));
 
-async function loadRefs() {
+function loadRefs(force) {
+  if (force) MUT = Date.now();
+  return cached('refs', 60000, loadRefs0);
+}
+async function loadRefs0() {
   const [p, c, v] = await Promise.all([
     sb.from('profiles').select('*').order('full_name'),
     sb.from('companies').select('id,code,name,short_name,ref_prefix,sort,is_active').order('sort'),
@@ -254,14 +288,16 @@ async function loadRefs() {
   const [, , , , tk] = await Promise.all([loadActions().catch(() => {}), loadContracts().catch(() => {}), loadCatalog().catch(() => {}), loadCC().catch(() => {}), sb.from('change_requests').select('ticket_no').limit(1), loadRisks().catch(() => {})]);
   S.ticketReady = !tk.error;
 }
-async function loadActions() {
+function loadActions() { return cached('actions', 30000, loadActions0); }
+async function loadActions0() {
   const { data, error } = await sb.from('actions').select('*').order('due_date', { ascending: true, nullsFirst: false });
   if (error) { S.actions = []; S.actionsReady = !/actions|42P01|PGRST20/.test(error.message + error.code) ; if (S.actionsReady) throw error; return []; }
   S.actionsReady = true; S.actions = data; return data;
 }
 const myOpenActions = () => S.actions.filter((a) => a.assignee_id === S.me.id && a.status === 'acik');
 const actLate = (a) => a.status === 'acik' && a.due_date && dt(a.due_date) < today();
-async function loadItems() {
+function loadItems() { return cached('items', 30000, loadItems0); }
+async function loadItems0() {
   const { data, error } = await sb.from('work_items').select('*, work_assignees(user_id), project_team(user_id,role)').eq('is_deleted', false).order('item_no', { ascending: false });
   if (error) throw error;
   S.items = data;
@@ -1133,15 +1169,15 @@ document.addEventListener('click', (e) => {
   if (c.classList.contains('cl')) SEC.open.delete(k); else SEC.open.add(k);
 });
 async function viewDetail(main, no) {
+  const pre = Promise.all([loadItems(), loadAllItems(), loadActions().catch(() => {})]); // kayıtla aynı anda yüklensin
+  pre.catch(() => {});
   const { data: w, error } = await rawFrom('work_items').select('*, work_assignees(id,user_id), project_team(user_id,role)').eq('item_no', no).maybeSingle();
   if (error) throw error;
   // başka şirketin kaydı açıldıysa (bildirim, bağlantı) o şirkete geç
   if (w && S.co && w.company_id !== S.co && canPickCo() && coById(w.company_id)) return setCo(w.company_id, { msg: coById(w.company_id).name + ' kaydı açıldı; şirket seçimi ' + coShort(coById(w.company_id)) + ' olarak değiştirildi.' });
-  await loadItems();
-  if (!w) { main.innerHTML = `<div class="card empty">${code(no)} bulunamadı veya görme yetkiniz yok.</div>`; return; }
+  if (!w) { await pre; main.innerHTML = `<div class="card empty">${code(no)} bulunamadı veya görme yetkiniz yok.</div>`; return; }
   if (SEC.id !== w.id) { SEC.id = w.id; SEC.open.clear(); }
-  await loadAllItems();
-  const [crR, prR, notesR, auditR, wProds, wAssets, wDocs, nWbs] = await Promise.all([
+  const [crR, prR, notesR, auditR, wProds, wAssets, wDocs, nWbs, crLinesR] = await Promise.all([
     w.item_type === 'cr' ? sb.from('change_requests').select('*').eq('work_item_id', w.id).maybeSingle() : { data: null },
     w.item_type === 'talep' ? sb.from('procurement_requests').select('*').eq('work_item_id', w.id).maybeSingle() : { data: null },
     sb.from('work_notes').select('*').eq('work_item_id', w.id).order('created_at', { ascending: false }),
@@ -1150,10 +1186,11 @@ async function viewDetail(main, no) {
     rawFrom('assets').select('*').or(`work_item_id.eq.${w.id},cost_work_item_id.eq.${w.id}`).order('created_at', { ascending: false }).then((r) => r.data || [], () => []),
     loadDocs((q) => q.eq('work_item_id', w.id)).catch(() => null),
     w.item_type === 'proje' ? rawFrom('wbs_items').select('id', { count: 'exact', head: true }).eq('work_item_id', w.id).then((r) => r.count || 0, () => 0) : 0,
+    w.item_type === 'cr' ? sb.from('request_lines').select('*').eq('work_item_id', w.id).order('sort_order') : { data: [] },
+    pre,
   ]);
   const cr = crR.data, pr = prR.data;
-  const crLines = cr ? (await sb.from('request_lines').select('*').eq('work_item_id', w.id).order('sort_order')).data || [] : [];
-  await loadActions().catch(() => {});
+  const crLines = cr ? crLinesR.data || [] : [];
   if ((location.hash || '').split('?')[0] !== '#/kayit/' + no) return; // bu arada başka sayfaya geçildi
   const acts = S.actions.filter((a) => a.work_item_id === w.id).sort((a, b) => (a.status === 'acik') === (b.status === 'acik') ? (a.due_date || '9') < (b.due_date || '9') ? -1 : 1 : a.status === 'acik' ? -1 : 1);
   const edit = canEdit(w), adm = isAdmin(), mgr = isManager(), sir = isSirket(), noteOk = edit || sir, dis = !edit;
@@ -2304,7 +2341,8 @@ async function viewAssets(main, q) {
 // ---------------------------------------------------------------- TALEP KALEMLERİ ve ÜRÜN KATALOĞU
 const catLabel = (c) => [c.name, [c.brand, c.model].filter(Boolean).join(' ')].filter(Boolean).join(' · ');
 const catById = (id) => S.catalog.find((c) => c.id === id);
-async function loadCatalog() {
+function loadCatalog() { return cached('loadCatalog', 120000, loadCatalog0); }
+async function loadCatalog0() {
   const [r, fx] = await Promise.all([
     sb.from('catalog_items').select('*, catalog_prices(*)').order('name'),
     sb.from('fx_rates').select('currency,forex_selling,rate_date').order('rate_date', { ascending: false }).limit(60),
@@ -2645,7 +2683,8 @@ async function viewPlan(main, q) {
 const CCAT = { donanim: 'Donanım', kira: 'Donanım kiralama', lisans: 'Lisans', gelistirme: 'Geliştirme', danismanlik: 'Danışmanlık', cihaz: 'Cihaz', bakim: 'Bakım' };
 const CPH = { planlanan: 'Planlanan', gerceklesen: 'Gerçekleşen', yillik: 'Yıllık bakım' };
 const ASRC = { ozel: 'Özel dağılım', urun: 'Ürünün dağılımı', kayit: 'Kayıt dağılımı' };
-async function loadCC() {
+function loadCC() { return cached('loadCC', 120000, loadCC0); }
+async function loadCC0() {
   const [a, b, m, d, dg] = await Promise.all([sb.from('cost_centers').select('*').order('code'), sb.from('cost_projects').select('*').order('code'), sb.from('cost_center_projects').select('cost_center_id,project_id'), sb.from('cost_center_dist').select('sender_id,receiver_id,weight,src'), sb.from('cost_center_dist_group').select('sender_id,grp_type,grp_code')]);
   S.ccDist = d && !d.error ? d.data || [] : [];
   S.ccDistGrp = dg && !dg.error ? dg.data || [] : [];
@@ -3310,7 +3349,8 @@ const riskTgt = (r) => (r.target_probability || r.target_impact ? (r.target_prob
 const riskActs = (r) => (S.actions || []).filter((a) => a.risk_id === r.id);
 const canEditRisk = (r) => isManager() || (S.me?.is_active && (r.owner_id === S.me.id || r.created_by === S.me.id || (r.work_item_id && itemById(r.work_item_id) && canEdit(itemById(r.work_item_id)))));
 const rIso = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
-async function loadRisks() {
+function loadRisks() { return cached('loadRisks', 30000, loadRisks0); }
+async function loadRisks0() {
   const { data, error } = await sb.from('risks').select('*').order('score', { ascending: false }).order('ref_seq');
   if (error) { S.risks = []; throw error; }
   S.risks = data; return data;
@@ -3867,7 +3907,8 @@ function budgetPaste(Y, after) {
 const CTYPE = { lisans: 'Lisans', bakim: 'Bakım / Destek', hizmet: 'Hizmet', danismanlik: 'Danışmanlık', kiralama: 'Kiralama', gelistirme: 'Yazılım Geliştirme', diger: 'Diğer' };
 const CSTAT = { aktif: 'Aktif', taslak: 'Taslak / İmza aşamasında', feshedildi: 'Feshedildi' };
 const CPAY = { aylik: 'Aylık', '3aylik': '3 Aylık', '6aylik': '6 Aylık', yillik: 'Yıllık', tek: 'Tek seferlik' };
-async function loadContracts() {
+function loadContracts() { return cached('loadContracts', 60000, loadContracts0); }
+async function loadContracts0() {
   const { data, error } = await sb.from('contracts').select('*');
   S.contracts = error ? [] : data || []; S.contractsReady = !error;
   return S.contracts;
@@ -4000,7 +4041,8 @@ function contractTable(list, o = {}) {
 }
 function bindContracts(box, reload) { $$('tr[data-ctr]', box).forEach((tr) => (tr.onclick = (e) => { if (e.target.closest('a')) return; contractForm(ctrById(tr.dataset.ctr), reload); })); }
 const ctrSort = (a, b) => { const sa = ctrState(a), sb2 = ctrState(b); const rank = (s) => (s.k === 'akt' ? 0 : s.k === 'sur' ? 1 : s.k === 'tas' ? 2 : s.k === 'bit' ? 3 : 4); return rank(sa) - rank(sb2) || (sa.dl ?? 99999) - (sb2.dl ?? 99999) || String(a.title).localeCompare(String(b.title), 'tr'); };
-async function loadCtrProds() { const { data } = await sb.from('vendor_products').select('id,name,vendor_id,contract_id,work_item_id').order('name'); S.ctrProds = data || []; }
+function loadCtrProds() { return cached('ctrProds', 60000, loadCtrProds0); }
+async function loadCtrProds0() { const { data } = await sb.from('vendor_products').select('id,name,vendor_id,contract_id,work_item_id').order('name'); S.ctrProds = data || []; }
 
 async function viewContracts(main) {
   await Promise.all([loadRefs(), loadItems(), loadContracts(), loadCtrProds()]);
@@ -4905,12 +4947,23 @@ function itfParseIK(sheets) {
 
 // ---- veri erişimi
 async function itfAll(table, sel, f) {
-  const out = []; const N = 1000;
-  for (let from = 0; ; from += N) {
-    let q = f(sb.from(table).select(sel)); for (const c of table.startsWith('itf_alloc') ? ['period_id', 'service_id', 'cost_center_id', 'cost_project_id', 'linked', ...(table === 'itf_alloc_dist' ? ['dist_from_cc_id'] : [])] : ['id']) q = q.order(c, { nullsFirst: true }); q = q.range(from, from + N - 1);
-    const { data, error } = await q; if (error) throw error;
-    out.push(...data); if (data.length < N) break;
+  const N = 1000, view = table.startsWith('itf_alloc');
+  const page = (from, cnt) => {
+    let q = f(sb.from(table).select(sel, cnt ? { count: 'exact' } : undefined));
+    for (const c of view ? ['period_id', 'service_id', 'cost_center_id', 'cost_project_id', 'linked', ...(table === 'itf_alloc_dist' ? ['dist_from_cc_id'] : [])] : ['id']) q = q.order(c, { nullsFirst: true });
+    return q.range(from, from + N - 1);
+  };
+  // ilk sayfa toplam satır sayısını da getirir; kalan sayfalar sırayla değil aynı anda çekilir
+  const first = await page(0, !view); if (first.error) throw first.error;
+  const out = [...first.data];
+  if (first.data.length < N) return out;
+  if (view || first.count == null) {
+    for (let from = N; ; from += N) { const { data, error } = await page(from); if (error) throw error; out.push(...data); if (data.length < N) break; }
+    return out;
   }
+  const rest = [];
+  for (let from = N; from < first.count; from += N) rest.push(page(from));
+  for (const r of await Promise.all(rest)) { if (r.error) throw r.error; out.push(...r.data); }
   return out;
 }
 async function itfIns(table, rows) { for (let i = 0; i < rows.length; i += 500) { const { error } = await sb.from(table).insert(rows.slice(i, i + 500)); if (error) throw error; } }
@@ -5483,6 +5536,7 @@ function initNotifs() {
   nChan = sb.channel('bildirim-' + S.me.id).on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications', filter: `user_id=eq.${S.me.id}` }, ({ new: n }) => {
     if ((S.notifs || []).some((x) => x.id === n.id)) return;
     S.notifs = [n, ...(S.notifs || [])]; drawBell();
+    if (n.actor_id) { MUT = Date.now(); cacheClear(); } // başkası bir şey değiştirdi: sonraki sayfa taze veri çeksin
     if (n.actor_id) { toast(n.title); if (deskOn() && document.hidden) { try { const dn = new Notification(n.title, { body: n.body || '', tag: n.id }); dn.onclick = () => { window.focus(); nOpen(n.id); dn.close(); }; } catch (e) {} } }
   }).subscribe();
 }
@@ -6381,7 +6435,7 @@ async function setupData() {
     all(rawFrom('cost_centers').select('id,company_id,is_active')),
     all(rawFrom('cc_budgets').select('cost_center_id,year,amount_try').eq('year', Y)),
     all(rawFrom('itf_periods').select('company_id,period').order('period', { ascending: false })),
-    wkFn({ mode: 'status' }).catch(() => null),
+    Promise.race([cached('wkst', 300000, () => wkFn({ mode: 'status' })).then((r) => r, () => null), new Promise((r) => setTimeout(() => r('wait'), 2500))]),
     ...S.companies.map((c) => sb.rpc('missing_info', { p_limit: 1, p_company: c.id }).then((r) => r.data || null, () => null)),
   ]);
   const now = today(), m1 = new Date(now.getFullYear(), now.getMonth() - 1, 1);
@@ -6396,7 +6450,7 @@ async function setupData() {
     const ct = f(ctr).filter((x) => x.status === 'aktif').length, pr = f(vp).filter((x) => x.is_active).length;
     const ccs = f(cc).filter((x) => x.is_active), ccIds = new Set(ccs.map((x) => x.id)), budT = bud.filter((b) => ccIds.has(b.cost_center_id)).reduce((t, b) => t + Number(b.amount_try || 0), 0);
     const lastIt = f(itf)[0];
-    const sc = (st?.scopes || []).find((x) => x.scope === c.id);
+    const sc = st === 'wait' ? { wait: 1 } : (st?.scopes || []).find((x) => x.scope === c.id);
     const M = mi[ci], miN = M ? M.reduce((t, g) => t + Number(g.n || 0), 0) : null, noRisk = M ? Number((M.find((g) => g.k === 'norisk') || {}).n || 0) : null;
     const has = roots.length > 0;
     const steps = [
@@ -6409,17 +6463,20 @@ async function setupData() {
       ['Masraf merkezleri ve bütçe', !ccs.length ? ['todo', 'Masraf merkezi tanımlı değil'] : budT ? ['ok', `${ccs.length} masraf merkezi · ${Y} bütçesi ${moneyS(budT)}`] : ['part', `${ccs.length} masraf merkezi · ${Y} bütçesi girilmemiş`], '#/masraf-merkezleri'],
       ['IT faturası', !lastIt ? ['todo', 'Hiç fatura yüklenmemiş'] : dt(lastIt.period) >= m1 ? ['ok', `Son fatura: ${dt(lastIt.period).toLocaleDateString('tr-TR', { month: 'long', year: 'numeric' })}`] : ['part', `Son fatura: ${dt(lastIt.period).toLocaleDateString('tr-TR', { month: 'long', year: 'numeric' })} · güncel değil`], '#/it-fatura'],
       ['Riskler', !has ? ['todo', 'Önce projeler girilmeli'] : noRisk == null ? ['part', 'Kontrol edilemedi'] : noRisk ? ['part', `${noRisk} kırmızı / sarı projede risk kaydı yok`] : ['ok', 'Kırmızı / sarı projelerin riskleri girilmiş'], '#/riskler'],
-      ['Haftalık e-posta alıcıları', !sc ? ['part', 'Kontrol edilemedi'] : sc.enabled === false ? ['part', 'Bu şirketin haftalık raporu kapalı'] : sc.recipients?.length ? ['ok', `${sc.recipients.length} alıcı${has ? '' : ' · proje girilince gönderilmeye başlar'}`] : ['todo', 'Alıcı seçilmemiş'], '#/haftalik', true],
+      ['Haftalık e-posta alıcıları', sc?.wait ? ['part', 'Kontrol ediliyor…'] : !sc ? ['part', 'Kontrol edilemedi'] : sc.enabled === false ? ['part', 'Bu şirketin haftalık raporu kapalı'] : sc.recipients?.length ? ['ok', `${sc.recipients.length} alıcı${has ? '' : ' · proje girilince gönderilmeye başlar'}`] : ['todo', 'Alıcı seçilmemiş'], '#/haftalik', true],
       ['Eksik bilgiler', !has ? ['todo', 'Önce projeler girilmeli'] : miN == null ? ['part', 'Kontrol edilemedi'] : miN ? ['part', `${miN} eksik bilgi`] : ['ok', 'Eksik bilgi yok'], '#/'],
     ];
     const done = steps.filter((x) => ['ok', 'opt'].includes(x[1][0])).length;
     return { c, steps, done };
   });
+  out.wait = st === 'wait';
   return out;
 }
-async function viewSetup(main) {
+async function viewSetup(main, again) {
   main.innerHTML = `<div class="ph"><h1>Şirket Kurulumu</h1></div><div class="card"><i class="spin"></i> Kurulum durumu kontrol ediliyor…</div>`;
   const D = await setupData();
+  // e-posta durumu geç geldiyse sayfayı beklemeden çiz, gelince yenile
+  if (D.wait && !again) cached('wkst', 300000, () => wkFn({ mode: 'status' })).then(() => { if ((location.hash || '').startsWith('#/kurulum')) viewSetup(main, true); }, () => {});
   const IC = { ok: ['check', 'su-ok', 'Tamam'], part: ['clock', 'su-part', 'Eksik var'], todo: ['x', 'su-todo', 'Yapılmadı'], opt: ['check', 'su-opt', 'İsteğe bağlı'] };
   const card = (x) => {
     const pc = Math.round((x.done / x.steps.length) * 100);
@@ -6550,6 +6607,7 @@ async function viewGroup(main) {
 
 // ---------------------------------------------------------------- başlat
 async function boot() {
+  MUT = Date.now(); cacheClear(); delete S.allItems; // oturum değişti: önceki kullanıcının verisi kullanılmasın
   ROOT().innerHTML = `<div class="boot">${logo('lg-c')}<i class="spin"></i></div>`;
   const rc = new URLSearchParams(location.search).get('rc');
   if (rc) {

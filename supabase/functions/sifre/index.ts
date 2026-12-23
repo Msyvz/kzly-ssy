@@ -17,12 +17,15 @@ const cors = {
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...cors, 'Content-Type': 'application/json' } });
 const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 
-function tempPassword(len = 12) {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
-  const buf = new Uint32Array(len);
-  crypto.getRandomValues(buf);
-  const p = Array.from(buf, (n) => chars[n % chars.length]).join('');
-  return /\d/.test(p) && /[A-Za-z]/.test(p) ? p : tempPassword(len);
+function tempPassword(len = 14) {
+  // Supabase şifre kuralı: küçük, büyük harf, rakam ve sembol zorunlu
+  const sets = ['ABCDEFGHJKLMNPQRSTUVWXYZ', 'abcdefghijkmnpqrstuvwxyz', '23456789', '!#%*+-=?@'];
+  const all = sets.join('');
+  const pick = (s: string) => { const b = new Uint32Array(1); crypto.getRandomValues(b); return s[b[0] % s.length]; };
+  const out = sets.map(pick);
+  while (out.length < len) out.push(pick(all));
+  for (let i = out.length - 1; i > 0; i--) { const b = new Uint32Array(1); crypto.getRandomValues(b); const j = b[0] % (i + 1); [out[i], out[j]] = [out[j], out[i]]; }
+  return out.join('');
 }
 
 async function mailer() {

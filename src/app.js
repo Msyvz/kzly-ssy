@@ -162,7 +162,7 @@ function trErr(e) {
   if (/Invalid login/i.test(m)) return 'E-posta veya şifre hatalı.';
   if (/banned/i.test(m)) return 'Bu hesap sisteme girişe kapalıdır. Yöneticinize başvurun.';
   if (/should be different/i.test(m)) return 'Yeni şifre eskisinden farklı olmalı.';
-  if (/Password should be at least|weak password/i.test(m)) return 'Şifre çok zayıf: en az 8 karakter, harf ve rakam içermeli.';
+  if (/Password should be at least|weak password/i.test(m)) return 'Şifre çok zayıf: en az 10 karakter; büyük harf, küçük harf, rakam ve sembol (ör. ! ? * -) içermeli.';
   if (/reauthentication|session.*missing|Auth session missing/i.test(m)) return 'Oturum süresi doldu. Çıkış yapıp yeniden girin.';
   if (/Email not confirmed/i.test(m)) return 'E-posta adresi henüz onaylanmamış. Yöneticinize başvurun.';
   if (/Failed to fetch|NetworkError/i.test(m)) return 'Sunucuya ulaşılamadı. İnternet bağlantınızı kontrol edin.';
@@ -6039,8 +6039,9 @@ function viewLogin(msg) {
   };
 }
 // ---------------------------------------------------------------- ŞİFRE
-const pwErr = (a, b) => (a.length < 8 ? 'Şifre en az 8 karakter olmalı.' : !/[A-Za-zÇĞİÖŞÜçğıöşü]/.test(a) || !/\d/.test(a) ? 'Şifre en az bir harf ve bir rakam içermeli.' : a !== b ? 'Şifreler birbiriyle aynı değil.' : '');
-const pwHint = '<small class="muted" style="display:block;margin-top:4px">En az 8 karakter; en az bir harf ve bir rakam.</small>';
+// Supabase kuralıyla aynı: en az 10 karakter; küçük (a-z), büyük (A-Z) harf, rakam ve sembol
+const pwErr = (a, b) => (a.length < 10 ? 'Şifre en az 10 karakter olmalı.' : !/[a-z]/.test(a) || !/[A-Z]/.test(a) ? 'Şifre en az bir büyük ve bir küçük harf içermeli (Türkçe karakterler harf sayılmaz: ç, ğ, ı, ö, ş, ü).' : !/\d/.test(a) ? 'Şifre en az bir rakam içermeli.' : !/[^A-Za-z0-9\s]/.test(a) ? 'Şifre en az bir sembol içermeli (ör. ! ? * - . @).' : a !== b ? 'Şifreler birbiriyle aynı değil.' : '');
+const pwHint = '<small class="muted" style="display:block;margin-top:4px">En az 10 karakter; büyük harf, küçük harf, rakam ve sembol (ör. ! ? * -).</small>';
 function viewForgot(email) {
   ROOT().innerHTML = `<div class="login">${loginSide()}<form class="box" id="ff">
     <div class="lbrand">${logo('lg-c')}<span>Sistem ve Süreç Geliştirme Yönetimi</span></div>

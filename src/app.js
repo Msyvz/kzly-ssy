@@ -1083,10 +1083,10 @@ async function viewNew(main, q) {
         ${fSel('priority', 'Öncelik', PRIO, 'orta')}
         ${fSel('status', 'Durum', STATUS, 'yapilacak')}
         ${isAdmin() ? fSel('owner_id', 'Sorumlu', activeProfiles(), me.id, { req: true }) : `<div class="fld"><label>Sorumlu</label><div class="ro">${esc(me.full_name || me.email)}</div></div>`}
+        ${fIn('start_date', 'Başlangıç Tarihi', '', { type: 'date' })}
         ${fIn('due_date', 'Bitiş Tarihi', '', { type: 'date' })}
         ${fIn('est_start_date', 'Tahmini Başlangıç (planlama)', '', { type: 'date' })}
         ${fIn('est_due_date', 'Tahmini Bitiş (planlama)', '', { type: 'date' })}
-        ${fIn('start_date', 'Başlangıç Tarihi', '', { type: 'date' })}
         ${fIn('estimated_hours', 'Tahmini Süre (saat)', '', { type: 'number', step: '0.01' })}
         ${fIn('next_action', 'Sıradaki Adım', '', { ph: 'Ör. Tedarikçiden teklif alınacak' })}
         ${fIn('next_action_date', 'Sıradaki Adım Tarihi', '', { type: 'date' })}
@@ -1124,6 +1124,14 @@ async function viewNew(main, q) {
 }
 
 // ---------------------------------------------------------------- DETAY
+// Kayıt detayı bölümleri: kayıt her açıldığında kapalı gelir; kullanıcının açtığı bölüm aynı kayıtta (yenilemelerde) açık kalır
+const SEC = { id: null, open: new Set() };
+const secC = (k) => `sec${SEC.open.has(k) ? '' : ' cl'}" data-sec="${k}`;
+document.addEventListener('click', (e) => {
+  const h = e.target.closest('.card.sec > .ch:first-child'); if (!h || e.target.closest('button,input,select,textarea,label,a:not(.wb-tg)')) return;
+  const c = h.parentElement, k = c.dataset.sec; c.classList.toggle('cl');
+  if (c.classList.contains('cl')) SEC.open.delete(k); else SEC.open.add(k);
+});
 async function viewDetail(main, no) {
   const { data: w, error } = await rawFrom('work_items').select('*, work_assignees(id,user_id), project_team(user_id,role)').eq('item_no', no).maybeSingle();
   if (error) throw error;
@@ -1131,6 +1139,7 @@ async function viewDetail(main, no) {
   if (w && S.co && w.company_id !== S.co && canPickCo() && coById(w.company_id)) return setCo(w.company_id, { msg: coById(w.company_id).name + ' kaydı açıldı; şirket seçimi ' + coShort(coById(w.company_id)) + ' olarak değiştirildi.' });
   await loadItems();
   if (!w) { main.innerHTML = `<div class="card empty">${code(no)} bulunamadı veya görme yetkiniz yok.</div>`; return; }
+  if (SEC.id !== w.id) { SEC.id = w.id; SEC.open.clear(); }
   await loadAllItems();
   const [crR, prR, notesR, auditR, wProds, wAssets, wDocs, nWbs] = await Promise.all([
     w.item_type === 'cr' ? sb.from('change_requests').select('*').eq('work_item_id', w.id).maybeSingle() : { data: null },
@@ -1215,7 +1224,7 @@ async function viewDetail(main, no) {
     <div>
     ${S.actionsReady ? `<div class="card" id="actc" style="margin-bottom:14px"><div class="ch">${ico('task')}Aksiyonlar <span class="muted" style="font-weight:500;font-size:12px">${acts.filter((a) => a.status === 'acik').length} açık</span><span class="sp"></span>${S.me.is_active && !sir ? `<button class="btn sm" id="addAct">${ico('plus')}Aksiyon Ekle</button>` : ''}</div>
       ${acts.length ? acts.map((a) => actRow(a, { showAssignee: true, noLink: true })).join('') : '<div class="empty" style="padding:14px">Bu kayda bağlı aksiyon yok.</div>'}</div>` : ''}
-    <div class="card">
+    <div class="card ${secC('hist')}">
       <div class="ch">${ico('clock')}Tarihçe ve Notlar</div>
       ${noteOk || (S.actionsReady && S.me.is_active) ? `<form class="addnote" id="nf">
         <div class="kind">${noteOk ? `<label><input type="radio" name="kind" value="not" checked>Not</label>` : ''}${S.actionsReady && !sir ? `<label><input type="radio" name="kind" value="aksiyon" ${noteOk ? '' : 'checked'}>Aksiyon</label><label><input type="radio" name="kind" value="gorev">Görev</label>` : ''}</div>
@@ -1236,15 +1245,15 @@ async function viewDetail(main, no) {
     </div>
   </div>
       ${w.item_type === 'proje' && !nWbs && !isSirket() ? `<div class="card wbc" style="margin-${nWbs ? 'bottom' : 'top'}:14px" id="wbsc"><div class="ch">${ico('list')}WBS · İş Kırılım Yapısı</div><div class="muted">Yükleniyor…</div></div>` : ''}
-      ${wDocs ? '<div class="card" style="margin-top:14px" id="docc"></div>' : ''}
-      ${!sir && (PLAN_TYPES.includes(w.item_type) || wProds.length || wAssets.length) ? `<div class="card" style="margin-top:14px" id="buys"><div class="ch">${ico('cart')}Satın Alınan Sistem / Ürünler<span class="sp"></span>${edit || isManager() ? `<button class="btn sm" id="wpn">${ico('plus')}Sistem / Ürün Ekle</button>` : ''}</div>
+      ${wDocs ? `<div class="card ${secC('doc')}" style="margin-top:14px" id="docc"></div>` : ''}
+      ${!sir && (PLAN_TYPES.includes(w.item_type) || wProds.length || wAssets.length) ? `<div class="card ${secC('buy')}" style="margin-top:14px" id="buys"><div class="ch">${ico('cart')}Satın Alınan Sistem / Ürünler<span class="sp"></span>${edit || isManager() ? `<button class="btn sm" id="wpn">${ico('plus')}Sistem / Ürün Ekle</button>` : ''}</div>
         ${productTable(wProds, { item: false, empty: 'Bu projeye bağlı sistem / ürün yok. Ör. “XX tedarikçisinden YY sistemi”: lisans, bakım ve danışmanlık bedelleriyle ekleyin.' })}
         <div class="ch" style="margin-top:16px">${ico('device')}Cihazlar (kalem kalem)<span class="sp"></span>${edit || isManager() ? `<button class="btn sm" id="wan">${ico('plus')}Cihaz Ekle</button>` : ''}</div>
         ${assetTable(wAssets, { item: false, here: w.id, empty: 'Bu projeye bağlı cihaz yok. Ör. CCTV projesinde kameraları marka, model, seri no ile tek tek ekleyin.' })}
       </div>` : ''}
-      <div class="card" style="margin-top:14px" id="riskc"></div>
-      ${sir ? '' : `<div class="card" style="margin-top:14px" id="ctrc"></div>
-      <div class="card" style="margin-top:14px" id="costc"><div class="ch">${ico('money')}Maliyet ve Masraf Merkezi</div><div class="muted">Yükleniyor…</div></div>`}`;
+      <div class="card ${secC('risk')}" style="margin-top:14px" id="riskc"></div>
+      ${sir ? '' : `<div class="card ${secC('ctr')}" style="margin-top:14px" id="ctrc"></div>
+      <div class="card ${secC('cost')}" style="margin-top:14px" id="costc"><div class="ch">${ico('money')}Maliyet ve Masraf Merkezi</div><div class="muted">Yükleniyor…</div></div>`}`;
   (async () => {
     await Promise.all([loadContracts(), loadCtrProds()]);
     const box = $('#ctrc'); if (!box) return;
@@ -2617,6 +2626,9 @@ async function viewPlan(main, q) {
     const prow = pacts.length ? `<div class="grow"><div class="gname"><span class="gc muted">—</span><span class="gt">Kişisel aksiyonlar<em class="gac">${pacts.length}</em></span><span class="gp"></span><span class="gdt"></span><span class="gdt"></span></div><div class="gtrack">${grid}${pacts.map((x) => { const d = dt(x.due_date); return d < s || d >= e ? '' : `<i class="gdia ${x.status !== 'acik' ? 'done' : actLate(x) ? 'late' : ''}" style="left:${pos(d)}%" title="${esc(`${x.ref_code} · ${x.title}\nSon tarih: ${fD(x.due_date)} · ${pname(x.assignee_id)}`)}"></i>`; }).join('')}</div></div>` : '';
     $('#gantt').innerHTML = `<div class="ghead"><div class="gname gh"><span class="gc">No</span><span>Kayıt</span><span class="gp">Sorumlu</span><span class="gdt">Başlangıç</span><span class="gdt">Bitiş</span></div><div class="gtrack gh">${head}</div></div>${rows || prow ? rows + prow : `<div class="empty">Bu aralıkta gösterilecek kayıt yok.</div>`}`;
     $$('#gantt .grow[data-no]').forEach((r) => (r.onclick = () => (location.hash = '#/kayit/' + r.dataset.no)));
+    // dar ekranda çizelge bugünün biraz öncesinden başlasın
+    const gc = $('.gantt-card'), td = $('#gantt .gtoday');
+    if (gc && gc.scrollWidth > gc.clientWidth + 4) gc.scrollLeft = td ? Math.max(0, td.getBoundingClientRect().left - gc.getBoundingClientRect().left + gc.scrollLeft - 150 - 60) : 0;
   };
   $$('#gm a').forEach((a) => (a.onclick = () => { P.months = Number(a.dataset.m); draw(); }));
   $('#gp').onclick = () => { P.off -= 1; draw(); };
@@ -6873,9 +6885,10 @@ Diğer projelerden: ${xd.map((d) => d.ext.code).join(', ')} (formdan düzenlenir
 }
 
 function bindWbsHead(box, w, edit, tree, reload) {
-  const cl = () => localStorage.getItem('ssy_wbs_cl') === '1';
+  const inDet = location.hash.startsWith('#/kayit/');
+  const cl = () => (inDet ? !SEC.open.has('wbs') : localStorage.getItem('ssy_wbs_cl') === '1');
   box.classList.toggle('cl', cl());
-  $('#wbTg', box) && ($('#wbTg', box).onclick = () => { localStorage.setItem('ssy_wbs_cl', cl() ? '0' : '1'); box.classList.toggle('cl', cl()); });
+  $('#wbTg', box) && ($('#wbTg', box).onclick = () => { if (inDet) { if (cl()) SEC.open.add('wbs'); else SEC.open.delete('wbs'); } else localStorage.setItem('ssy_wbs_cl', cl() ? '0' : '1'); box.classList.toggle('cl', cl()); });
   $('#wbAdd', box) && ($('#wbAdd', box).onclick = () => wbsForm(w, tree, null, {}, edit, reload, null));
   $('#wbAddT', box) && ($('#wbAddT', box).onclick = () => wbsForm(w, tree, null, {}, edit, reload, (tree.filter((r) => r.lvl < 2).pop() || {}).id || null));
   $('#wbImp', box) && ($('#wbImp', box).onclick = () => wbsImport(w, tree, reload));

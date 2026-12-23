@@ -1434,3 +1434,42 @@ p .wl-c{height:20px;min-width:0;cursor:default;font-size:11px}
 .wi.wi-ok{background:#DCFCE7;border-color:#16A34A;transition:background .3s}.wi.wi-err{background:#FEE2E2;border-color:#DC2626}
 .wb-r.ed .wb-xp{font-style:normal;font-size:10.5px;color:var(--navy);font-weight:700}
 @media (max-width:900px){.wb-edb{display:none}}
+/* Zaman planı: mobil düzen (no + ad iki satır, sabit sol sütun, çizelge yatay kayar) */
+@media (max-width:820px){
+  .gantt{min-width:620px}
+  .ghead,.grow{grid-template-columns:150px 1fr}
+  .gname{grid-template-columns:minmax(0,1fr)!important;align-content:center;padding:5px 0!important;box-shadow:1px 0 0 var(--line)}
+  .gname>span{line-height:16px}
+  .gname .gp,.gname .gdt{display:none!important}
+  .gname .gc{font-size:10.5px;padding-left:10px!important}
+  .gname .gt{font-size:12px;padding-left:10px}
+  .grow.gsub .gname .gc:before{display:none}
+  .ghead .gname>span:not(.gc){display:none}
+  .gtrack{min-height:44px}
+}
+@media (max-width:820px){.ghead .gname .gc{font-size:0}.ghead .gname .gc:after{content:'Kayıt';font-size:10.5px}}
+/* kayıt detayı: açılıp kapanan bölümler */
+.card.sec>.ch:first-child{cursor:pointer;user-select:none}
+.card.sec>.ch:first-child:before{content:'▾';font-size:11px;color:var(--mute);width:12px;display:inline-block;transition:transform .15s;margin-right:2px;flex:none}
+.card.sec.cl>.ch:first-child:before{transform:rotate(-90deg)}
+.card.sec.cl>:not(:first-child){display:none!important}
+.card.sec.cl>.ch:first-child{margin-bottom:0}
+.card.sec.cl{padding-top:14px;padding-bottom:14px}
+/* Aksiyon tablosu: orta genişlikte "Atayan" sütunu gizlenir; telefonda satırlar kart görünümüne geçer */
+@media (max-width:1600px){.atab th:nth-child(7),.atab td:nth-child(7){display:none}}
+@media (max-width:700px){
+  .atab{min-width:0!important;width:100%}
+  .atab thead{display:none}
+  .atab tbody{display:block}
+  .atab tr{display:grid;grid-template-columns:26px minmax(0,1fr) auto;grid-template-areas:"c no tur" "c ad ad" "c kayit kayit" "c kisi kisi" "c tarih durum" "c act act";gap:3px 8px;padding:12px 2px;border-bottom:1px solid var(--line)}
+  .atab td{display:block;padding:0!important;border:0!important;min-width:0!important;white-space:normal}
+  .atab td:nth-child(1){grid-area:c}.atab td:nth-child(2){grid-area:no}.atab td:nth-child(3){grid-area:tur;justify-self:end}
+  .atab td:nth-child(4){grid-area:ad}.atab td:nth-child(5){grid-area:kayit}.atab td:nth-child(6){grid-area:kisi;font-size:12px;color:var(--ink2)}
+  .atab td:nth-child(8){grid-area:tarih;font-size:12px}.atab td:nth-child(9){grid-area:durum;justify-self:end}.atab td:nth-child(10){grid-area:act}
+  .atab td:nth-child(10):empty{display:none}
+  .atab .aname{min-width:0}
+  .atab td small.rsub{max-width:none}
+}
+/* filtre satırındaki onay kutuları telefonda tam genişliğe yayılmasın */
+.filters .chk{white-space:nowrap;font-weight:500;font-size:12.5px}
+.filters .chk input,.filters input[type=checkbox]{width:16px!important;height:16px;flex:none;padding:0;min-width:0}

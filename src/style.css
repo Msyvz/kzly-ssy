@@ -1497,3 +1497,20 @@ p .wl-c{height:20px;min-width:0;cursor:default;font-size:11px}
   table.mc table.cpl td{padding:3px 6px 3px 0!important;font-size:12.5px}
   table.mc .meq{display:block}
 }
+
+/* ---------- tatil takvimi ---------- */
+.wb-dy.ho{color:#b45309;font-weight:700;opacity:1}
+.wb-dy.hh{color:#b45309}
+.wb-col.ho{background:repeating-linear-gradient(135deg,rgba(217,119,6,.13) 0 4px,rgba(217,119,6,.04) 4px 8px)}
+.wb-col.hh{background:linear-gradient(to bottom,rgba(217,119,6,.07),rgba(217,119,6,.07))}
+.wb-calb.on{border-color:#d97706;color:#b45309;background:#fffbeb}
+.wb-calh{display:flex;gap:8px;align-items:center;font-size:12px;background:#fffbeb;border:1px solid #fde68a;color:#92400e;border-radius:8px;padding:7px 10px}
+.wb-calh svg{width:15px;height:15px;flex:none}
+.cal-off{display:flex;flex-direction:column;gap:6px;max-height:300px;overflow:auto;border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.cal-off .chk{display:flex;gap:8px;align-items:baseline;font-size:13px}
+.hol-y{margin-bottom:12px}
+.hol-t tr.past td{opacity:.55}
+.tag.hk-resmi{background:#fee2e2;color:#b91c1c}
+.tag.hk-kopru{background:#fef3c7;color:#92400e}
+.tag.hk-kurum{background:#e0e7ff;color:#3730a3}
+html.dark .wb-calh,html.dark .wb-calb.on{background:rgba(217,119,6,.12);border-color:rgba(217,119,6,.4);color:#fbbf24}

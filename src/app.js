@@ -345,6 +345,7 @@ const MENU = [
   ['device', 'IT Fatura Kontrolü', '#/it-fatura', 'mgr'],
   ['grp', 'Diğer'],
   ['chart', 'Raporlar', '#/raporlar'],
+  ['clock', 'Tatil Takvimi', '#/tatiller'],
   ['bldg', 'Şirket Kurulumu', '#/kurulum', 'mgr'],
   ['gear', 'Süreç KPI', '#/raporlar?r=kpi'],
   ['users', 'Kullanıcılar', '#/kullanicilar', 'admin'],
@@ -473,6 +474,7 @@ async function route() {
     else if (path === '/katalog') await viewCatalog(main);
     else if (path === '/zaman-plani') await viewPlan(main, q);
     else if (path === '/wbs') await viewWbsAll(main, q);
+    else if (path === '/tatiller') await viewHolidays(main, q);
     else if (path === '/masraf-merkezleri') await viewCC(main);
     else if (path === '/maliyetler') await viewCosts(main, q);
     else if (path === '/butce') await viewBudget(main);
@@ -1152,6 +1154,8 @@ async function viewNew(main, q) {
     trackDirty($('#nf'));
     $('#nf').onsubmit = async (e) => {
       e.preventDefault();
+      await loadHol();
+      if (!(await holCheck([[e.target.querySelector('[name=due_date]'), 'Bitiş tarihi'], [e.target.querySelector('[name=est_due_date]'), 'Tahmini bitiş']], S.co))) return;
       const btn = $('button[type=submit]', e.target); btn.disabled = true;
       let w, cr, pr; try { ({ w, cr, pr } = fixUrls(readForm(e.target))); } catch (err) { toast(err.message, true); btn.disabled = false; return; }
       if (!w.title) { toast('Başlık zorunlu.', true); btn.disabled = false; return; }
@@ -1373,6 +1377,9 @@ async function viewDetail(main, no) {
   }
   if (edit) $('#df').onsubmit = async (e) => {
     e.preventDefault();
+    await loadHol();
+    const chg = (k) => { const el = e.target.querySelector(`[name=${k}]`); return el && !el.disabled && el.value && el.value !== (w[k] || '') ? el : null; };
+    if (!(await holCheck([[chg('due_date'), 'Bitiş tarihi'], [chg('est_due_date'), 'Tahmini bitiş']], w.company_id))) return;
     const btn = $('button[type=submit]', e.target), btnH = btn.innerHTML; btn.disabled = true; btn.innerHTML = 'Kaydediliyor…';
     const fail = (m) => { toast(m, true); btn.disabled = false; btn.innerHTML = btnH; };
     let f; try { f = fixUrls(readForm(e.target)); } catch (err) { fail(err.message); return; }
@@ -1412,6 +1419,7 @@ async function viewDetail(main, no) {
     nf.onsubmit = async (e) => {
       e.preventDefault();
       const body = nf.body.value.trim();
+      if (body && kind() !== 'not') { await loadHol(); if (!(await holCheck([[nf.querySelector('[name=due_date]'), 'Son tarih']], w.company_id))) return; }
       if (!body) return toast(kind() === 'not' ? 'Not boş olamaz.' : 'Ne yapılacağını yazın.', true);
       const btn = $$('button[type=submit]', nf).find((b) => b.offsetParent); if (btn) btn.disabled = true;
       let error;
@@ -1750,6 +1758,10 @@ function actionForm(defaults = {}, after) {
   bg.onclick = (e) => { if (e.target === bg) close(); };
   f.onsubmit = async (e) => {
     e.preventDefault();
+    if (!readForm(f).w.title) return toast('Başlık zorunlu.', true);
+    await loadHol();
+    const dEl = f.querySelector('[name=due_date]'), aCo = (itemById(f.querySelector('[name=work_item_id]')?.value || defaults.work_item_id) || {}).company_id || S.co;
+    if (dEl && dEl.value !== (defaults.due_date || '') && !(await holCheck([[dEl, 'Son tarih']], aCo))) return;
     const v = readForm(f).w;
     if (!v.title) return toast('Başlık zorunlu.', true);
     const btn = $('button[type=submit]', f); btn.disabled = true;
@@ -6682,6 +6694,46 @@ boot();
 const WBS_UI = {}; // proje bazında görünüm tercihi (aç/kapa, ölçek)
 const addD = (iso, n) => { const d = dt(iso); d.setDate(d.getDate() + n); return isoD(d); };
 const dDiff = (a, b) => Math.round((dt(b) - dt(a)) / 864e5);
+// ---------------------------------------------------------------- tatil / iş günü takvimi
+// Cumartesi, Pazar ve Tatil Takvimindeki tam günler çalışılmaz; yarım günler çalışma günü sayılır.
+// Proje "iş günü takvimi" açıksa WBS süreleri ve bağımlılık gecikmeleri iş günüyle hesaplanır.
+const HOL = { rows: [] };
+const loadHol = () => cached('hol', 300000, async () => { const { data, error } = await rawFrom('holidays').select('*').order('day'); if (error) throw error; HOL.rows = data || []; return HOL.rows; }).catch(() => HOL.rows);
+const holOf = (iso, co) => HOL.rows.filter((h) => h.day === iso && (!h.company_id || h.company_id === co));
+const holOff = (iso, co) => holOf(iso, co).some((h) => !h.half);
+const isWeekend = (iso) => { const g = dt(iso).getDay(); return g === 0 || g === 6; };
+let WC = { on: false, off: new Set(), co: null };
+const wcal = (w) => ({ on: !!w?.wbs_workdays, off: new Set(w?.wbs_cal_off || []), co: w?.company_id || null });
+const isWork = (iso, C = WC) => C.off.has(iso) || (!isWeekend(iso) && !holOff(iso, C.co));
+const nextW = (iso, C = WC) => { let d = iso; for (let k = 0; k < 120 && !isWork(d, C); k++) d = addD(d, 1); return d; };
+const wAdd = (iso, n, raw, C = WC) => { if (!C.on || raw || !n) return addD(iso, n); const st = n < 0 ? -1 : 1; let d = iso, k = Math.abs(n); for (let g = 0; k > 0 && g < 6000; g++) { d = addD(d, st); if (isWork(d, C)) k--; } return d; };
+const wDiff = (a, b, raw, C = WC) => { if (!C.on || raw) return dDiff(a, b); if (b < a) return -wDiff(b, a, raw, C); let n = 0, d = a; for (let g = 0; d < b && g < 6000; g++) { d = addD(d, 1); if (isWork(d, C)) n++; } return n; };
+const snapW = (iso, raw, C = WC) => (!C.on || raw || !iso ? iso : nextW(iso, C));
+const holLbl = (iso, co) => { const h = holOf(iso, co); return h.length ? h.map((x) => x.label + (x.half ? ' (yarım gün)' : '')).join(' · ') : isWeekend(iso) ? (dt(iso).getDay() === 6 ? 'Cumartesi' : 'Pazar') : ''; };
+const offDay = (iso, co) => !!iso && (isWeekend(iso) || holOff(iso, co));
+// tatile / hafta sonuna denk gelen tarih için sor: sonraki iş günü (tarih döner), 'keep' (olduğu gibi) veya null (vazgeç)
+const holAsk = (iso, co, what) => new Promise((res) => {
+  const nx = nextW(iso, { on: true, off: new Set(), co });
+  const { bg, f, close } = modal(`${mHead('clock', 'Çalışılmayan güne denk geliyor')}
+    <p style="margin-top:0">${what} <b>${fD(iso)}</b> tarihi çalışılmayan bir gün: <b>${esc(holLbl(iso, co))}</b>.</p>
+    <p class="muted" style="font-size:12.5px">Bilerek bu güne planlıyorsanız “Yine de bu tarih” deyin; değilse ilk iş gününe alınsın.</p>
+    <div class="form-actions"><button type="button" class="btn ghost" data-a="x">Vazgeç</button><span class="sp"></span><button type="button" class="btn o" data-a="keep">Yine de ${fD(iso)}</button><button type="button" class="btn" data-a="next">${ico('right')}İlk iş günü: ${fD(nx)}</button></div>`, 480);
+  let done = false; const fin = (v) => { if (done) return; done = true; close(); res(v); };
+  $$('[data-a]', f).forEach((b) => (b.onclick = () => fin(b.dataset.a === 'x' ? null : b.dataset.a === 'next' ? nx : 'keep')));
+  $$('[data-close]', bg).forEach((b) => (b.onclick = () => fin(null)));
+  bg.onclick = (e) => { if (e.target === bg) fin(null); };
+  f.onsubmit = (e) => { e.preventDefault(); fin(nx); };
+});
+// formdaki tarih alanları için: çalışılmayan güne denk gelenleri sorar; false dönerse kaydetme
+const holCheck = async (pairs, co) => {
+  for (const [el, what] of pairs) {
+    if (!el || !el.value || !offDay(el.value, co)) continue;
+    const a = await holAsk(el.value, co, what);
+    if (a === null) return false;
+    if (a !== 'keep') el.value = a;
+  }
+  return true;
+};
 const fDs = (v) => { const x = fD(v); return x && x.length === 10 ? x.slice(0, 5) : x; };
 
 function wbsTree(rows) {
@@ -6813,6 +6865,7 @@ async function wbsCard(box, w, edit, reload) {
     rawFrom('wbs_deps').select('*').eq('work_item_id', w.id).then((r) => r, () => ({ data: [] })),
   ]);
   if (error) { box.innerHTML = `<div class="ch">${ico('list')}WBS</div><div class="muted">WBS yüklenemedi: ${esc(error.message)}</div>`; return; }
+  await loadHol(); WC = wcal(w);
   const U = (WBS_UI[w.id] ||= { closed: new Set(), z: 'gun' });
   const tree = wbsTree(rows || []);
   const inT = new Set(tree.map((r) => r.id));
@@ -6840,6 +6893,7 @@ async function wbsCard(box, w, edit, reload) {
   const slip = bEnd && e0 ? dDiff(bEnd, e0) : 0;
   const head = `<div class="ch"><a class="wb-tg" id="wbTg" title="Aç / Kapat"><i class="car">▾</i>${ico('list')}WBS · İş Kırılım Yapısı</a> ${tree.length ? `<span class="muted" style="font-weight:500;font-size:12px">${leaves.length} görev</span><span class="wb-sum">%${Math.round(pct)} tamamlandı · ${fDs(s0)} → ${fDs(e0)}${nLate ? ` · <b class="late">${nLate} geciken</b>` : ''}${plan.conflicts.length ? ` · <b style="color:#D97706">${plan.conflicts.length} çakışma</b>` : ''}</span>` : ''}<span class="sp"></span>
     ${edit ? `<button class="btn sm" id="wbAdd">${ico('plus')}Aşama</button>${tree.length ? `<button class="btn sm o" id="wbAddT">${ico('plus')}Görev</button>` : ''}<button class="btn sm o" id="wbImp">${ico('upload')}Excel'den Aktar</button>${tree.length ? '' : `<button class="btn sm o" id="wbCopy">${ico('folder')}Başka Projeden Kopyala</button>`}` : ''}
+    <button class="btn sm o wb-calb ${WC.on ? 'on' : ''}" id="wbCal" title="Hafta sonu ve tatil günleri sürelere sayılmasın">${ico('clock')}İş günü takvimi: ${WC.on ? 'Açık' : 'Kapalı'}</button>
     ${tree.length ? `<button class="btn sm o" id="wbExp">${ico('down')}Excel'e İndir</button>` : ''}${edit && tree.length ? `<button class="btn sm o wb-del" id="wbClr" title="Bu projedeki tüm WBS satırlarını siler">${ico('x')}WBS'i Sil</button>` : ''}</div>
     ${edit && (plan.changes.length || plan.conflicts.length || plan.loop) ? `<div class="wb-plan ${plan.loop || plan.conflicts.length ? 'bad' : ''}">${ico('warn')}<span>${plan.loop ? 'Bağımlılıklar döngü oluşturuyor.' : ''}${plan.changes.length ? `Bağımlılıklara göre <b>${plan.changes.length} görevin</b> tarihi güncellenmeli${plan.end1 !== plan.end0 ? ` · proje bitişi ${fD(plan.end0)} → <b>${fD(plan.end1)}</b>` : ''}.` : ''}${plan.conflicts.length ? ` <b>${plan.conflicts.length} çakışma:</b> başlamış veya sabit tarihli görev öncülünden önce başlıyor.` : ''}</span>${plan.changes.length || plan.conflicts.length ? '<button class="btn sm" id="wbPlan">Önizle ve Uygula</button>' : ''}</div>` : ''}`;
   if (!tree.length) {
@@ -6863,10 +6917,11 @@ async function wbsCard(box, w, edit, reload) {
   let hd = '', cols = '';
   for (let i = 0; i < nd; i++) {
     const d = new Date(+S0 + i * 864e5), iso = isoD(d), we = d.getDay() === 0 || d.getDay() === 6, mon = d.getDay() === 1, m1 = d.getDate() === 1;
+    const ho = holOf(iso, w.company_id), hc = ho.some((h) => !h.half) ? 'ho' : ho.length ? 'hh' : '', ht = ho.length ? ` title="${esc(holLbl(iso, w.company_id))}${WC.off.has(iso) ? ' · bu projede çalışılır' : ''}"` : '';
     if (U.z === 'gun') {
       if (mon) hd += `<b class="wb-wk" style="left:${i * DW}px">${d.getDate()} ${d.toLocaleDateString('tr-TR', { month: 'short' })}</b>`;
-      hd += `<i class="wb-dy ${we ? 'we' : ''} ${iso === today0 ? 'td' : ''}" style="left:${i * DW}px;width:${DW}px">${d.getDate()}</i>`;
-      cols += `<i class="wb-col ${we ? 'we' : ''} ${mon ? 'wkb' : ''}" style="left:${i * DW}px;width:${DW}px"></i>`;
+      hd += `<i class="wb-dy ${we ? 'we' : ''} ${hc} ${iso === today0 ? 'td' : ''}" style="left:${i * DW}px;width:${DW}px"${ht}>${d.getDate()}</i>`;
+      cols += `<i class="wb-col ${we ? 'we' : ''} ${hc} ${mon ? 'wkb' : ''}" style="left:${i * DW}px;width:${DW}px"${ht}></i>`;
     } else if (U.z === 'hafta') {
       if (m1 || i === 0) hd += `<b class="wb-wk" style="left:${i * DW}px">${d.toLocaleDateString('tr-TR', { month: 'long', year: 'numeric' })}</b>`;
       if (mon) { hd += `<i class="wb-dy" style="left:${i * DW}px;width:${7 * DW}px">${d.getDate()}</i>`; cols += `<i class="wb-col wkb" style="left:${i * DW}px;width:${7 * DW}px"></i>`; }
@@ -6894,14 +6949,14 @@ async function wbsCard(box, w, edit, reload) {
       <span class="pd">${r.kids ? '' : `<input class="wi" data-f="pred" value="${esc(predTxt(r))}" title="Öncül satır numaraları, virgülle: 1.2, 1.3 · Başla→Başla için BB (1.2BB) · Bitir→Bitir için BiBi · gecikme +2g / öne çekme -1g${xd.length ? `
 Diğer projelerden: ${xd.map((d) => d.ext.code).join(', ')} (formdan düzenlenir)` : ''}">${xd.length ? `<i class="wb-xp" title="${esc(xd.map((d) => d.ext.lbl).join('\n'))}">↗${xd.length}</i>` : ''}`}</span>
       <span class="who">${own}</span>
-      ${r.kids ? `<span class="d c">${dDiff(r.start_date, r.end_date)}</span>${prc(p)}<span class="d">${fDs(r.start_date)}</span><span class="d ${lt ? 'late' : ''}">${fDs(r.end_date)}</span>`
-        : `<span><input class="wi c" data-f="dur" type="number" min="0" max="3650" value="${dDiff(r.start_date, r.end_date)}"></span><span><input class="wi c" data-f="progress" type="number" min="0" max="100" value="${Math.round(p)}"></span><span><input class="wi" data-f="start" type="date" value="${r.start_date}"></span><span><input class="wi ${lt ? 'late' : ''}" data-f="end" type="date" value="${r.end_date}"></span>`}</div>`;
+      ${r.kids ? `<span class="d c">${wDiff(r.start_date, r.end_date)}</span>${prc(p)}<span class="d">${fDs(r.start_date)}</span><span class="d ${lt ? 'late' : ''}">${fDs(r.end_date)}</span>`
+        : `<span><input class="wi c" data-f="dur" type="number" min="0" max="3650" value="${wDiff(r.start_date, r.end_date, r.allow_holiday)}"${r.allow_holiday ? ' title="Tatil / hafta sonunda da çalışılır: süre takvim günü"' : ''}></span><span><input class="wi c" data-f="progress" type="number" min="0" max="100" value="${Math.round(p)}"></span><span><input class="wi" data-f="start" type="date" value="${r.start_date}"></span><span><input class="wi ${lt ? 'late' : ''}" data-f="end" type="date" value="${r.end_date}"></span>`}</div>`;
     }
     const who = r.owner_id ? pname(r.owner_id) : r.owner_text || '';
     const htip = hh.length ? '\nTarih geçmişi:\n' + hh.map((h) => `• ${fD(h.changed_at)} ${pname(h.changed_by)}: ${h.old_start !== h.new_start ? `başl. ${fD(h.old_start)}→${fD(h.new_start)} ` : ''}${h.old_end !== h.new_end ? `bitiş ${fD(h.old_end)}→${fD(h.new_end)} (${dDiff(h.old_end, h.new_end) > 0 ? '+' : ''}${dDiff(h.old_end, h.new_end)} gün)` : ''}${h.reason ? ` · “${h.reason}”` : ''}`).join('\n') : '';
     return `<div class="wb-r ${r.kids ? 'wph' : ''} ${cfl.has(r.id) ? 'cf' : ''} ${CP.crit.has(r.id) ? 'kr' : ''} l${r.lvl}" data-id="${r.id}" title="${esc(`${r.no} · ${r.title}${who ? '\nSorumlu: ' + who : ''}\n${fD(r.start_date)} → ${fD(r.end_date)} · %${Math.round(p)}${CP.crit.has(r.id) ? '\nKRİTİK YOL: gecikirse proje bitişi kayar' : CP.fl[r.id] != null && p < 100 ? `\nEsneklik: ${CP.fl[r.id]} gün (proje bitişini kaydırmadan)` : ''}${r.actual_start ? `\nFiili: ${fD(r.actual_start)} → ${r.actual_end ? fD(r.actual_end) : 'devam ediyor'}` : ''}${r.base_end && (r.base_end !== r.end_date || r.base_start !== r.start_date) ? `\nİlk plan: ${fD(r.base_start)} → ${fD(r.base_end)}` : ''}${r.note ? '\nNot: ' + r.note : ''}${htip}`)}">
       <span class="no">${r.no}</span><span class="t">${r.kids ? `<a class="car" data-tg="${r.id}">${U.closed.has(r.id) ? '▸' : '▾'}</a>` : ''}${r.is_milestone ? '<i class="wb-ms">◆</i>' : ''}${r.fixed ? `<i class="wb-lk" title="Sabit tarih: bağımlılıkla kaydırılmaz">${ico('lock')}</i>` : ''}${CP.crit.has(r.id) && !r.kids ? '<i class="wb-kb" title="Kritik yol">K</i>' : ''}${r.is_test && !r.kids ? `<i class="wb-tb ${r.test_result || ''}" title="Test görevi · ${r.test_result === 'gecti' ? 'Geçti' : r.test_result === 'kaldi' ? 'Kaldı' : 'henüz test edilmedi'}">${r.test_result === 'gecti' ? 'T✓' : r.test_result === 'kaldi' ? 'T✗' : 'T'}</i>` : ''}${cfl.has(r.id) ? `<i class="wb-cf" title="${esc((plan.conflicts.find((c) => c.id === r.id) || {}).why ? `Çakışma: öncül (${plan.conflicts.find((c) => c.id === r.id).why}) nedeniyle en erken ${fD(plan.conflicts.find((c) => c.id === r.id).req)} başlamalı` : '')}">⚠</i>` : ''}<span class="tt">${esc(r.title)}</span>${r.kids && U.closed.has(r.id) ? `<em class="wb-more">${tree.filter((x) => x.parent_id === r.id).length} alt satır</em>` : ''}${hh.length ? `<em class="wb-rev">↻ ${hh.length}</em>` : ''}</span>
-      <span class="pd" title="${esc(deps.filter((d) => d.succ_id === r.id).map((d) => `${noOf[d.pred_id]} · ${DEP_T[d.dep_type]}${d.lag_days ? ` ${d.lag_days > 0 ? '+' : ''}${d.lag_days} gün` : ''}`).join('\n'))}">${deps.filter((d) => d.succ_id === r.id).map((d) => depLbl(d, noOf[d.pred_id])).join(', ')}</span><span class="who">${who ? `<i class="gav">${esc(initials(who))}</i>${esc(who)}` : ''}</span><span class="d c">${dDiff(r.start_date, r.end_date)}</span>${prc(p)}<span class="d">${fDs(r.start_date)}</span><span class="d ${lt ? 'late' : ''}">${fDs(r.end_date)}</span></div>`;
+      <span class="pd" title="${esc(deps.filter((d) => d.succ_id === r.id).map((d) => `${noOf[d.pred_id]} · ${DEP_T[d.dep_type]}${d.lag_days ? ` ${d.lag_days > 0 ? '+' : ''}${d.lag_days} gün` : ''}`).join('\n'))}">${deps.filter((d) => d.succ_id === r.id).map((d) => depLbl(d, noOf[d.pred_id])).join(', ')}</span><span class="who">${who ? `<i class="gav">${esc(initials(who))}</i>${esc(who)}` : ''}</span><span class="d c">${wDiff(r.start_date, r.end_date, r.allow_holiday)}</span>${prc(p)}<span class="d">${fDs(r.start_date)}</span><span class="d ${lt ? 'late' : ''}">${fDs(r.end_date)}</span></div>`;
   }).join('');
   const R = vis.map((r) => {
     const p = Number(r.progress), lt = late(r), l = X(r.start_date), wd = Math.max(dDiff(r.start_date, r.end_date), 0.5) * DW;
@@ -6955,6 +7010,101 @@ Diğer projelerden: ${xd.map((d) => d.ext.code).join(', ')} (formdan düzenlenir
   bindWbsHead(box, w, edit, tree, reload);
 }
 
+// ---------------------------------------------------------------- TATİL TAKVİMİ
+// Yıl yıl girilir; yöneticiler düzenler, herkes görür. Sabit tarihli resmi tatiller sonraki yıla kopyalanabilir,
+// dini bayramlar (her yıl değişir) ve köprü izinleri elle eklenir.
+const HOL_KIND = { resmi: 'Resmi tatil', kopru: 'Köprü izni', kurum: 'Kurum izni' };
+const HOL_FIXED = [['01-01', 'Yılbaşı', false], ['04-23', 'Ulusal Egemenlik ve Çocuk Bayramı', false], ['05-01', 'Emek ve Dayanışma Günü', false], ['05-19', 'Atatürk’ü Anma, Gençlik ve Spor Bayramı', false],
+  ['07-15', 'Demokrasi ve Millî Birlik Günü', false], ['08-30', 'Zafer Bayramı', false], ['10-28', 'Cumhuriyet Bayramı arifesi (öğleden sonra)', true], ['10-29', 'Cumhuriyet Bayramı', false]];
+async function viewHolidays(main, q) {
+  MUT = Date.now(); await loadHol();
+  const can = isManager();
+  const yNow = new Date().getFullYear();
+  const years = [...new Set([yNow, yNow + 1, ...HOL.rows.map((h) => Number(h.day.slice(0, 4)))])].sort();
+  const Y = Number(q.get('y')) || (HOL.rows.some((h) => h.day.startsWith(String(yNow + 1))) && new Date().getMonth() === 11 ? yNow + 1 : yNow);
+  const L = HOL.rows.filter((h) => h.day.startsWith(String(Y)));
+  const wk = L.filter((h) => !h.half && !isWeekend(h.day));
+  const cos = Object.fromEntries((S.companies || []).map((c) => [c.id, coShort(c)]));
+  const td = isoToday();
+  main.innerHTML = `<div class="ph"><div><h1>Tatil Takvimi</h1><p>Resmi tatiller, köprü ve kurum izinleri. İş günü takvimi açık projelerde bu günler WBS süresine sayılmaz; aksiyon ve kayıtlarda bitiş tarihi bu günlere denk gelirse uyarı verilir.</p></div>
+    ${can ? `<div class="ph-a"><button class="btn o" id="hcp" ${HOL_FIXED.every(([md]) => L.some((h) => h.day.endsWith(md) && !h.company_id)) ? 'hidden' : ''}>${ico('plus')}${Y} sabit resmi tatillerini ekle</button><button class="btn" id="hnew">${ico('plus')}Gün Ekle</button></div>` : ''}</div>
+    <div class="tabs hol-y">${years.map((y) => `<a href="#/tatiller?y=${y}" class="${y === Y ? 'on' : ''}">${y}</a>`).join('')}</div>
+    <div class="card"><div class="ch">${ico('clock')}${Y} · ${L.length} gün<span class="muted" style="font-weight:500;font-size:12px;margin-left:8px">hafta içine denk gelen tam gün: <b>${wk.length}</b></span></div>
+    ${L.length ? `<div class="tw"><table class="mtable mc hol-t"><thead><tr><th>Tarih</th><th>Açıklama</th><th>Tür</th><th>Süre</th><th>Şirket</th>${can ? '<th></th>' : ''}</tr></thead><tbody>
+      ${L.map((h) => `<tr class="${h.day < td ? 'past' : ''}"><td><b>${fD(h.day)}</b> <span class="muted">${esc(dt(h.day).toLocaleDateString('tr-TR', { weekday: 'long' }))}</span>${isWeekend(h.day) ? ' <small class="muted">· hafta sonu</small>' : ''}</td>
+        <td>${esc(h.label)}</td><td><span class="tag hk-${h.kind}">${HOL_KIND[h.kind] || h.kind}</span></td><td>${h.half ? 'Yarım gün' : 'Tam gün'}</td><td>${h.company_id ? esc(cos[h.company_id] || '') : '<span class="muted">Tüm şirketler</span>'}</td>
+        ${can ? `<td class="nw"><button class="btn sm o" data-he="${h.id}">${ico('edit')}Düzenle</button> <button class="btn sm ghost" data-hd="${h.id}">${ico('x')}Sil</button></td>` : ''}</tr>`).join('')}
+      </tbody></table></div>` : `<div class="empty" style="padding:18px">${Y} için tatil girilmemiş.${can ? ` “${Y} sabit resmi tatillerini ekle” ile resmi tatilleri alabilir, bayram ve köprü izinlerini “Gün Ekle” ile girebilirsiniz.` : ''}</div>`}
+    <p class="muted" style="font-size:12px;margin:10px 2px 0">Yarım günler (arife) planlamada çalışma günü sayılır, takvimde gösterilir. Dini bayram tarihleri her yıl değiştiği için elle girilir.</p></div>`;
+  if (!can) return;
+  const re = () => viewHolidays(main, q);
+  $('#hnew').onclick = () => holForm({ day: `${Y}-01-01` }, re, true);
+  $$('[data-he]', main).forEach((b) => (b.onclick = () => holForm(HOL.rows.find((h) => h.id === b.dataset.he), re)));
+  $$('[data-hd]', main).forEach((b) => (b.onclick = async () => {
+    const h = HOL.rows.find((x) => x.id === b.dataset.hd); if (!confirm(`${fD(h.day)} · ${h.label} silinsin mi?`)) return;
+    const { error } = await sb.from('holidays').delete().eq('id', h.id); if (error) return toast(trErr(error), true); toast('Silindi.'); re();
+  }));
+  $('#hcp').onclick = async () => {
+    const Yn = Y, have = new Set(HOL.rows.map((h) => h.day + '|' + (h.company_id || '')));
+    const rows = HOL_FIXED.map(([md, label, half]) => ({ day: `${Yn}-${md}`, label, kind: 'resmi', half, company_id: null })).filter((r) => !have.has(r.day + '|'));
+    if (!rows.length) return toast(`${Yn} sabit resmi tatilleri zaten ekli.`);
+    if (!confirm(`${Yn} yılı için ${rows.length} sabit resmi tatil eklenecek (Yılbaşı, 23 Nisan, 1 Mayıs, 19 Mayıs, 15 Temmuz, 30 Ağustos, 28–29 Ekim).\n\nRamazan / Kurban bayramları ve köprü izinlerini ayrıca “Gün Ekle” ile girmeniz gerekir. Devam edilsin mi?`)) return;
+    const { error } = await sb.from('holidays').insert(rows); if (error) return toast(trErr(error), true);
+    toast(`${rows.length} gün eklendi.`); re();
+  };
+}
+function holForm(h, after, multi) {
+  const ed = !!h.id;
+  const coOpts = Object.fromEntries((S.companies || []).map((c) => [c.id, c.name]));
+  const { f, close } = modal(`${mHead(ed ? 'edit' : 'plus', ed ? 'Tatil Gününü Düzenle' : 'Tatil / İzin Günü Ekle')}
+    <div class="grid2">
+      ${fIn('day', ed ? 'Tarih' : 'Başlangıç tarihi', h.day, { type: 'date', req: true })}
+      ${ed ? '<div></div>' : fIn('day2', 'Bitiş tarihi (birden çok gün için)', '', { type: 'date' })}
+      ${fIn('label', 'Açıklama', h.label, { req: true, full: true, ph: 'Ör. Ramazan Bayramı / Köprü izni' })}
+      ${fSel('kind', 'Tür', HOL_KIND, h.kind || 'resmi')}
+      ${fSel('half', 'Süre', { '': 'Tam gün', '1': 'Yarım gün (arife)' }, h.half ? '1' : '')}
+      ${fSel('company_id', 'Geçerli olduğu şirket', coOpts, h.company_id || '', { empty: 'Tüm şirketler', full: true })}
+    </div>
+    ${ed ? '' : '<p class="muted" style="font-size:12px">Bitiş tarihi girerseniz aradaki her gün ayrı satır olarak eklenir (ör. 9–11 Mart bayram). Hafta sonları da eklenir; zaten çalışılmayan gün oldukları için sonucu değiştirmez.</p>'}
+    <div class="form-actions"><span class="sp"></span><button type="button" class="btn o" data-close>Vazgeç</button><button class="btn">${ed ? 'Kaydet' : 'Ekle'}</button></div>`, 560);
+  f.onsubmit = async (ev) => {
+    ev.preventDefault();
+    const fd = Object.fromEntries(new FormData(f));
+    const base = { label: fd.label.trim(), kind: fd.kind, half: !!fd.half, company_id: fd.company_id || null };
+    if (ed) { const { error } = await sb.from('holidays').update({ ...base, day: fd.day }).eq('id', h.id); if (error) return toast(/duplicate|unique/i.test(error.message) ? 'Bu tarih için zaten bir kayıt var.' : trErr(error), true); toast('Güncellendi.'); close(); return after(); }
+    const days = []; let d = fd.day; const end = fd.day2 && fd.day2 > fd.day ? fd.day2 : fd.day;
+    while (d <= end && days.length < 31) { days.push(d); d = addD(d, 1); }
+    const { error } = await sb.from('holidays').insert(days.map((x) => ({ ...base, day: x })));
+    if (error) return toast(/duplicate|unique/i.test(error.message) ? 'Seçilen tarihlerden biri zaten ekli.' : trErr(error), true);
+    toast(days.length > 1 ? `${days.length} gün eklendi.` : 'Eklendi.'); close();
+    if (!location.hash.includes('y=' + fd.day.slice(0, 4))) location.hash = '#/tatiller?y=' + fd.day.slice(0, 4); else after();
+  };
+}
+// proje bazında iş günü takvimi ve "bu projede çalışılan tatil günleri"
+async function wbsCalForm(w, edit, tree, reload) {
+  await loadHol();
+  const on0 = !!w.wbs_workdays, off0 = new Set(w.wbs_cal_off || []);
+  const lo = [tree.map((r) => r.start_date).sort()[0], isoToday()].filter(Boolean).sort()[0];
+  const hi = [tree.map((r) => r.end_date).sort().pop(), addD(isoToday(), 365)].filter(Boolean).sort().pop();
+  const days = HOL.rows.filter((h) => !h.half && h.day >= lo && h.day <= hi && (!h.company_id || h.company_id === w.company_id));
+  const { f, close } = modal(`${mHead('clock', 'İş Günü Takvimi')}
+    <label class="chk" style="font-size:14px"><input type="checkbox" name="on" ${on0 ? 'checked' : ''} ${edit ? '' : 'disabled'}> <b>Bu projede iş günü takvimini kullan</b></label>
+    <p class="muted" style="font-size:12.5px;margin:6px 0 12px">Açıkken WBS süreleri ve bağımlılık gecikmeleri iş günüyle sayılır: Cumartesi, Pazar ve Tatil Takvimindeki günler atlanır; tatile denk gelen başlangıç ilk iş gününe kayar.
+    ${on0 ? '' : '<br><b>Mevcut satırlar yerinden oynamaz;</b> yalnızca bundan sonra düzenlediğiniz satırlar ve onlara bağlı görevler yeni kurala göre hesaplanır.'}</p>
+    <div class="sub">Bu projede çalışılacak tatil günleri</div>
+    <p class="muted" style="font-size:12px;margin:2px 0 8px">İşaretlediğiniz günler bu proje için normal iş günü sayılır (ör. bayramda canlıya geçiş). Tek bir görev için istisna gerekiyorsa görevde “Hafta sonu / tatilde de çalışılır” işaretleyin.</p>
+    <div class="cal-off">${days.length ? days.map((h) => `<label class="chk"><input type="checkbox" name="off" value="${h.day}" ${off0.has(h.day) ? 'checked' : ''} ${edit ? '' : 'disabled'}> <b>${fD(h.day)}</b> <span class="muted">${esc(dt(h.day).toLocaleDateString('tr-TR', { weekday: 'short' }))} · ${esc(h.label)}</span></label>`).join('') : '<span class="muted">Proje süresince tatil günü yok. Tatilleri “Tatil Takvimi” ekranından ekleyebilirsiniz.</span>'}</div>
+    <div class="form-actions"><a href="#/tatiller" class="btn ghost" data-close>${ico('ext')}Tatil Takvimi</a><span class="sp"></span><button type="button" class="btn o" data-close>Kapat</button>${edit ? '<button class="btn">Kaydet</button>' : ''}</div>`, 560);
+  f.onsubmit = async (ev) => {
+    ev.preventDefault();
+    const on = !!f.on.checked, off = $$('[name=off]:checked', f).map((x) => x.value).sort();
+    const { error } = await sb.from('work_items').update({ wbs_workdays: on, wbs_cal_off: off }).eq('id', w.id);
+    if (error) return toast(trErr(error), true);
+    w.wbs_workdays = on; w.wbs_cal_off = off;
+    toast(on ? 'İş günü takvimi açık. Hafta sonu ve tatiller sürelere sayılmayacak.' : 'İş günü takvimi kapatıldı; süreler takvim günüyle sayılır.');
+    close(); reload();
+  };
+}
 function bindWbsHead(box, w, edit, tree, reload) {
   const inDet = location.hash.startsWith('#/kayit/');
   const cl = () => (inDet ? !SEC.open.has('wbs') : localStorage.getItem('ssy_wbs_cl') === '1');
@@ -6964,11 +7114,12 @@ function bindWbsHead(box, w, edit, tree, reload) {
   $('#wbAddT', box) && ($('#wbAddT', box).onclick = () => wbsForm(w, tree, null, {}, edit, reload, (tree.filter((r) => r.lvl < 2).pop() || {}).id || null));
   $('#wbImp', box) && ($('#wbImp', box).onclick = () => wbsImport(w, tree, reload));
   $('#wbCopy', box) && ($('#wbCopy', box).onclick = () => wbsCopy(w, reload));
+  $('#wbCal', box) && ($('#wbCal', box).onclick = () => wbsCalForm(w, edit, tree, reload));
   $('#wbClr', box) && ($('#wbClr', box).onclick = () => wbsClear(w, tree, (WBS_UI[w.id] || {}).deps || [], reload));
   $('#wbExp', box) && ($('#wbExp', box).onclick = () => {
     const deps = WBS_UI[w.id]?.deps || [];
-    const rows = [['WBS', 'Görev', 'Öncül', 'Sorumlu', 'Süre (gün)', 'İlerleme %', 'Başlangıç', 'Bitiş', 'İlk Plan Başlangıç', 'İlk Plan Bitiş', 'Kilometre Taşı', 'Not']].concat(
-      tree.map((r) => [r.no, '  '.repeat(r.lvl) + r.title, deps.filter((d) => d.succ_id === r.id).map((d) => depLbl(d, (tree.find((x) => x.id === d.pred_id) || {}).no || d.ext?.code)).join(', '), r.owner_id ? pname(r.owner_id) : r.owner_text || '', dDiff(r.start_date, r.end_date), Math.round(Number(r.progress)), fD(r.start_date), fD(r.end_date), r.base_start ? fD(r.base_start) : '', r.base_end ? fD(r.base_end) : '', r.is_milestone ? 'Evet' : '', r.note || '']));
+    const rows = [['WBS', 'Görev', 'Öncül', 'Sorumlu', WC.on ? 'Süre (iş günü)' : 'Süre (gün)', 'İlerleme %', 'Başlangıç', 'Bitiş', 'İlk Plan Başlangıç', 'İlk Plan Bitiş', 'Kilometre Taşı', 'Not']].concat(
+      tree.map((r) => [r.no, '  '.repeat(r.lvl) + r.title, deps.filter((d) => d.succ_id === r.id).map((d) => depLbl(d, (tree.find((x) => x.id === d.pred_id) || {}).no || d.ext?.code)).join(', '), r.owner_id ? pname(r.owner_id) : r.owner_text || '', wDiff(r.start_date, r.end_date, r.allow_holiday), Math.round(Number(r.progress)), fD(r.start_date), fD(r.end_date), r.base_start ? fD(r.base_start) : '', r.base_end ? fD(r.base_end) : '', r.is_milestone ? 'Evet' : '', r.note || '']));
     const csv = '\ufeff' + rows.map((r) => r.map((c) => `"${String(c ?? '').replace(/"/g, '""')}"`).join(';')).join('\r\n');
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })); a.download = `${rc(w)}_WBS.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   });
@@ -6982,7 +7133,7 @@ function wbsForm(w, tree, r, H, edit, reload, parent0, deps = []) {
   tree.filter((x) => x.lvl < 2 && (!ed || (x.id !== r.id && !String(x.no + '.').startsWith(r.no + '.')))).forEach((x) => (parOpts[x.id] = `${'  '.repeat(x.lvl)}${x.no} ${x.title}`));
   const ppl = Object.fromEntries(activeProfiles ? Object.entries(activeProfiles()) : []);
   const s = r?.start_date || (par ? tree.filter((x) => x.parent_id === par).map((x) => x.end_date).sort().pop() || tree.find((x) => x.id === par)?.start_date : tree.map((x) => x.end_date).sort().pop()) || isoToday();
-  const e = r?.end_date || addD(s, 1);
+  const e = r?.end_date || wAdd(snapW(s), 1);
   const hh = (ed && H[r.id]) || [];
   const pcts = Object.fromEntries(Array.from({ length: 21 }, (_, i) => [String(i * 5), `%${i * 5}`]));
   const { f, close } = modal(`${mHead(ed ? 'edit' : 'plus', ed ? `WBS ${r.no} · Düzenle` : par ? 'Yeni Görev' : 'Yeni Aşama')}
@@ -6992,7 +7143,7 @@ function wbsForm(w, tree, r, H, edit, reload, parent0, deps = []) {
       ${fSel('owner_id', 'Sorumlu (kişi)', ppl, r?.owner_id || '', { dis, empty: '—' })}
       ${fIn('owner_text', 'veya Ekip / Firma', r?.owner_text, { dis, ph: 'Ör. Axata & İlgili Ekip' })}
       ${fIn('start_date', 'Başlangıç', s, { type: 'date', req: true, dis: dis || kids })}
-      ${fIn('dur', 'Süre (gün)', dDiff(s, e), { type: 'number', dis: dis || kids })}
+      ${fIn('dur', WC.on ? 'Süre (iş günü)' : 'Süre (gün)', wDiff(r ? s : snapW(s), e, r?.allow_holiday), { type: 'number', dis: dis || kids })}
       ${fIn('end_date', 'Bitiş', e, { type: 'date', req: true, dis: dis || kids })}
       ${fSel('progress', 'Tamamlanma', pcts, String(Math.round(Number(r?.progress || 0) / 5) * 5), { dis: dis || kids })}
       ${kids ? '<div class="full muted" style="font-size:12px">Bu satırın tarihleri ve tamamlanma oranı alt satırlarından otomatik hesaplanır.</div>' : ''}
@@ -7000,7 +7151,8 @@ function wbsForm(w, tree, r, H, edit, reload, parent0, deps = []) {
       <div class="full wb-pa">${(() => { const fl = U.CP?.fl?.[r.id], cr = U.CP?.crit?.has(r.id), ds = r.actual_start ? dDiff(r.start_date, r.actual_start) : null, de = r.actual_end ? dDiff(r.end_date, r.actual_end) : null;
         return `<span><small>Plan</small>${fD(r.start_date)} → ${fD(r.end_date)}</span><span><small>Fiili</small>${r.actual_start ? `${fD(r.actual_start)} → ${r.actual_end ? fD(r.actual_end) : 'devam ediyor'}` : 'başlamadı'}</span><span><small>Fark</small>${ds == null ? '—' : `başl. <b class="${ds > 0 ? 'late' : 'ok'}">${ds > 0 ? '+' : ''}${ds} gün</b>${de != null ? ` · bitiş <b class="${de > 0 ? 'late' : 'ok'}">${de > 0 ? '+' : ''}${de} gün</b>` : ''}`}</span><span><small>Kritik Yol</small>${Number(r.progress) >= 100 ? 'tamamlandı' : cr ? '<b class="late">Kritik: gecikirse proje bitişi kayar</b>' : fl != null ? `${fl} gün esneklik` : '—'}</span>`; })()}</div>
       <div class="full muted" style="font-size:11.5px;margin-top:-6px">Fiili başlangıç, ilerleme ilk girildiğinde bugünün tarihiyle otomatik dolar; fiili bitiş %100 olunca dolar. Gerçek tarih farklıysa elle düzeltebilirsiniz.</div>` : ''}
-      <div class="fld full wb-chks"><label class="chk"><input type="checkbox" name="is_milestone" ${r?.is_milestone ? 'checked' : ''} ${dis ? 'disabled' : ''}> Kilometre taşı (ör. Canlıya geçiş)</label>${kids ? '' : `<label class="chk"><input type="checkbox" name="fixed" ${r?.fixed ? 'checked' : ''} ${dis ? 'disabled' : ''}> Sabit tarih (bağımlılıkla kaydırılmasın)</label><label class="chk"><input type="checkbox" name="is_test" ${r?.is_test ? 'checked' : ''} ${dis ? 'disabled' : ''}> Test görevi (kanıt gerekli)</label>`}</div>
+      ${WC.on && !kids ? `<div class="full muted wb-calh">${ico('clock')}<span>Bu projede iş günü takvimi açık: Cumartesi, Pazar ve resmi tatil / köprü izin günleri süreye sayılmaz.</span></div>` : ''}
+      <div class="fld full wb-chks"><label class="chk"><input type="checkbox" name="is_milestone" ${r?.is_milestone ? 'checked' : ''} ${dis ? 'disabled' : ''}> Kilometre taşı (ör. Canlıya geçiş)</label>${kids || !WC.on ? '' : `<label class="chk" title="Ör. bayramda yapılacak canlıya geçiş"><input type="checkbox" name="allow_holiday" ${r?.allow_holiday ? 'checked' : ''} ${dis ? 'disabled' : ''}> Hafta sonu / tatilde de çalışılır</label>`}${kids ? '' : `<label class="chk"><input type="checkbox" name="fixed" ${r?.fixed ? 'checked' : ''} ${dis ? 'disabled' : ''}> Sabit tarih (bağımlılıkla kaydırılmasın)</label><label class="chk"><input type="checkbox" name="is_test" ${r?.is_test ? 'checked' : ''} ${dis ? 'disabled' : ''}> Test görevi (kanıt gerekli)</label>`}</div>
       ${kids ? '' : `<div class="full wb-test" id="wbT" ${r?.is_test ? '' : 'hidden'}><div class="sub" style="margin-top:4px">Test Sonucu ve Kanıt</div>
         <div class="grid2">${fSel('test_result', 'Sonuç', { gecti: '✓ Geçti', kaldi: '✗ Kaldı' }, r?.test_result || '', { empty: 'Henüz test edilmedi', dis })}<div class="fld"><label>Son güncelleme</label><div class="muted" style="padding-top:8px;font-size:12.5px">${r?.test_at ? `${fDT(r.test_at)} · ${esc(pname(r.test_by))}` : '—'}</div></div></div>
         <div class="fld full"><label>Test notu</label><textarea name="test_note" rows="2" maxlength="2000" placeholder="Ör. 25 senaryo çalıştırıldı, 2 hata giderildi" ${dis ? 'disabled' : ''}>${esc(r?.test_note || '')}</textarea></div>
@@ -7039,9 +7191,11 @@ function wbsForm(w, tree, r, H, edit, reload, parent0, deps = []) {
     const ids = tree.filter((x) => !x.kids && x.id !== r.id && !x.fixed && Number(x.progress) < 100 && x.start_date >= from).map((x) => x.id);
     return { ids, d };
   };
-  iS.oninput = () => { if (iS.value && iD.value !== '') iE.value = addD(iS.value, Math.max(0, Number(iD.value))); chk(); };
-  iD.oninput = () => { if (iS.value && iD.value !== '') iE.value = addD(iS.value, Math.max(0, Number(iD.value))); chk(); };
-  iE.oninput = () => { if (iS.value && iE.value) iD.value = dDiff(iS.value, iE.value); chk(); };
+  const rawF = () => !!$('[name=allow_holiday]', f)?.checked;
+  iS.oninput = () => { if (iS.value && iD.value !== '') iE.value = wAdd(iS.value, Math.max(0, Number(iD.value)), rawF()); chk(); };
+  iD.oninput = () => { if (iS.value && iD.value !== '') iE.value = wAdd(iS.value, Math.max(0, Number(iD.value)), rawF()); chk(); };
+  iE.oninput = () => { if (iS.value && iE.value) iD.value = wDiff(iS.value, iE.value, rawF()); chk(); };
+  $('[name=allow_holiday]', f) && ($('[name=allow_holiday]', f).onchange = () => iD.oninput());
   const sib = () => tree.filter((x) => (x.parent_id || null) === (r.parent_id || null));
   const mv = async (dir) => {
     const L = sib(), i = L.findIndex((x) => x.id === r.id), j = i + dir; if (j < 0 || j >= L.length) return;
@@ -7107,6 +7261,18 @@ function wbsForm(w, tree, r, H, edit, reload, parent0, deps = []) {
       if (row.test_result !== 'gecti') return toast('Test görevi %100 yapılamaz: önce test sonucunu “Geçti” olarak girin.', true);
       if (!evN) return toast('Test görevi %100 yapılamaz: en az bir test kanıtı dosyası ekleyin.', true);
     }
+    if (!kids && WC.on && !fd.allow_holiday && !dis) {
+      // tatile / hafta sonuna denk gelen başlangıç ya da bitiş: sonraki iş gününe al veya bilerek o güne planla
+      for (const [el, what] of [[iS, 'Başlangıç'], [iE, 'Bitiş']]) {
+        if (!el.value || isWork(el.value)) continue;
+        const a = await holAsk(el.value, w.company_id, `${what}:`);
+        if (a === null) return;
+        if (a === 'keep') { fd.allow_holiday = 'on'; break; }
+        if (el === iS) { const n = Math.max(0, Number(iD.value || 0)); iS.value = a; iE.value = wAdd(a, n); } else iE.value = a;
+      }
+      fd.start_date = iS.value; fd.end_date = iE.value;
+    }
+    if (!kids && WC.on) row.allow_holiday = !!fd.allow_holiday;
     if (!kids) { row.start_date = fd.start_date; row.end_date = fd.end_date; row.progress = Number(fd.progress || 0); }
     if (ed && !kids) { row.actual_start = row.progress > 0 || fd.actual_start !== (r.actual_start || '') ? fd.actual_start || null : null; row.actual_end = row.progress >= 100 ? fd.actual_end || null : null; if (row.actual_start && row.actual_end && row.actual_end < row.actual_start) return toast('Fiili bitiş, fiili başlangıçtan önce olamaz.', true); }
     if (!kids && row.end_date < row.start_date) return toast('Bitiş, başlangıçtan önce olamaz.', true);
@@ -7155,12 +7321,15 @@ function wbsInline(box, w, tree, deps, U, reload) {
     else if (f === 'progress') { const n = Math.round(Number(v)); if (v === '' || isNaN(n) || n < 0 || n > 100) return fail('İlerleme 0 ile 100 arasında olmalı.'); if (n === Math.round(Number(r.progress))) return; row = { progress: n }; }
     else if (f === 'dur' || f === 'start' || f === 'end') {
       let s = r.start_date, e = r.end_date;
-      if (f === 'dur') { const n = Math.round(Number(v)); if (v === '' || isNaN(n) || n < 0) return fail('Süre 0 veya daha büyük bir gün sayısı olmalı.'); e = addD(s, n); }
-      if (f === 'start') { if (!v) return fail('Başlangıç boş olamaz.'); e = addD(v, dDiff(s, e)); s = v; } // süre korunur
-      if (f === 'end') { if (!v) return fail('Bitiş boş olamaz.'); e = v; }
+      let raw = !!r.allow_holiday;
+      const ask = async (d, what) => { if (!WC.on || raw || isWork(d)) return d; const a = await holAsk(d, w.company_id, what); if (a === 'keep') { raw = true; return d; } return a; };
+      if (f === 'dur') { const n = Math.round(Number(v)); if (v === '' || isNaN(n) || n < 0) return fail('Süre 0 veya daha büyük bir gün sayısı olmalı.'); e = wAdd(s, n, raw); }
+      if (f === 'start') { if (!v) return fail('Başlangıç boş olamaz.'); const n = wDiff(s, e, raw); const v2 = await ask(v, `${r.no} ${r.title} başlangıcı:`); if (!v2) { U.fl = { id, f, ok: false }; return reload(); } e = wAdd(v2, n, raw); s = v2; } // süre korunur
+      if (f === 'end') { if (!v) return fail('Bitiş boş olamaz.'); const v2 = await ask(v, `${r.no} ${r.title} bitişi:`); if (!v2) { U.fl = { id, f, ok: false }; return reload(); } e = v2; }
       if (e < s) return fail('Bitiş, başlangıçtan önce olamaz.');
       if (s === r.start_date && e === r.end_date) return;
       row = { start_date: s, end_date: e }; auto = true;
+      if (raw && !r.allow_holiday) row.allow_holiday = true;
       if (e > r.end_date && w.status !== 'planlama') {
         const why = prompt(`${r.no} ${r.title}\nBitiş ${fD(r.end_date)} → ${fD(e)} (+${dDiff(r.end_date, e)} gün)\n\nTarih değişikliğinin sebebi (zorunlu):`);
         if (!why || !why.trim()) { toast('Sebep girilmediği için tarih değişmedi.', true); U.fl = { id, f, ok: false }; return reload(); }
@@ -7350,7 +7519,8 @@ function wbsImport(w, tree, reload) {
 const DEP_T = { FS: 'Bitir → Başla', SS: 'Başla → Başla', FF: 'Bitir → Bitir' };
 const depLbl = (d, no) => `${no}${d.dep_type === 'SS' ? '·BB' : d.dep_type === 'FF' ? '·BiBi' : ''}${d.lag_days ? (d.lag_days > 0 ? '+' : '') + d.lag_days + 'g' : ''}`;
 function wbsSchedule(tree, deps, force = false) {
-  const by = Object.fromEntries(tree.map((r) => [r.id, r]));
+  const rw = (id) => !!by0[id]?.allow_holiday;
+  const by = Object.fromEntries(tree.map((r) => [r.id, r])), by0 = by;
   const kids = {}; tree.forEach((r) => r.parent_id && (kids[r.parent_id] ||= []).push(r.id));
   const leafs = tree.filter((r) => !r.kids);
   const sub = {}; const subL = (id) => (sub[id] ||= kids[id] ? kids[id].flatMap(subL) : [id]);
@@ -7362,15 +7532,16 @@ function wbsSchedule(tree, deps, force = false) {
   const reqOf = (id, dur) => (preds[id] || []).map((d) => {
     if (!by[d.pred_id] && !d.ext) return null;
     const P = by[d.pred_id] ? span(d.pred_id) : { s: d.ext.s, e: d.ext.e };
-    if (!by[d.pred_id]) { const v = d.dep_type === 'SS' ? addD(P.s, d.lag_days) : d.dep_type === 'FF' ? addD(P.e, d.lag_days - dur) : addD(P.e, d.lag_days); return { v, why: d.ext.lbl }; }
-    const v = d.dep_type === 'SS' ? addD(P.s, d.lag_days) : d.dep_type === 'FF' ? addD(P.e, d.lag_days - dur) : addD(P.e, d.lag_days);
+    if (!by[d.pred_id]) { const v = d.dep_type === 'SS' ? wAdd(P.s, d.lag_days) : d.dep_type === 'FF' ? wAdd(P.e, d.lag_days - dur, rw(id)) : wAdd(P.e, d.lag_days); return { v, why: d.ext.lbl }; }
+    const v = d.dep_type === 'SS' ? wAdd(P.s, d.lag_days) : d.dep_type === 'FF' ? wAdd(P.e, d.lag_days - dur, rw(id)) : wAdd(P.e, d.lag_days);
     return { v, why: `${by[d.pred_id].no} ${by[d.pred_id].title}` };
   }).filter(Boolean);
   const need = (L) => {
     let best = null;
-    const take = (x, off) => { const v = off ? addD(x.v, off) : x.v; if (!best || v > best.v) best = { v, why: x.why }; };
-    reqOf(L.id, dDiff(cur[L.id].s, cur[L.id].e)).forEach((x) => take(x, 0));
-    anc(L).forEach((A) => { if (!preds[A.id]) return; const sp = span(A.id); reqOf(A.id, dDiff(sp.s, sp.e)).forEach((x) => take(x, dDiff(s0[A.id], L.start_date))); });
+    const take = (x, off) => { const v = off ? wAdd(x.v, off) : x.v; if (!best || v > best.v) best = { v, why: x.why }; };
+    reqOf(L.id, wDiff(cur[L.id].s, cur[L.id].e, rw(L.id))).forEach((x) => take(x, 0));
+    anc(L).forEach((A) => { if (!preds[A.id]) return; const sp = span(A.id); reqOf(A.id, wDiff(sp.s, sp.e)).forEach((x) => take(x, wDiff(s0[A.id], L.start_date))); });
+    if (best && !rw(L.id)) best.v = snapW(best.v);
     return best;
   };
   const movable = (L) => !L.fixed && (force || !(Number(L.progress) > 0));
@@ -7380,8 +7551,8 @@ function wbsSchedule(tree, deps, force = false) {
     for (const L of leafs) {
       if (!movable(L)) continue;
       const n = need(L); if (!n || n.v === cur[L.id].s) continue;
-      const d = dDiff(cur[L.id].s, cur[L.id].e);
-      cur[L.id] = { s: n.v, e: addD(n.v, d) }; why[L.id] = n.why; ch = true;
+      const d = wDiff(cur[L.id].s, cur[L.id].e, rw(L.id));
+      cur[L.id] = { s: n.v, e: wAdd(n.v, d, rw(L.id)) }; why[L.id] = n.why; ch = true;
     }
     if (!ch) break;
   }

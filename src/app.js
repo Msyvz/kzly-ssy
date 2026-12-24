@@ -329,6 +329,7 @@ const MENU = [
   ['shield', 'Risk Kaydı', '#/riskler'],
   ['star', 'Haftalık Durum', '#/haftalik'],
   ['users', 'İzin ve İş Devri', '#/izinler'],
+  ['chart', 'Ekip Gecikme Takibi', '#/ekip', 'mgr'],
   ['list', 'Projeler ve Planlar', '#/kayitlar', 'blocked'],
   ['task', 'WBS Planları', '#/wbs', '', 'sub'],
   ['cr', 'Talep ve İstekler', '#/kayitlar?tur=cr'],
@@ -477,6 +478,7 @@ async function route() {
     else if (path === '/wbs') await viewWbsAll(main, q);
     else if (path === '/tatiller') await viewHolidays(main, q);
     else if (path === '/izinler') await viewLeaves(main, q);
+    else if (path === '/ekip') await viewTeamDelay(main, q);
     else if (path === '/masraf-merkezleri') await viewCC(main);
     else if (path === '/maliyetler') await viewCosts(main, q);
     else if (path === '/butce') await viewBudget(main);
@@ -7014,6 +7016,65 @@ Diğer projelerden: ${xd.map((d) => d.ext.code).join(', ')} (formdan düzenlenir
   bindWbsHead(box, w, edit, tree, reload);
 }
 
+// ---------------------------------------------------------------- EKİP GECİKME TAKİBİ
+// Kişi başına açık / geciken iş, gecikme süresi ve dönemde zamanında kapatma oranı.
+// İşler: açık aksiyonlar (son tarih), WBS görevleri (bitiş, %100 değil) ve sorumlu olunan kayıtlar (bitiş tarihi).
+const TD_T = { action: 'Aksiyon', wbs: 'WBS görevi', item: 'Kayıt' };
+async function viewTeamDelay(main, q) {
+  if (!isManager()) { main.innerHTML = '<div class="card empty">Bu sayfa yöneticilere açıktır.</div>'; return; }
+  const per = q.get('d') || '90', ty = q.get('t') || 'hepsi', td = isoToday(), wk = addD(td, 7), from = per === 'all' ? '0000' : addD(td, -Number(per));
+  const [items, acts, wb, lv] = await Promise.all([loadItems(), loadActions().catch(() => []),
+    itfAll('wbs_items', 'id,work_item_id,parent_id,title,owner_id,start_date,end_date,progress,actual_end', (x) => x).catch(() => []),
+    rawFrom('leaves').select('user_id,start_date,end_date').eq('status', 'aktif').lte('start_date', td).gte('end_date', td).then((r) => r.data || [], () => [])]);
+  const iby = Object.fromEntries(items.map((w) => [w.id, w]));
+  const par = new Set(wb.map((r) => r.parent_id).filter(Boolean));
+  const late = (d) => (d ? dDiff(d, td) : 0);
+  const R = [];
+  if (ty === 'hepsi' || ty === 'action') (acts || []).filter((a) => a.assignee_id && a.status !== 'iptal').forEach((a) => {
+    const w = iby[a.work_item_id];
+    R.push({ t: 'action', who: a.assignee_id, title: a.title, ctx: w ? `${w.ref_code || ''} · ${w.title}` : 'Bağımsız aksiyon', due: a.due_date, open: a.status === 'acik', done: a.completed_at ? isoD(new Date(a.completed_at)) : null, cr: a.created_at ? isoD(new Date(a.created_at)) : null, link: w ? `#/kayit/${w.item_no}` : '#/aksiyonlar' });
+  });
+  if (ty === 'hepsi' || ty === 'wbs') wb.filter((r) => r.owner_id && !par.has(r.id) && iby[r.work_item_id] && iby[r.work_item_id].status !== 'iptal').forEach((r) => {
+    const w = iby[r.work_item_id], fin = Number(r.progress) >= 100 || !!r.actual_end;
+    R.push({ t: 'wbs', who: r.owner_id, title: r.title, ctx: `${w.ref_code || ''} · ${w.title}`, due: r.end_date, open: !fin && OPEN(w), done: r.actual_end || null, link: `#/kayit/${w.item_no}` });
+  });
+  if (ty === 'hepsi' || ty === 'item') items.filter((w) => w.owner_id && w.status !== 'iptal').forEach((w) => {
+    R.push({ t: 'item', who: w.owner_id, title: w.title, ctx: `${w.ref_code || ''} · ${TYPES[w.item_type] || ''} · ${STATUS[w.status] || w.status}`, due: w.due_date, open: OPEN(w), done: w.completed_at ? isoD(new Date(w.completed_at)) : null, cr: w.created_at ? isoD(new Date(w.created_at)) : null, link: `#/kayit/${w.item_no}` });
+  });
+  // son tarihi açılıştan önce olan (geçmişe dönük girilmiş) kayıtlar zamanında kapatma oranına katılmaz
+  R.forEach((r) => { r.late = r.open && r.due && r.due < td ? late(r.due) : 0; r.cl = !r.open && r.done && r.due && r.done >= from && !(r.cr && r.due < r.cr); r.ok = r.cl && r.done <= r.due; r.cd = r.cl ? Math.max(0, dDiff(r.due, r.done)) : 0; });
+  const P = {};
+  R.forEach((r) => { const x = (P[r.who] ||= { id: r.who, open: 0, late: [], soon: 0, cl: 0, ok: 0, cd: 0 }); if (r.open) { x.open++; if (r.late) x.late.push(r); else if (r.due && r.due <= wk) x.soon++; } if (r.cl) { x.cl++; if (r.ok) x.ok++; else x.cd += r.cd; } });
+  const onLv = new Set(lv.map((l) => l.user_id));
+  const rows = Object.values(P).filter((x) => x.open || x.cl).map((x) => ({ ...x, avg: x.late.length ? Math.round(x.late.reduce((s, r) => s + r.late, 0) / x.late.length) : 0, max: Math.max(0, ...x.late.map((r) => r.late)), rate: x.cl ? Math.round((x.ok / x.cl) * 100) : null }))
+    .sort((a, b) => b.late.length - a.late.length || b.avg - a.avg || b.open - a.open);
+  const T = { open: rows.reduce((s, x) => s + x.open, 0), late: rows.reduce((s, x) => s + x.late.length, 0), cl: rows.reduce((s, x) => s + x.cl, 0), ok: rows.reduce((s, x) => s + x.ok, 0) };
+  const allLate = rows.flatMap((x) => x.late), avgAll = allLate.length ? Math.round(allLate.reduce((s, r) => s + r.late, 0) / allLate.length) : 0;
+  const bk = [['1–7 gün', 1, 7], ['8–30 gün', 8, 30], ['31–90 gün', 31, 90], ['90+ gün', 91, 1e9]].map(([l, a, b]) => [l, allLate.filter((r) => r.late >= a && r.late <= b).length]);
+  const tone = (n) => (n >= 30 ? 'r' : n >= 8 ? 'a' : 'g');
+  const seg = (k, v, L) => `<span class="seg">${L.map(([a, b]) => `<a href="#/ekip?${new URLSearchParams({ d: per, t: ty, [k]: a })}" class="${v === a ? 'on' : ''}">${b}</a>`).join('')}</span>`;
+  const maxL = Math.max(1, ...rows.map((x) => x.late.length));
+  main.innerHTML = `<div class="ph"><div><h1>Ekip Gecikme Takibi</h1><p>Ekibe atanan işlerde ne kadar gecikme var: kişi başına açık ve geciken işler, ortalama gecikme ve dönem içinde zamanında kapatma oranı. ${S.co ? `<b>${esc(coCur()?.name || '')}</b> kayıtları.` : 'Tüm şirketler.'}</p></div></div>
+    <div class="td-f">${seg('t', ty, [['hepsi', 'Tüm işler'], ['action', 'Aksiyonlar'], ['wbs', 'WBS görevleri'], ['item', 'Kayıtlar']])}
+      <span class="muted" style="font-size:12.5px">Kapanan işler:</span>${seg('d', per, [['30', 'Son 30 gün'], ['90', '90 gün'], ['180', '180 gün'], ['all', 'Tümü']])}</div>
+    <div class="td-k">
+      <div class="card td-kc"><small>Açık iş</small><b>${T.open}</b><span class="muted">${rows.length} kişide</span></div>
+      <div class="card td-kc ${T.late ? 'r' : 'g'}"><small>Geciken iş</small><b>${T.late}</b><span class="muted">açık işlerin %${T.open ? Math.round((T.late / T.open) * 100) : 0}’i</span></div>
+      <div class="card td-kc ${tone(avgAll)}"><small>Ortalama gecikme</small><b>${avgAll} <em>gün</em></b><span class="muted">en uzun ${Math.max(0, ...allLate.map((r) => r.late))} gün</span></div>
+      <div class="card td-kc ${T.cl ? (T.ok / T.cl >= 0.8 ? 'g' : T.ok / T.cl >= 0.6 ? 'a' : 'r') : ''}"><small>Zamanında kapatma</small><b>${T.cl ? '%' + Math.round((T.ok / T.cl) * 100) : '—'}</b><span class="muted">${T.ok} / ${T.cl} iş · ${per === 'all' ? 'tüm zamanlar' : `son ${per} gün`}</span></div>
+      <div class="card td-kc td-bk"><small>Gecikme yaşı</small>${bk.map(([l, n]) => `<div><span>${l}</span><i style="width:${allLate.length ? Math.max(n ? 6 : 0, (n / allLate.length) * 100) : 0}%"></i><b>${n}</b></div>`).join('')}</div>
+    </div>
+    <div class="card"><div class="ch">${ico('users')}Kişi bazında<span class="muted" style="font-weight:500;font-size:12px;margin-left:8px">satıra tıklayınca geciken işler açılır</span></div>
+    ${rows.length ? `<div class="tw"><table class="mtable mc td-t"><thead><tr><th>Kişi</th><th class="n">Açık</th><th>Geciken</th><th class="n">Ort. gecikme</th><th class="n">En uzun</th><th class="n">7 gün içinde biten</th><th class="n">Kapanan</th><th class="n">Zamanında</th></tr></thead><tbody>
+      ${rows.map((x) => `<tr class="td-p ${x.late.length ? '' : 'nl'}" data-p="${x.id}"><td><b>${esc(pname(x.id))}</b>${onLv.has(x.id) ? ' <span class="tag lv-on">İzinde</span>' : ''}${S.pmap[x.id]?.role === 'kisi' ? ' <small class="muted">kişi</small>' : ''}</td>
+        <td class="n">${x.open}</td><td><div class="td-bar"><i class="${x.late.length ? tone(x.avg) : ''}" style="width:${(x.late.length / maxL) * 100}%"></i><b>${x.late.length}</b>${x.open ? `<small class="muted">%${Math.round((x.late.length / x.open) * 100)}</small>` : ''}</div></td>
+        <td class="n"><span class="td-d ${x.late.length ? tone(x.avg) : ''}">${x.late.length ? x.avg + ' gün' : '—'}</span></td><td class="n">${x.max ? x.max + ' gün' : '—'}</td><td class="n">${x.soon || '—'}</td>
+        <td class="n">${x.cl || '—'}</td><td class="n">${x.rate == null ? '—' : `<span class="td-d ${x.rate >= 80 ? 'g' : x.rate >= 60 ? 'a' : 'r'}">%${x.rate}</span>`}${x.cl - x.ok ? `<small class="muted" title="Geç kapananların ortalama gecikmesi"> · ort. ${Math.round(x.cd / (x.cl - x.ok))} gün geç</small>` : ''}</td></tr>
+        <tr class="td-x" data-x="${x.id}" hidden><td colspan="8">${x.late.length ? `<div class="td-l">${x.late.sort((a, b) => b.late - a.late).map((r) => `<a href="${r.link}"><span class="td-d ${tone(r.late)}">${r.late} gün</span><span class="tag">${TD_T[r.t]}</span><b>${esc(r.title)}</b><small class="muted">${esc(r.ctx)} · bitiş ${fD(r.due)}</small></a>`).join('')}</div>` : '<span class="muted">Geciken işi yok.</span>'}</td></tr>`).join('')}
+      </tbody></table></div>` : '<div class="empty" style="padding:18px">Bu filtrede atanmış iş yok.</div>'}
+    <p class="muted" style="font-size:12px;margin:10px 2px 0">Gecikme: bitiş / son tarihi geçmiş ve hâlâ açık iş; takvim günüyle sayılır. Zamanında kapatma: seçilen dönemde kapanan işlerden son tarihinde veya öncesinde kapananların oranı (WBS’te fiili bitiş girilmiş görevler sayılır). Sisteme geçmişe dönük girilen, son tarihi açılış gününden önce olan kayıtlar bu orana katılmaz.</p></div>`;
+  $$('.td-p', main).forEach((tr) => (tr.onclick = () => { const x = $(`[data-x="${tr.dataset.p}"]`, main); x.hidden = !x.hidden; tr.classList.toggle('op', !x.hidden); }));
+}
 // ---------------------------------------------------------------- İZİN VE İŞ DEVRİ
 // SSGY ekibi izin girer; izin döneminde takibi gereken işler (açık aksiyon, WBS görevi, sorumlu olunan kayıt)
 // izinden önce başkasına devredilir. İzin bitince işler otomatik geri döner (isteğe bağlı).

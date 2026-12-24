@@ -9,7 +9,7 @@ const SUPABASE_KEY = 'sb_publishable_LOoFrsDGGb_3663a4wnE0Q_qqcQKYLu'; // herkes
 // ---------------------------------------------------------------- önbellek
 // Okunan listeler kısa süre bellekte tutulur. Veri değiştiren her istek (kayıt, silme, rpc) önbelleği geçersiz kılar,
 // böylece kaydettikten sonra her zaman güncel veri gelir; yalnızca sayfa geçişlerinde aynı veri tekrar çekilmez.
-const READ_RPC = new Set(['missing_info', 'weekly_report', 'deleted_items', 'my_digest', 'cc_headcount', 'backup_settings']);
+const READ_RPC = new Set(['missing_info', 'weekly_report', 'deleted_items', 'my_digest', 'cc_headcount', 'backup_settings', 'leave_items']);
 let MUT = 0;
 const CACHE = new Map();
 const cacheClear = () => CACHE.clear();
@@ -328,6 +328,7 @@ const MENU = [
   ['clock', 'Zaman Planı', '#/zaman-plani'],
   ['shield', 'Risk Kaydı', '#/riskler'],
   ['star', 'Haftalık Durum', '#/haftalik'],
+  ['users', 'İzin ve İş Devri', '#/izinler'],
   ['list', 'Projeler ve Planlar', '#/kayitlar', 'blocked'],
   ['task', 'WBS Planları', '#/wbs', '', 'sub'],
   ['cr', 'Talep ve İstekler', '#/kayitlar?tur=cr'],
@@ -475,6 +476,7 @@ async function route() {
     else if (path === '/zaman-plani') await viewPlan(main, q);
     else if (path === '/wbs') await viewWbsAll(main, q);
     else if (path === '/tatiller') await viewHolidays(main, q);
+    else if (path === '/izinler') await viewLeaves(main, q);
     else if (path === '/masraf-merkezleri') await viewCC(main);
     else if (path === '/maliyetler') await viewCosts(main, q);
     else if (path === '/butce') await viewBudget(main);
@@ -597,12 +599,14 @@ async function viewHome(main, q) {
   main.innerHTML = `
   <div class="hero"><h1>Hoş Geldiniz, <span>${esc(S.me.full_name || firstName)}</span></h1>
     <p>${S.co ? `<b>${esc(coCur()?.name || '')}</b> · ` : '<b>Denge Grubu · tüm şirketler</b> · '}Projelerinizi, talep ve isteklerinizi, aksiyonlarınızı tek platformdan takip edin.</p>${heroArt()}</div>
+  <div id="hleave"></div>
   <div id="hcost"></div>
   <div class="ptabs">${Object.entries(PANO).map(([k, [l, i]]) => `<a href="#/?pano=${k}" class="${k === pano ? 'on' : ''}">${ico(i)}${l}</a>`).join('')}</div>
   <div id="pano"></div>`;
   const box = $('#pano');
   if (!box) return;
   homeCost($('#hcost')).catch(() => {});
+  homeLeave($('#hleave')).catch(() => {});
   if (pano === 'proje') return homePlans(box, items.filter((w) => PLAN_TYPES.includes(w.item_type)));
   if (pano === 'talep') return homeCR(box, items.filter((w) => w.item_type === 'cr'));
   return homeActions(box);
@@ -7010,6 +7014,149 @@ Diğer projelerden: ${xd.map((d) => d.ext.code).join(', ')} (formdan düzenlenir
   bindWbsHead(box, w, edit, tree, reload);
 }
 
+// ---------------------------------------------------------------- İZİN VE İŞ DEVRİ
+// SSGY ekibi izin girer; izin döneminde takibi gereken işler (açık aksiyon, WBS görevi, sorumlu olunan kayıt)
+// izinden önce başkasına devredilir. İzin bitince işler otomatik geri döner (isteğe bağlı).
+const LV_KIND = { yillik: 'Yıllık izin', mazeret: 'Mazeret izni', rapor: 'Sağlık raporu', egitim: 'Eğitim / görev', diger: 'Diğer' };
+const LV_T = { action: ['check', 'Aksiyonlar'], wbs: ['task', 'WBS görevleri'], item: ['list', 'Sorumlu olduğu projeler ve kayıtlar'] };
+const teamProfiles = () => Object.fromEntries(S.profiles.filter((p) => p.is_active && ['admin', 'manager', 'ssgy'].includes(p.role)).map((p) => [p.id, p.full_name || p.email]));
+const lvWork = (a, b) => { let n = 0; for (let d = a, g = 0; d <= b && g < 400; d = addD(d, 1), g++) if (isWork(d, { on: true, off: new Set(), co: null })) n++; return n; };
+const lvCan = (l) => isManager() || l.user_id === S.me.id;
+async function lvLoad() {
+  const [{ data: L, error }, { data: H }] = await Promise.all([rawFrom('leaves').select('*').eq('status', 'aktif').order('start_date'), rawFrom('leave_handovers').select('leave_id,obj_type,obj_id,to_id,returned_at')]);
+  if (error) throw error;
+  return { L: L || [], H: H || [] };
+}
+// izin dönemindeki devredilmemiş iş sayısı (yalnızca yaklaşan / süren izinler için)
+const lvPending = async (l) => { const { data } = await sb.rpc('leave_items', { p_leave: l.id }); const r = data || []; return { all: r, pend: r.filter((x) => x.in_period && !x.handed_to).length, done: r.filter((x) => x.handed_to).length }; };
+async function homeLeave(box) {
+  if (!box || isSirket()) return;
+  await loadHol();
+  const { L } = await lvLoad().catch(() => ({ L: [] }));
+  const td = isoToday(), soon = addD(td, 7);
+  const near = L.filter((l) => !l.returned_at && l.end_date >= td && l.start_date <= soon && (l.user_id === S.me.id || isAdmin()));
+  if (!near.length) return;
+  const rows = (await Promise.all(near.map(async (l) => ({ l, ...(await lvPending(l)) })))).filter((x) => x.pend);
+  if (!rows.length) return;
+  box.innerHTML = rows.map(({ l, pend }) => `<a class="alert lv-al" href="#/izinler?devir=${l.id}">${ico('users')}<div><b>${l.user_id === S.me.id ? 'İzninizden önce' : esc(pname(l.user_id)) + ' izne çıkıyor:'} ${pend} iş henüz devredilmedi</b>
+    <small>İzin ${fD(l.start_date)} – ${fD(l.end_date)}${l.start_date <= td ? ' · izin başladı' : ` · ${dDiff(td, l.start_date)} gün kaldı`}. Devralacak kişiyi seçmek için tıklayın.</small></div><span class="sp"></span><span class="btn sm">İşleri Devret</span></a>`).join('');
+}
+async function viewLeaves(main, q) {
+  await loadHol();
+  const { L, H } = await lvLoad();
+  const td = isoToday();
+  const cur = L.filter((l) => l.end_date >= td || (!l.returned_at && H.some((h) => h.leave_id === l.id && !h.returned_at)));
+  const past = L.filter((l) => !cur.includes(l)).reverse().slice(0, 30);
+  const pend = Object.fromEntries(await Promise.all(cur.filter((l) => l.start_date <= addD(td, 45)).map(async (l) => [l.id, await lvPending(l).catch(() => null)])));
+  const hc = (l) => H.filter((h) => h.leave_id === l.id), open = (l) => hc(l).filter((h) => !h.returned_at);
+  const card = (l) => {
+    const P = pend[l.id], on = l.start_date <= td && l.end_date >= td, hs = hc(l), op = open(l), wd = lvWork(l.start_date, l.end_date);
+    const to = [...new Set(op.map((h) => h.to_id))].map(pname).join(', ');
+    const st = on ? '<span class="tag lv-on">İzinde</span>' : l.end_date < td ? '<span class="tag">Bitti</span>' : `<span class="tag lv-up">${dDiff(td, l.start_date)} gün sonra</span>`;
+    const dv = P && P.pend ? `<span class="lv-bad">${ico('warn')}${P.pend} iş devredilmedi</span>` : op.length ? `<span class="lv-ok">${ico('check')}${op.length} iş devredildi → ${esc(to)}</span>` : P ? '<span class="muted">Devredilecek iş yok</span>' : hs.length ? `<span class="muted">${hs.length} iş geri döndü</span>` : '';
+    return `<div class="lv-c ${on ? 'on' : ''}">
+      <div class="lv-h"><span class="av">${esc((pname(l.user_id) || '?').split(' ').map((x) => x[0]).slice(0, 2).join(''))}</span><div><b>${esc(pname(l.user_id))}</b> ${st}
+        <div class="muted" style="font-size:12.5px">${fD(l.start_date)} – ${fD(l.end_date)} · <b>${wd}</b> iş günü · ${LV_KIND[l.kind] || l.kind}${l.backup_id ? ` · yerine: <b>${esc(pname(l.backup_id))}</b>` : ''}${l.return_back ? '' : ' · işler dönüşte geri dönmez'}</div>
+        ${l.note ? `<div style="font-size:12.5px;margin-top:3px">${esc(l.note)}</div>` : ''}</div></div>
+      <div class="lv-d">${dv}</div>
+      ${lvCan(l) ? `<div class="lv-a">${l.end_date >= td || op.length ? `<button class="btn sm ${P && P.pend ? '' : 'o'}" data-dv="${l.id}">${ico('users')}İşleri Devret</button>` : ''}
+        ${op.length ? `<button class="btn sm o" data-rt="${l.id}" title="Devredilen işleri ${esc(pname(l.user_id))} üzerine geri al">${ico('out')}İşleri Geri Al</button>` : ''}
+        ${l.end_date >= td ? `<button class="btn sm ghost" data-ed="${l.id}">${ico('edit')}Düzenle</button><button class="btn sm ghost" data-cx="${l.id}">${ico('x')}İptal</button>` : ''}</div>` : ''}
+    </div>`;
+  };
+  main.innerHTML = `<div class="ph"><div><h1>İzin ve İş Devri</h1><p>Ekip izinleri ve izin süresince işlerin kimde olduğu. İzne çıkmadan önce açık aksiyonlarınızı, WBS görevlerinizi ve sorumlu olduğunuz kayıtları devredin; izin bitince işler otomatik size geri döner.</p></div>
+    ${S.me.role !== 'kisi' ? `<div class="ph-a"><button class="btn" id="lvNew">${ico('plus')}İzin Gir</button></div>` : ''}</div>
+    <div class="card"><div class="ch">${ico('users')}Süren ve yaklaşan izinler <span class="muted" style="font-weight:500;font-size:12px;margin-left:6px">${cur.length}</span></div>
+      ${cur.length ? `<div class="lv-l">${cur.map(card).join('')}</div>` : '<div class="empty" style="padding:18px">Girilmiş izin yok.</div>'}</div>
+    ${past.length ? `<details class="card lv-past"><summary class="ch">${ico('clock')}Geçmiş izinler <span class="muted" style="font-weight:500;font-size:12px;margin-left:6px">${past.length}</span></summary><div class="lv-l">${past.map(card).join('')}</div></details>` : ''}`;
+  const re = () => viewLeaves(main, new URLSearchParams());
+  $('#lvNew') && ($('#lvNew').onclick = () => leaveForm({}, re));
+  $$('[data-ed]', main).forEach((b) => (b.onclick = () => leaveForm(L.find((l) => l.id === b.dataset.ed), re)));
+  $$('[data-dv]', main).forEach((b) => (b.onclick = () => leaveHandover(L.find((l) => l.id === b.dataset.dv), re)));
+  $$('[data-rt]', main).forEach((b) => (b.onclick = async () => {
+    const l = L.find((x) => x.id === b.dataset.rt);
+    if (!confirm(`Devredilen işler ${pname(l.user_id)} üzerine geri alınsın mı?\n\nDevralan kişi bu arada işi başkasına verdiyse o iş olduğu yerde kalır.`)) return;
+    const { data, error } = await sb.rpc('leave_return', { p_leave: l.id }); if (error) return toast(trErr(error), true);
+    toast(`${data || 0} iş geri alındı.`); re();
+  }));
+  $$('[data-cx]', main).forEach((b) => (b.onclick = async () => {
+    const l = L.find((x) => x.id === b.dataset.cx), op = open(l).length;
+    if (!confirm(`${pname(l.user_id)} · ${fD(l.start_date)} – ${fD(l.end_date)} izni iptal edilsin mi?${op ? `\n\nDevredilen ${op} iş geri alınacak.` : ''}`)) return;
+    if (op) { const { error } = await sb.rpc('leave_return', { p_leave: l.id }); if (error) return toast(trErr(error), true); }
+    const { error } = await sb.from('leaves').update({ status: 'iptal' }).eq('id', l.id); if (error) return toast(trErr(error), true);
+    toast('İzin iptal edildi.'); re();
+  }));
+  const dv = q?.get('devir'); if (dv && L.find((l) => l.id === dv)) leaveHandover(L.find((l) => l.id === dv), re);
+}
+function leaveForm(l, after) {
+  const ed = !!l.id, team = teamProfiles(), mgr = isManager();
+  const uid = l.user_id || S.me.id;
+  const { f, close } = modal(`${mHead(ed ? 'edit' : 'plus', ed ? 'İzni Düzenle' : 'İzin Gir')}
+    <div class="grid2">
+      ${mgr ? fSel('user_id', 'İzne çıkan', team[uid] ? team : { ...team, [uid]: pname(uid) }, uid, { req: true, full: true }) : `<div class="fld full"><label>İzne çıkan</label><input value="${esc(pname(uid))}" disabled></div>`}
+      ${fIn('start_date', 'İlk izin günü', l.start_date || '', { type: 'date', req: true })}
+      ${fIn('end_date', 'Son izin günü', l.end_date || '', { type: 'date', req: true })}
+      <div class="full muted lv-wd" id="lvWd"></div>
+      ${fSel('kind', 'İzin türü', LV_KIND, l.kind || 'yillik')}
+      ${fSel('backup_id', 'Yerine bakacak kişi (varsayılan devralan)', activeProfiles(), l.backup_id || '', { empty: 'Seçilmedi' })}
+      <label class="chk full"><input type="checkbox" name="return_back" ${l.id && !l.return_back ? '' : 'checked'}> İzin bitince devredilen işler otomatik geri dönsün</label>
+      ${fIn('note', 'Not (isteğe bağlı)', l.note || '', { full: true, ph: 'Ör. acil durumda telefonla ulaşılabilir' })}
+    </div>
+    <div class="form-actions"><span class="sp"></span><button type="button" class="btn o" data-close>Vazgeç</button><button class="btn">${ed ? 'Kaydet' : `Kaydet ve İşleri Devret ${ico('right')}`}</button></div>`, 600);
+  const wdU = () => { const a = f.start_date.value, b = f.end_date.value; $('#lvWd', f).innerHTML = a && b && b >= a ? `${ico('clock')}<b>${lvWork(a, b)}</b> iş günü${(() => { const h = []; for (let d = a, g = 0; d <= b && g < 400; d = addD(d, 1), g++) { const x = holOf(d, null).filter((y) => !y.half); if (x.length && !isWeekend(d)) h.push(fD(d).slice(0, 5)); } return h.length ? ` · tatil düşüldü: ${h.join(', ')}` : ''; })()}` : ''; };
+  f.start_date.oninput = () => { if (!f.end_date.value || f.end_date.value < f.start_date.value) f.end_date.value = f.start_date.value; wdU(); };
+  f.end_date.oninput = wdU; wdU();
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const fd = Object.fromEntries(new FormData(f));
+    if (fd.end_date < fd.start_date) return toast('Son izin günü, ilk günden önce olamaz.', true);
+    const row = { user_id: fd.user_id || uid, start_date: fd.start_date, end_date: fd.end_date, kind: fd.kind, backup_id: fd.backup_id || null, return_back: !!fd.return_back, note: fd.note?.trim() || null };
+    if (row.backup_id === row.user_id) return toast('Yerine bakacak kişi izne çıkan kişiyle aynı olamaz.', true);
+    const r = ed ? await sb.from('leaves').update(row).eq('id', l.id).select().single() : await sb.from('leaves').insert(row).select().single();
+    if (r.error) return toast(trErr(r.error), true);
+    close(); toast(ed ? 'İzin güncellendi.' : 'İzin kaydedildi.');
+    await after();
+    if (!ed) leaveHandover(r.data, after);
+  };
+}
+async function leaveHandover(l, after) {
+  const { data, error } = await sb.rpc('leave_items', { p_leave: l.id });
+  if (error) return toast(trErr(error), true);
+  const rows = (data || []).sort((a, b) => (b.in_period - a.in_period) || String(a.due || '9').localeCompare(String(b.due || '9')));
+  const ap = { ...activeProfiles() }; delete ap[l.user_id];
+  const def = l.backup_id && ap[l.backup_id] ? l.backup_id : '';
+  const td = isoToday();
+  const grp = (k) => { const R = rows.filter((r) => r.obj_type === k); if (!R.length) return ''; return `<div class="lv-g"><div class="sub">${ico(LV_T[k][0])}${LV_T[k][1]} <span class="muted">(${R.length})</span></div>
+    ${k === 'item' ? '<p class="muted" style="font-size:12px;margin:0 0 6px">Proje sorumluluğu kısa izinlerde genelde değişmez; gerekiyorsa işaretleyin.</p>' : ''}
+    ${R.map((r) => `<div class="lv-r ${r.handed_to ? 'dn' : ''}"><label class="chk"><input type="checkbox" data-k="${r.obj_type}|${r.obj_id}" ${r.handed_to || (r.in_period && k !== 'item') ? 'checked' : ''}></label>
+      <div class="lv-t"><b>${esc(r.title)}</b><small class="muted">${esc(k === 'item' ? r.ctx.replace(/ · (\w+)$/, (m, s) => ' · ' + (STATUS[s] || s)) : r.ctx)}${r.due ? ` · ${k === 'wbs' ? `${fD(r.start_d)} – ` : 'son tarih '}<span class="${r.due < td ? 'late' : ''}">${fD(r.due)}</span>` : ''}${r.in_period ? ' · <span class="lv-ip">izin döneminde</span>' : ''}</small></div>
+      <select data-to="${r.obj_type}|${r.obj_id}">${opts(ap, r.handed_to || def, 'Devralan seçin…')}</select></div>`).join('')}</div>`; };
+  const { f, close } = modal(`${mHead('users', `İşleri Devret · ${esc(pname(l.user_id))}`)}
+    <p style="margin-top:0;font-size:13px">İzin: <b>${fD(l.start_date)} – ${fD(l.end_date)}</b> (${lvWork(l.start_date, l.end_date)} iş günü). İzin döneminde son tarihi gelen ya da çalışılması gereken işler işaretli geldi.
+    ${l.return_back ? 'İzin bitince devredilen işler otomatik geri döner.' : '<b>İşler dönüşte geri dönmeyecek.</b>'}</p>
+    ${rows.length ? `<div class="lv-all"><span>Seçilenlerin tümünü</span><select id="lvAll">${opts(ap, def, 'kişi seçin…')}</select><button type="button" class="btn sm o" id="lvAp">Uygula</button><span class="sp"></span><a id="lvSel">Tümünü seç</a> · <a id="lvNo">Hiçbirini</a></div>
+      <div class="lv-gs">${['action', 'wbs', 'item'].map(grp).join('')}</div>` : '<div class="empty" style="padding:18px">Bu kişinin üzerinde devredilecek açık iş yok.</div>'}
+    <div class="form-actions"><span class="muted" id="lvCnt" style="font-size:12.5px"></span><span class="sp"></span><button type="button" class="btn o" data-close>Kapat</button>${rows.length ? `<button class="btn">${ico('users')}Seçilenleri Devret</button>` : ''}</div>`, 860);
+  const cnt = () => { const n = $$('[data-k]:checked', f).length; $('#lvCnt', f) && ($('#lvCnt', f).textContent = `${n} iş seçili`); };
+  $$('[data-k]', f).forEach((c) => (c.onchange = cnt)); cnt();
+  $$('select[data-to]', f).forEach((s) => (s.onchange = () => { const c = f.querySelector(`[data-k="${s.dataset.to}"]`); if (s.value && c) { c.checked = true; cnt(); } }));
+  $('#lvAp', f) && ($('#lvAp', f).onclick = () => { const v = $('#lvAll', f).value; if (!v) return toast('Önce kişi seçin.', true); $$('[data-k]:checked', f).forEach((c) => (f.querySelector(`select[data-to="${c.dataset.k}"]`).value = v)); });
+  $('#lvSel', f) && ($('#lvSel', f).onclick = () => { $$('[data-k]', f).forEach((c) => (c.checked = true)); cnt(); });
+  $('#lvNo', f) && ($('#lvNo', f).onclick = () => { $$('[data-k]', f).forEach((c) => (c.checked = false)); cnt(); });
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const sel = $$('[data-k]:checked', f).map((c) => { const [t, id] = c.dataset.k.split('|'); return { t, id, to: f.querySelector(`select[data-to="${c.dataset.k}"]`).value }; });
+    if (!sel.length) return toast('Devredilecek işi seçin.', true);
+    const miss = sel.filter((x) => !x.to).length; if (miss) return toast(`${miss} iş için devralan seçilmedi.`, true);
+    const r0 = rows.reduce((m, r) => ((m[r.obj_type + '|' + r.obj_id] = r.handed_to), m), {});
+    const ch = sel.filter((x) => r0[x.t + '|' + x.id] !== x.to);
+    if (!ch.length) { close(); return toast('Değişiklik yok.'); }
+    const btn = $('button:not([type=button])', f); btn.disabled = true;
+    const { data: n, error: er } = await sb.rpc('leave_handover', { p_leave: l.id, p_items: ch });
+    if (er) { btn.disabled = false; return toast(trErr(er), true); }
+    close(); toast(`${n} iş devredildi. Devralan kişilere bildirim gitti.`); after && after();
+  };
+}
 // ---------------------------------------------------------------- TATİL TAKVİMİ
 // Yıl yıl girilir; yöneticiler düzenler, herkes görür. Sabit tarihli resmi tatiller sonraki yıla kopyalanabilir,
 // dini bayramlar (her yıl değişir) ve köprü izinleri elle eklenir.

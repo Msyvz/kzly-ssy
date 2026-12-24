@@ -1514,3 +1514,28 @@ p .wl-c{height:20px;min-width:0;cursor:default;font-size:11px}
 .tag.hk-kopru{background:#fef3c7;color:#92400e}
 .tag.hk-kurum{background:#e0e7ff;color:#3730a3}
 html.dark .wb-calh,html.dark .wb-calb.on{background:rgba(217,119,6,.12);border-color:rgba(217,119,6,.4);color:#fbbf24}
+
+/* ---------- izin ve iş devri ---------- */
+.lv-al{text-decoration:none;color:inherit;margin:14px 0 0}.lv-al svg{width:20px;height:20px;color:#b45309;flex:none}
+.lv-l{display:flex;flex-direction:column;gap:10px}
+.lv-c{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr) auto;gap:12px;align-items:center;border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.lv-c.on{border-color:#fcd34d;background:#fffbeb}
+.lv-h{display:flex;gap:12px;align-items:flex-start}
+.lv-h .av{width:36px;height:36px;border-radius:50%;background:var(--red-l);color:var(--red);display:grid;place-items:center;font-weight:700;font-size:13px;flex:none}
+.lv-d{font-size:12.5px}.lv-d svg{width:15px;height:15px;vertical-align:-3px;margin-right:4px}
+.lv-bad{color:#b91c1c;font-weight:600}.lv-ok{color:#15803d}
+.lv-a{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.tag.lv-on{background:#fef3c7;color:#92400e}.tag.lv-up{background:#e0e7ff;color:#3730a3}
+.lv-past summary{cursor:pointer;list-style:none}.lv-past summary::-webkit-details-marker{display:none}.lv-past[open] summary{margin-bottom:10px}
+.lv-wd{display:flex;gap:6px;align-items:center;font-size:12.5px;min-height:18px}.lv-wd svg{width:14px;height:14px}
+.lv-all{display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:var(--bg);border-radius:10px;padding:8px 10px;margin-bottom:10px;font-size:13px}
+.lv-all select{max-width:220px}.lv-all a{cursor:pointer;color:var(--red);font-size:12.5px}
+.lv-gs{max-height:52vh;overflow:auto;padding-right:4px}
+.lv-g{margin-bottom:12px}.lv-g .sub{display:flex;gap:6px;align-items:center;margin-bottom:6px}.lv-g .sub svg{width:15px;height:15px}
+.lv-r{display:grid;grid-template-columns:auto minmax(0,1fr) 210px;gap:10px;align-items:center;padding:7px 4px;border-bottom:1px solid var(--line)}
+.lv-r.dn{background:var(--green-l)}
+.lv-t{display:flex;flex-direction:column;min-width:0}.lv-t b{font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.lv-t small{font-size:11.5px}
+.lv-t .late{color:var(--red);font-weight:600}.lv-ip{color:#b45309;font-weight:600}
+.lv-r select{width:100%}
+@media (max-width:700px){.lv-c{grid-template-columns:1fr}.lv-a{justify-content:flex-start}.lv-r{grid-template-columns:auto minmax(0,1fr)}.lv-r select{grid-column:2}}
+html.dark .lv-c.on{background:rgba(217,119,6,.1);border-color:rgba(217,119,6,.4)}

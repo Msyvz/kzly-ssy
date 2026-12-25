@@ -6952,7 +6952,7 @@ async function wbsCard(box, w, edit, reload) {
       const who = r.owner_id ? pname(r.owner_id) : r.owner_text || '', xd = deps.filter((d) => d.succ_id === r.id && d.ext);
       const own = `<select class="wi ${!r.kids && !r.owner_id ? 'nown' : ''}" data-f="owner" title="${esc(r.owner_text ? 'Ekip / firma: ' + r.owner_text : '')}"><option value="">${r.kids ? '—' : 'Kişi seçin'}</option>${ppl.map(([id, n]) => `<option value="${id}" ${id === r.owner_id ? 'selected' : ''}>${esc(n)}</option>`).join('')}${r.owner_id && !ppl.some(([id]) => id === r.owner_id) ? `<option value="${r.owner_id}" selected>${esc(who)}</option>` : ''}</select>`;
       return `<div class="wb-r ed ${r.kids ? 'wph' : ''} ${cfl.has(r.id) ? 'cf' : ''} ${CP.crit.has(r.id) ? 'kr' : ''} l${r.lvl}" data-id="${r.id}">
-      <span class="no"><a data-open title="Ayrıntıları aç (not, test, fiili tarih)">${r.no}</a></span><span class="t">${r.kids ? `<a class="car" data-tg="${r.id}">${U.closed.has(r.id) ? '▸' : '▾'}</a>` : ''}${r.is_milestone ? '<i class="wb-ms">◆</i>' : ''}${r.fixed ? `<i class="wb-lk" title="Sabit tarih">${ico('lock')}</i>` : ''}<input class="wi" data-f="title" value="${esc(r.title)}" maxlength="300"></span>
+      <span class="no">${U.cp ? '' : '<i class="wb-dg" title="Sürükleyerek taşıyın">⠿</i>'}<a data-open title="Ayrıntıları aç (not, test, fiili tarih)">${r.no}</a></span><span class="t">${r.kids ? `<a class="car" data-tg="${r.id}">${U.closed.has(r.id) ? '▸' : '▾'}</a>` : ''}${r.is_milestone ? '<i class="wb-ms">◆</i>' : ''}${r.fixed ? `<i class="wb-lk" title="Sabit tarih">${ico('lock')}</i>` : ''}<input class="wi" data-f="title" value="${esc(r.title)}" maxlength="300"></span>
       <span class="pd">${r.kids ? '' : `<input class="wi" data-f="pred" value="${esc(predTxt(r))}" title="Öncül satır numaraları, virgülle: 1.2, 1.3 · Başla→Başla için BB (1.2BB) · Bitir→Bitir için BiBi · gecikme +2g / öne çekme -1g${xd.length ? `
 Diğer projelerden: ${xd.map((d) => d.ext.code).join(', ')} (formdan düzenlenir)` : ''}">${xd.length ? `<i class="wb-xp" title="${esc(xd.map((d) => d.ext.lbl).join('\n'))}">↗${xd.length}</i>` : ''}`}</span>
       <span class="who">${own}${r.owner_text ? `<small class="wb-team">${esc(r.owner_text)}</small>` : ''}</span>
@@ -6978,7 +6978,7 @@ Diğer projelerden: ${xd.map((d) => d.ext.code).join(', ')} (formdan düzenlenir
     if (r.base_end && (r.base_end !== r.end_date || r.base_start !== r.start_date)) b += `<i class="wb-gh" style="left:${X(r.base_start)}px;width:${Math.max(dDiff(r.base_start, r.base_end), 0.5) * DW}px" title="İlk plan ${fD(r.base_start)} → ${fD(r.base_end)}"></i>`;
     return `<div class="wb-tr ${r.kids ? 'wph' : ''}" data-id="${r.id}">${b}</div>`;
   }).join('');
-  box.innerHTML = head + kp + `<div class="wb-bar"><span class="seg" id="wbZ">${[['gun', 'Gün'], ['hafta', 'Hafta'], ['ay', 'Ay']].map(([k, l]) => `<a data-z="${k}" class="${U.z === k ? 'on' : ''}">${l}</a>`).join('')}</span><span class="seg"><a id="wbOpen">Tümünü Aç</a><a id="wbClose">Kapat</a></span>${edit && tree.length ? `<span class="seg wb-edb"><a id="wbEd" class="${U.ed ? 'on' : ''}" title="Hücrelere doğrudan yazın; Enter/Tab ile geçin, Esc ile vazgeçin">${ico('edit')}${U.ed ? 'Düzenleme açık' : 'Tabloyu Düzenle'}</a></span>` : ''}<span class="seg"><a id="wbCp" class="${U.cp ? 'on' : ''}" title="Gecikirse proje bitişini kaydıran görevler">Kritik Yol${nCrit ? ` (${nCrit})` : ''}</a></span>${edit && tops.length > 1 ? '<span class="seg"><a id="wbSeq" title="Her aşama bir öncekinin bitişine bağlanır (Bitir → Başla)">Aşamaları Sırayla Bağla</a></span>' : ''}${edit && tstC.length ? `<span class="seg"><a id="wbTst" title="Adında “test” veya “UAT” geçen görevleri test görevi (kanıt gerekli) olarak işaretler">Test Görevlerini İşaretle (${tstC.length})</a></span>` : ''}<span class="sp"></span>
+  box.innerHTML = head + kp + `<div class="wb-bar"><span class="seg" id="wbZ">${[['gun', 'Gün'], ['hafta', 'Hafta'], ['ay', 'Ay']].map(([k, l]) => `<a data-z="${k}" class="${U.z === k ? 'on' : ''}">${l}</a>`).join('')}</span><span class="seg"><a id="wbOpen">Tümünü Aç</a><a id="wbClose">Kapat</a></span>${edit && tree.length ? `<span class="seg wb-edb"><a id="wbEd" class="${U.ed ? 'on' : ''}" title="Hücrelere doğrudan yazın; Enter/Tab ile geçin, Esc ile vazgeçin">${ico('edit')}${U.ed ? 'Düzenleme açık' : 'Tabloyu Düzenle'}</a></span>` : ''}${EDM ? `<span class="seg"><a id="wbSortD" title="Her seviyedeki satırları başlangıç tarihine göre dizer">Tarihe Göre Sırala</a>${U.undo ? '<a id="wbUndo" title="Son sıralama değişikliğini geri alır">↶ Geri Al</a>' : ''}</span>` : ''}<span class="seg"><a id="wbCp" class="${U.cp ? 'on' : ''}" title="Gecikirse proje bitişini kaydıran görevler">Kritik Yol${nCrit ? ` (${nCrit})` : ''}</a></span>${edit && tops.length > 1 ? '<span class="seg"><a id="wbSeq" title="Her aşama bir öncekinin bitişine bağlanır (Bitir → Başla)">Aşamaları Sırayla Bağla</a></span>' : ''}${edit && tstC.length ? `<span class="seg"><a id="wbTst" title="Adında “test” veya “UAT” geçen görevleri test görevi (kanıt gerekli) olarak işaretler">Test Görevlerini İşaretle (${tstC.length})</a></span>` : ''}<span class="sp"></span>
     <span class="wb-lg"><span><i class="wb-b" style="position:static;display:inline-block;width:16px;height:8px"></i>Görev (dolu kısım = ilerleme)</span><span><i class="wb-b late" style="position:static;display:inline-block;width:16px;height:8px"></i>Gecikmiş</span><span><i style="display:inline-block;width:16px;height:3px;background:#9AA2B4;vertical-align:2px"></i>İlk plan</span><span><i class="wb-b crit" style="position:static;display:inline-block;width:16px;height:8px"></i>Kritik</span><span><i class="wb-ac" style="position:static;display:inline-block;width:16px;vertical-align:2px"></i>Fiili</span><span>◆ Kilometre taşı</span></span></div>
     <div class="wb-g ${EDM ? 'ed' : ''}"><div class="wb-L"><div class="wb-hd"><span>WBS</span><span>Görev</span><span>Öncül</span><span>Sorumlu</span><span class="c">Gün</span><span>İlerleme</span><span>Başl.</span><span>Bitiş</span></div>${L}</div>
     <div class="wb-R" id="wbR"><div style="position:relative;width:${Wd}px;min-height:100%"><div class="wb-hd">${hd}</div>${cols}${wbsArrows(vis, deps, X, DW, cfl)}${today0 >= isoD(S0) ? `<i class="wb-td" style="left:${X(today0) + (U.z === 'gun' ? DW / 2 : 0)}px"></i>` : ''}${R}</div></div></div>`;
@@ -7010,6 +7010,7 @@ Diğer projelerden: ${xd.map((d) => d.ext.code).join(', ')} (formdan düzenlenir
   if (EDM) {
     $$('.wb-r [data-open]', box).forEach((a) => (a.onclick = (e) => { e.stopPropagation(); openF(a.closest('.wb-r').dataset.id); }));
     wbsInline(box, w, tree, deps, U, reload);
+    wbsDrag(box, w, tree, U, reload);
   } else $$('.wb-r', box).forEach((el) => (el.onclick = () => openF(el.dataset.id)));
   $('#wbEd', box) && ($('#wbEd', box).onclick = () => { U.ed = !U.ed; U.want = null; re(); });
   $('#wbPlan', box) && ($('#wbPlan', box).onclick = () => wbsPlanPreview(w, plan, reload));
@@ -7288,6 +7289,83 @@ function holForm(h, after, multi) {
     toast(days.length > 1 ? `${days.length} gün eklendi.` : 'Eklendi.'); close();
     if (!location.hash.includes('y=' + fd.day.slice(0, 4))) location.hash = '#/tatiller?y=' + fd.day.slice(0, 4); else after();
   };
+}
+// WBS sıralama: sürükle-bırak (fare ve dokunmatik), tarihe göre sırala, son değişikliği geri al
+async function wbsSaveOrder(w, tree, U, items, reload, msg) {
+  if (!items.length) return toast('Sıra zaten bu şekilde.');
+  U.undo = tree.map((r) => ({ id: r.id, parent_id: r.parent_id || '', sort: r.sort }));
+  const { error } = await sb.rpc('wbs_reorder', { p_wi: w.id, p_items: items });
+  if (error) { U.undo = null; return toast(trErr(error), true); }
+  toast(msg); reload();
+}
+function wbsDrag(box, w, tree, U, reload) {
+  const get = (id) => tree.find((r) => r.id === id);
+  const sub = (id) => { const s = new Set([id]); tree.forEach((r) => { if (r.parent_id && s.has(r.parent_id)) s.add(r.id); }); return s; };
+  const depth = (id) => { const s = sub(id), a = get(id); return Math.max(...tree.filter((r) => s.has(r.id)).map((r) => r.lvl)) - a.lvl; };
+  const kidsOf = (pid) => tree.filter((r) => (r.parent_id || null) === (pid || null));
+  // hedef sıralama: A satırı, P üst satırının altında idx konumuna
+  const plan = (a, pid, idx) => {
+    const L = kidsOf(pid).filter((r) => r.id !== a.id); L.splice(idx, 0, a);
+    return L.map((r, k) => ({ id: r.id, parent_id: pid || '', sort: (k + 1) * 10 })).filter((x) => { const r = get(x.id); return r.sort !== x.sort || (r.parent_id || '') !== x.parent_id; });
+  };
+  $('#wbSortD', box) && ($('#wbSortD', box).onclick = () => {
+    if (!confirm('Her seviyedeki satırlar (aşamalar, iş paketleri, görevler) başlangıç tarihine göre dizilsin mi?\n\nWBS numaraları değişir; bağımlılıklar, tarihler ve sorumlular aynen kalır. Beğenmezseniz “Geri Al” ile eski sıraya dönebilirsiniz.')) return;
+    const items = [], by = {};
+    tree.forEach((r) => (by[r.parent_id || ''] ||= []).push(r));
+    Object.entries(by).forEach(([pid, L]) => L.slice().sort((a, b) => (a.start_date < b.start_date ? -1 : a.start_date > b.start_date ? 1 : a.end_date < b.end_date ? -1 : a.end_date > b.end_date ? 1 : a.sort - b.sort))
+      .forEach((r, k) => { if (r.sort !== (k + 1) * 10) items.push({ id: r.id, parent_id: pid, sort: (k + 1) * 10 }); }));
+    wbsSaveOrder(w, tree, U, items, reload, 'Satırlar başlangıç tarihine göre sıralandı.');
+  });
+  $('#wbUndo', box) && ($('#wbUndo', box).onclick = async () => {
+    const old = U.undo; if (!old) return;
+    const { error } = await sb.rpc('wbs_reorder', { p_wi: w.id, p_items: old });
+    if (error) return toast(trErr(error), true);
+    U.undo = null; toast('Önceki sıralamaya dönüldü.'); reload();
+  });
+  const Lc = $('.wb-L', box); if (!Lc) return;
+  $$('.wb-dg', box).forEach((h) => (h.onpointerdown = (e) => {
+    if (e.button > 0) return;
+    e.preventDefault();
+    const row = h.closest('.wb-r'), a = get(row.dataset.id), own = sub(a.id), dA = depth(a.id);
+    const ln = document.createElement('i'); ln.className = 'wb-dl'; Lc.appendChild(ln);
+    const gh = document.createElement('div'); gh.className = 'wb-dgh'; gh.textContent = `${a.no} ${a.title}`; document.body.appendChild(gh);
+    row.classList.add('dragging'); document.body.classList.add('wb-dragging');
+    let tgt = null, vy = 0;
+    const scr = setInterval(() => { if (vy) window.scrollBy(0, vy); }, 16);
+    const mv = (ev) => {
+      gh.style.left = ev.clientX + 14 + 'px'; gh.style.top = ev.clientY + 10 + 'px';
+      vy = ev.clientY < 70 ? -12 : ev.clientY > innerHeight - 50 ? 12 : 0;
+      $$('.wb-r.dtin', box).forEach((x) => x.classList.remove('dtin'));
+      const el = document.elementFromPoint(ev.clientX, ev.clientY)?.closest('.wb-L .wb-r'); tgt = null; ln.style.display = 'none';
+      if (!el) return;
+      const T = get(el.dataset.id), rc0 = el.getBoundingClientRect(), fy = (ev.clientY - rc0.top) / rc0.height;
+      if (!T || own.has(T.id)) return;
+      const open = T.kids && !U.closed.has(T.id);
+      let pid, idx, lvl, mode;
+      if (T.kids && T.lvl < 2 && fy > 0.3 && fy < 0.7) { mode = 'in'; pid = T.id; idx = kidsOf(T.id).filter((r) => r.id !== a.id).length; lvl = T.lvl + 1; }
+      else if (fy <= 0.5) { mode = 'before'; pid = T.parent_id || null; idx = kidsOf(pid).filter((r) => r.id !== a.id).findIndex((r) => r.id === T.id); lvl = T.lvl; }
+      else if (open) { mode = 'first'; pid = T.id; idx = 0; lvl = T.lvl + 1; }
+      else { mode = 'after'; pid = T.parent_id || null; idx = kidsOf(pid).filter((r) => r.id !== a.id).findIndex((r) => r.id === T.id) + 1; lvl = T.lvl; }
+      const bad = lvl + dA > 2;
+      if (mode === 'in') el.classList.add('dtin');
+      else { const lr = Lc.getBoundingClientRect(); ln.style.display = 'block'; ln.style.top = (mode === 'before' ? rc0.top : rc0.bottom) - lr.top + Lc.scrollTop - 1 + 'px'; ln.style.left = 40 + lvl * 18 + 'px'; }
+      ln.classList.toggle('bad', bad); el.classList.toggle('dtbad', bad && mode === 'in');
+      gh.classList.toggle('bad', bad);
+      gh.dataset.tip = bad ? 'WBS en fazla 3 seviye olabilir' : '';
+      if (!bad) tgt = { pid, idx };
+    };
+    const up = () => {
+      clearInterval(scr); removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up);
+      ln.remove(); gh.remove(); row.classList.remove('dragging'); document.body.classList.remove('wb-dragging');
+      $$('.wb-r.dtin,.wb-r.dtbad', box).forEach((x) => x.classList.remove('dtin', 'dtbad'));
+      if (!tgt) return;
+      if (tgt.pid && U.closed.has(tgt.pid)) U.closed.delete(tgt.pid);
+      const items = plan(a, tgt.pid, tgt.idx); if (!items.length) return;
+      row.classList.add('saving');
+      wbsSaveOrder(w, tree, U, items, reload, `“${a.title}” taşındı.`);
+    };
+    addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up); mv(e);
+  }));
 }
 // toplu sorumlu atama: kişisi olmayan görevler ekip / firma yazısına göre gruplanır; ekip bilgisi korunur
 function wbsOwnForm(w, tree, reload) {

@@ -6901,6 +6901,7 @@ async function wbsCard(box, w, edit, reload) {
     ${edit ? `<button class="btn sm" id="wbAdd">${ico('plus')}Aşama</button>${tree.length ? `<button class="btn sm o" id="wbAddT">${ico('plus')}Görev</button>` : ''}<button class="btn sm o" id="wbImp">${ico('upload')}Excel'den Aktar</button>${tree.length ? '' : `<button class="btn sm o" id="wbCopy">${ico('folder')}Başka Projeden Kopyala</button>`}` : ''}
     <button class="btn sm o wb-calb ${WC.on ? 'on' : ''}" id="wbCal" title="Hafta sonu ve tatil günleri sürelere sayılmasın">${ico('clock')}İş günü takvimi: ${WC.on ? 'Açık' : 'Kapalı'}</button>
     ${tree.length ? `<button class="btn sm o" id="wbExp">${ico('down')}Excel'e İndir</button>` : ''}${edit && tree.length ? `<button class="btn sm o wb-del" id="wbClr" title="Bu projedeki tüm WBS satırlarını siler">${ico('x')}WBS'i Sil</button>` : ''}</div>
+    ${(() => { const n = tree.filter((r) => !r.kids && !r.owner_id && Number(r.progress) < 100).length; return n ? `<div class="wb-plan wb-nown">${ico('users')}<span><b>${n} görevin sorumlu kişisi yok.</b> Bu görevler için gecikme bildirimi, izinde iş devri ve ekip gecikme takibi çalışmaz.</span>${edit ? '<button class="btn sm" id="wbOwn">Sorumlu Ata</button>' : ''}</div>` : ''; })()}
     ${edit && (plan.changes.length || plan.conflicts.length || plan.loop) ? `<div class="wb-plan ${plan.loop || plan.conflicts.length ? 'bad' : ''}">${ico('warn')}<span>${plan.loop ? 'Bağımlılıklar döngü oluşturuyor.' : ''}${plan.changes.length ? `Bağımlılıklara göre <b>${plan.changes.length} görevin</b> tarihi güncellenmeli${plan.end1 !== plan.end0 ? ` · proje bitişi ${fD(plan.end0)} → <b>${fD(plan.end1)}</b>` : ''}.` : ''}${plan.conflicts.length ? ` <b>${plan.conflicts.length} çakışma:</b> başlamış veya sabit tarihli görev öncülünden önce başlıyor.` : ''}</span>${plan.changes.length || plan.conflicts.length ? '<button class="btn sm" id="wbPlan">Önizle ve Uygula</button>' : ''}</div>` : ''}`;
   if (!tree.length) {
     box.innerHTML = head + `<div class="empty" style="padding:18px">Bu projede henüz WBS yok.${edit ? ' “Aşama” ile elle başlayabilir, hazır Excel planınızı “Excel’den Aktar” ile yükleyebilir ya da benzer bir projenin planını “Başka Projeden Kopyala” ile alabilirsiniz. WBS girildiğinde projenin başlangıç/bitiş tarihleri ve tamamlanma oranı WBS’ten otomatik hesaplanır.' : ''}</div>`;
@@ -6949,20 +6950,20 @@ async function wbsCard(box, w, edit, reload) {
     const p = Number(r.progress), lt = late(r), hh = H[r.id] || [];
     if (EDM) {
       const who = r.owner_id ? pname(r.owner_id) : r.owner_text || '', xd = deps.filter((d) => d.succ_id === r.id && d.ext);
-      const own = `<select class="wi" data-f="owner"><option value="">—</option>${!r.owner_id && r.owner_text ? `<option value="__t" selected>${esc(r.owner_text)}</option>` : ''}${ppl.map(([id, n]) => `<option value="${id}" ${id === r.owner_id ? 'selected' : ''}>${esc(n)}</option>`).join('')}${r.owner_id && !ppl.some(([id]) => id === r.owner_id) ? `<option value="${r.owner_id}" selected>${esc(who)}</option>` : ''}</select>`;
+      const own = `<select class="wi ${!r.kids && !r.owner_id ? 'nown' : ''}" data-f="owner" title="${esc(r.owner_text ? 'Ekip / firma: ' + r.owner_text : '')}"><option value="">${r.kids ? '—' : 'Kişi seçin'}</option>${ppl.map(([id, n]) => `<option value="${id}" ${id === r.owner_id ? 'selected' : ''}>${esc(n)}</option>`).join('')}${r.owner_id && !ppl.some(([id]) => id === r.owner_id) ? `<option value="${r.owner_id}" selected>${esc(who)}</option>` : ''}</select>`;
       return `<div class="wb-r ed ${r.kids ? 'wph' : ''} ${cfl.has(r.id) ? 'cf' : ''} ${CP.crit.has(r.id) ? 'kr' : ''} l${r.lvl}" data-id="${r.id}">
       <span class="no"><a data-open title="Ayrıntıları aç (not, test, fiili tarih)">${r.no}</a></span><span class="t">${r.kids ? `<a class="car" data-tg="${r.id}">${U.closed.has(r.id) ? '▸' : '▾'}</a>` : ''}${r.is_milestone ? '<i class="wb-ms">◆</i>' : ''}${r.fixed ? `<i class="wb-lk" title="Sabit tarih">${ico('lock')}</i>` : ''}<input class="wi" data-f="title" value="${esc(r.title)}" maxlength="300"></span>
       <span class="pd">${r.kids ? '' : `<input class="wi" data-f="pred" value="${esc(predTxt(r))}" title="Öncül satır numaraları, virgülle: 1.2, 1.3 · Başla→Başla için BB (1.2BB) · Bitir→Bitir için BiBi · gecikme +2g / öne çekme -1g${xd.length ? `
 Diğer projelerden: ${xd.map((d) => d.ext.code).join(', ')} (formdan düzenlenir)` : ''}">${xd.length ? `<i class="wb-xp" title="${esc(xd.map((d) => d.ext.lbl).join('\n'))}">↗${xd.length}</i>` : ''}`}</span>
-      <span class="who">${own}</span>
+      <span class="who">${own}${r.owner_text ? `<small class="wb-team">${esc(r.owner_text)}</small>` : ''}</span>
       ${r.kids ? `<span class="d c">${wDiff(r.start_date, r.end_date)}</span>${prc(p)}<span class="d">${fDs(r.start_date)}</span><span class="d ${lt ? 'late' : ''}">${fDs(r.end_date)}</span>`
         : `<span><input class="wi c" data-f="dur" type="number" min="0" max="3650" value="${wDiff(r.start_date, r.end_date, r.allow_holiday)}"${r.allow_holiday ? ' title="Tatil / hafta sonunda da çalışılır: süre takvim günü"' : ''}></span><span><input class="wi c" data-f="progress" type="number" min="0" max="100" value="${Math.round(p)}"></span><span><input class="wi" data-f="start" type="date" value="${r.start_date}"></span><span><input class="wi ${lt ? 'late' : ''}" data-f="end" type="date" value="${r.end_date}"></span>`}</div>`;
     }
-    const who = r.owner_id ? pname(r.owner_id) : r.owner_text || '';
+    const who = r.owner_id ? pname(r.owner_id) + (r.owner_text ? ` (${r.owner_text})` : '') : r.owner_text ? r.owner_text + ' · kişi atanmamış' : '';
     const htip = hh.length ? '\nTarih geçmişi:\n' + hh.map((h) => `• ${fD(h.changed_at)} ${pname(h.changed_by)}: ${h.old_start !== h.new_start ? `başl. ${fD(h.old_start)}→${fD(h.new_start)} ` : ''}${h.old_end !== h.new_end ? `bitiş ${fD(h.old_end)}→${fD(h.new_end)} (${dDiff(h.old_end, h.new_end) > 0 ? '+' : ''}${dDiff(h.old_end, h.new_end)} gün)` : ''}${h.reason ? ` · “${h.reason}”` : ''}`).join('\n') : '';
     return `<div class="wb-r ${r.kids ? 'wph' : ''} ${cfl.has(r.id) ? 'cf' : ''} ${CP.crit.has(r.id) ? 'kr' : ''} l${r.lvl}" data-id="${r.id}" title="${esc(`${r.no} · ${r.title}${who ? '\nSorumlu: ' + who : ''}\n${fD(r.start_date)} → ${fD(r.end_date)} · %${Math.round(p)}${CP.crit.has(r.id) ? '\nKRİTİK YOL: gecikirse proje bitişi kayar' : CP.fl[r.id] != null && p < 100 ? `\nEsneklik: ${CP.fl[r.id]} gün (proje bitişini kaydırmadan)` : ''}${r.actual_start ? `\nFiili: ${fD(r.actual_start)} → ${r.actual_end ? fD(r.actual_end) : 'devam ediyor'}` : ''}${r.base_end && (r.base_end !== r.end_date || r.base_start !== r.start_date) ? `\nİlk plan: ${fD(r.base_start)} → ${fD(r.base_end)}` : ''}${r.note ? '\nNot: ' + r.note : ''}${htip}`)}">
       <span class="no">${r.no}</span><span class="t">${r.kids ? `<a class="car" data-tg="${r.id}">${U.closed.has(r.id) ? '▸' : '▾'}</a>` : ''}${r.is_milestone ? '<i class="wb-ms">◆</i>' : ''}${r.fixed ? `<i class="wb-lk" title="Sabit tarih: bağımlılıkla kaydırılmaz">${ico('lock')}</i>` : ''}${CP.crit.has(r.id) && !r.kids ? '<i class="wb-kb" title="Kritik yol">K</i>' : ''}${r.is_test && !r.kids ? `<i class="wb-tb ${r.test_result || ''}" title="Test görevi · ${r.test_result === 'gecti' ? 'Geçti' : r.test_result === 'kaldi' ? 'Kaldı' : 'henüz test edilmedi'}">${r.test_result === 'gecti' ? 'T✓' : r.test_result === 'kaldi' ? 'T✗' : 'T'}</i>` : ''}${cfl.has(r.id) ? `<i class="wb-cf" title="${esc((plan.conflicts.find((c) => c.id === r.id) || {}).why ? `Çakışma: öncül (${plan.conflicts.find((c) => c.id === r.id).why}) nedeniyle en erken ${fD(plan.conflicts.find((c) => c.id === r.id).req)} başlamalı` : '')}">⚠</i>` : ''}<span class="tt">${esc(r.title)}</span>${r.kids && U.closed.has(r.id) ? `<em class="wb-more">${tree.filter((x) => x.parent_id === r.id).length} alt satır</em>` : ''}${hh.length ? `<em class="wb-rev">↻ ${hh.length}</em>` : ''}</span>
-      <span class="pd" title="${esc(deps.filter((d) => d.succ_id === r.id).map((d) => `${noOf[d.pred_id]} · ${DEP_T[d.dep_type]}${d.lag_days ? ` ${d.lag_days > 0 ? '+' : ''}${d.lag_days} gün` : ''}`).join('\n'))}">${deps.filter((d) => d.succ_id === r.id).map((d) => depLbl(d, noOf[d.pred_id])).join(', ')}</span><span class="who">${who ? `<i class="gav">${esc(initials(who))}</i>${esc(who)}` : ''}</span><span class="d c">${wDiff(r.start_date, r.end_date, r.allow_holiday)}</span>${prc(p)}<span class="d">${fDs(r.start_date)}</span><span class="d ${lt ? 'late' : ''}">${fDs(r.end_date)}</span></div>`;
+      <span class="pd" title="${esc(deps.filter((d) => d.succ_id === r.id).map((d) => `${noOf[d.pred_id]} · ${DEP_T[d.dep_type]}${d.lag_days ? ` ${d.lag_days > 0 ? '+' : ''}${d.lag_days} gün` : ''}`).join('\n'))}">${deps.filter((d) => d.succ_id === r.id).map((d) => depLbl(d, noOf[d.pred_id])).join(', ')}</span><span class="who">${r.owner_id ? `<i class="gav">${esc(initials(pname(r.owner_id)))}</i>${esc(pname(r.owner_id))}${r.owner_text ? `<small class="wb-team">${esc(r.owner_text)}</small>` : ''}` : r.owner_text ? `<span class="wb-team nk" title="Sorumlu kişi atanmamış: bildirim, izin devri ve gecikme takibi çalışmaz">${esc(r.owner_text)}</span>` : ''}</span><span class="d c">${wDiff(r.start_date, r.end_date, r.allow_holiday)}</span>${prc(p)}<span class="d">${fDs(r.start_date)}</span><span class="d ${lt ? 'late' : ''}">${fDs(r.end_date)}</span></div>`;
   }).join('');
   const R = vis.map((r) => {
     const p = Number(r.progress), lt = late(r), l = X(r.start_date), wd = Math.max(dDiff(r.start_date, r.end_date), 0.5) * DW;
@@ -7288,6 +7289,34 @@ function holForm(h, after, multi) {
     if (!location.hash.includes('y=' + fd.day.slice(0, 4))) location.hash = '#/tatiller?y=' + fd.day.slice(0, 4); else after();
   };
 }
+// toplu sorumlu atama: kişisi olmayan görevler ekip / firma yazısına göre gruplanır; ekip bilgisi korunur
+function wbsOwnForm(w, tree, reload) {
+  const R = tree.filter((r) => !r.kids && Number(r.progress) < 100);
+  const P = Object.entries(activeProfiles()).sort((a, b) => String(a[1]).localeCompare(String(b[1]), 'tr'));
+  const byId = Object.fromEntries(tree.map((r) => [r.id, r]));
+  const G = {}; R.filter((r) => !r.owner_id).forEach((r) => (G[r.owner_text || ''] ||= []).push(r));
+  const keys = Object.keys(G).sort((a, b) => G[b].length - G[a].length);
+  // ekip yazısı birebir bir kişinin adıysa o kişi hazır seçili gelir
+  const auto = (k) => (P.find(([, n]) => String(n).toLocaleLowerCase('tr-TR') === k.trim().toLocaleLowerCase('tr-TR')) || [''])[0];
+  const sel = (k, v = '') => `<select ${k}><option value="">Kişi seçin…</option>${P.map(([id, n]) => `<option value="${id}" ${id === v ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>`;
+  const { f, close } = modal(`${mHead('users', 'Sorumlu Ata')}
+    <p style="margin-top:0;font-size:13px">Sorumlu kişi, görevi takip eden ve bildirim alan kişidir. “Axata & İlgili Ekip” gibi ekip / firma bilgisi silinmez, kişinin yanında görünmeye devam eder. Bir grubun kişisini seçince o gruptaki tüm görevlere uygulanır; tek tek de değiştirebilirsiniz.</p>
+    <div class="ow-gs">${keys.map((k, gi) => `<div class="ow-g"><div class="ow-gh"><label class="chk"><input type="checkbox" data-ga="${gi}" checked></label><b>${k ? esc(k) : '<span class="muted">Ekip yazılmamış</span>'}</b><span class="muted">${G[k].length} görev</span><span class="sp"></span>${sel(`data-gs="${gi}"`, auto(k))}</div>
+      <div class="ow-rs">${G[k].map((r) => `<div class="ow-r"><label class="chk"><input type="checkbox" data-g="${gi}" data-id="${r.id}" checked></label><span class="ow-t"><b>${r.no} ${esc(r.title)}</b><small class="muted">${esc(byId[r.parent_id]?.title || '')} · ${fD(r.start_date)} – ${fD(r.end_date)}</small></span>${sel(`data-rs="${r.id}"`, auto(k))}</div>`).join('')}</div></div>`).join('')}</div>
+    <div class="form-actions"><span class="muted" id="owCnt" style="font-size:12.5px"></span><span class="sp"></span><button type="button" class="btn o" data-close>Vazgeç</button><button class="btn">${ico('check')}Kaydet</button></div>`, 820);
+  const cnt = () => { const n = $$('[data-rs]', f).filter((s) => s.value && f.querySelector(`[data-id="${s.dataset.rs}"]`).checked).length; $('#owCnt', f).textContent = `${n} göreve kişi atanacak`; };
+  $$('[data-gs]', f).forEach((s) => (s.onchange = () => { $$(`[data-g="${s.dataset.gs}"]`, f).forEach((c) => { if (c.checked) f.querySelector(`[data-rs="${c.dataset.id}"]`).value = s.value; }); cnt(); }));
+  $$('[data-ga]', f).forEach((c) => (c.onchange = () => { $$(`[data-g="${c.dataset.ga}"]`, f).forEach((x) => (x.checked = c.checked)); cnt(); }));
+  $$('[data-rs],[data-g]', f).forEach((x) => x.addEventListener('change', cnt)); cnt();
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const by = {}; $$('[data-rs]', f).forEach((s) => { if (s.value && f.querySelector(`[data-id="${s.dataset.rs}"]`).checked) (by[s.value] ||= []).push(s.dataset.rs); });
+    const ks = Object.keys(by); if (!ks.length) return toast('Önce kişi seçin.', true);
+    const btn = $('button:not([type=button])', f); btn.disabled = true;
+    for (const uid of ks) { const { error } = await sb.from('wbs_items').update({ owner_id: uid }).in('id', by[uid]); if (error) { btn.disabled = false; return toast(trErr(error), true); } }
+    close(); toast(`${ks.reduce((s, k) => s + by[k].length, 0)} göreve sorumlu kişi atandı.`); reload();
+  };
+}
 // proje bazında iş günü takvimi ve "bu projede çalışılan tatil günleri"
 async function wbsCalForm(w, edit, tree, reload) {
   await loadHol();
@@ -7323,6 +7352,7 @@ function bindWbsHead(box, w, edit, tree, reload) {
   $('#wbImp', box) && ($('#wbImp', box).onclick = () => wbsImport(w, tree, reload));
   $('#wbCopy', box) && ($('#wbCopy', box).onclick = () => wbsCopy(w, reload));
   $('#wbCal', box) && ($('#wbCal', box).onclick = () => wbsCalForm(w, edit, tree, reload));
+  $('#wbOwn', box) && ($('#wbOwn', box).onclick = () => wbsOwnForm(w, tree, reload));
   $('#wbClr', box) && ($('#wbClr', box).onclick = () => wbsClear(w, tree, (WBS_UI[w.id] || {}).deps || [], reload));
   $('#wbExp', box) && ($('#wbExp', box).onclick = () => {
     const deps = WBS_UI[w.id]?.deps || [];
@@ -7348,8 +7378,8 @@ function wbsForm(w, tree, r, H, edit, reload, parent0, deps = []) {
     <div class="grid2">
       ${fIn('title', 'Ad', r?.title, { req: true, full: true, dis })}
       ${fSel('parent_id', 'Bağlı olduğu üst satır', parOpts, par || '', { full: true, dis })}
-      ${fSel('owner_id', 'Sorumlu (kişi)', ppl, r?.owner_id || '', { dis, empty: '—' })}
-      ${fIn('owner_text', 'veya Ekip / Firma', r?.owner_text, { dis, ph: 'Ör. Axata & İlgili Ekip' })}
+      ${fSel('owner_id', 'Sorumlu kişi (takip eden)', ppl, r?.owner_id || '', { dis, empty: '—' })}
+      ${fIn('owner_text', 'Ekip / Firma (isteğe bağlı)', r?.owner_text, { dis, ph: 'Ör. Axata & İlgili Ekip' })}
       ${fIn('start_date', 'Başlangıç', s, { type: 'date', req: true, dis: dis || kids })}
       ${fIn('dur', WC.on ? 'Süre (iş günü)' : 'Süre (gün)', wDiff(r ? s : snapW(s), e, r?.allow_holiday), { type: 'number', dis: dis || kids })}
       ${fIn('end_date', 'Bitiş', e, { type: 'date', req: true, dis: dis || kids })}
@@ -7525,7 +7555,7 @@ function wbsInline(box, w, tree, deps, U, reload) {
     const fail = (msg) => { toast(msg, true); U.fl = { id, f, ok: false }; reload(); };
     let row = null, auto = false;
     if (f === 'title') { if (!v) return fail('Görev adı boş olamaz.'); if (v === r.title) return; row = { title: v }; }
-    else if (f === 'owner') { if (v === '__t') return; row = { owner_id: v || null, owner_text: null }; }
+    else if (f === 'owner') { if ((v || null) === (r.owner_id || null)) return; row = { owner_id: v || null }; }
     else if (f === 'progress') { const n = Math.round(Number(v)); if (v === '' || isNaN(n) || n < 0 || n > 100) return fail('İlerleme 0 ile 100 arasında olmalı.'); if (n === Math.round(Number(r.progress))) return; row = { progress: n }; }
     else if (f === 'dur' || f === 'start' || f === 'end') {
       let s = r.start_date, e = r.end_date;

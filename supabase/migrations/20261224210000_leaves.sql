@@ -85,7 +85,7 @@ begin
     if x->>'t' = 'action' then
       update public.actions set assignee_id = t where id = (x->>'id')::uuid and status = 'acik' and (assignee_id = l.user_id or exists (select 1 from public.leave_handovers h where h.leave_id = l.id and h.obj_id = (x->>'id')::uuid)) returning title into tt;
     elsif x->>'t' = 'wbs' then
-      update public.wbs_items set owner_id = t, owner_text = null where id = (x->>'id')::uuid and (owner_id = l.user_id or exists (select 1 from public.leave_handovers h where h.leave_id = l.id and h.obj_id = (x->>'id')::uuid)) returning title into tt;
+      update public.wbs_items set owner_id = t where id = (x->>'id')::uuid and (owner_id = l.user_id or exists (select 1 from public.leave_handovers h where h.leave_id = l.id and h.obj_id = (x->>'id')::uuid)) returning title into tt;
     elsif x->>'t' = 'item' then
       update public.work_items set owner_id = t where id = (x->>'id')::uuid and not is_deleted and (owner_id = l.user_id or exists (select 1 from public.leave_handovers h where h.leave_id = l.id and h.obj_id = (x->>'id')::uuid)) returning title into tt;
     else continue; end if;

@@ -1561,3 +1561,17 @@ html.dark .lv-c.on{background:rgba(217,119,6,.1);border-color:rgba(217,119,6,.4)
 @media (max-width:1100px){.td-k{grid-template-columns:repeat(2,minmax(0,1fr))}.td-bk{grid-column:1/-1}}
 @media (max-width:700px){.td-x td{padding-left:12px!important}.td-x td::before{display:none}.td-l a{grid-template-columns:auto auto}.td-l a b,.td-l a small{grid-column:1/-1}}
 .td-t tr.td-x[hidden]{display:none!important}
+
+/* ---------- WBS sorumlu kişi / ekip ---------- */
+.wb-team{display:block;font-size:10.5px;color:var(--mute);line-height:1.2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.wb-team.nk{display:inline-block;color:#b45309;background:#fffbeb;border:1px dashed #fcd34d;border-radius:6px;padding:1px 6px;font-size:11px}
+.wb-r.ed .who{display:flex;flex-direction:column;justify-content:center;min-width:0}
+.wb-r.ed select.nown{border-color:#fcd34d;background:#fffbeb;color:#92400e}
+.wb-nown{background:#fffbeb;border-color:#fde68a;color:#92400e}.wb-nown .btn{margin-left:auto}
+.ow-gs{max-height:56vh;overflow:auto;padding-right:4px;display:flex;flex-direction:column;gap:12px}
+.ow-g{flex:none;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.ow-gh{display:flex;gap:10px;align-items:center;padding:9px 12px;background:var(--bg);font-size:13px}.ow-gh select{max-width:230px}
+.ow-r{display:grid;grid-template-columns:auto minmax(0,1fr) 210px;gap:10px;align-items:center;padding:6px 12px;border-top:1px solid var(--line)}
+.ow-t{display:flex;flex-direction:column;min-width:0}.ow-t b{font-size:12.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ow-t small{font-size:11px}
+@media (max-width:700px){.ow-r{grid-template-columns:auto minmax(0,1fr)}.ow-r select{grid-column:2}.ow-gh{flex-wrap:wrap}}
+html.dark .wb-team.nk,html.dark .wb-nown,html.dark .wb-r.ed select.nown{background:rgba(217,119,6,.12);border-color:rgba(217,119,6,.4);color:#fbbf24}

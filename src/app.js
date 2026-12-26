@@ -4157,7 +4157,6 @@ function guessCat(name, mail) {
   if (/toplantı|toplanti|tutanak|meeting|mom\b/.test(n)) return 'toplanti';
   if (/rapor|report/.test(n)) return 'rapor';
   if (/\.(xlsx?|csv|ods)$/.test(n)) return 'liste';
-  if (/\.(jpe?g|png|webp|gif|heic|heif)$/.test(n)) return 'fotograf';
   return 'diger';
 }
 const safeKey = (name) => { const tr = { ç: 'c', ğ: 'g', ı: 'i', ö: 'o', ş: 's', ü: 'u', Ç: 'C', Ğ: 'G', İ: 'I', Ö: 'O', Ş: 'S', Ü: 'U' }; const s = String(name).replace(/[çğıöşüÇĞİÖŞÜ]/g, (c) => tr[c]).normalize('NFKD').replace(/[^\w.\-]+/g, '_').replace(/_+/g, '_').replace(/^[._]+/, ''); return (s || 'dosya').slice(-120); };

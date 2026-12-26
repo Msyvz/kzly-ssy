@@ -7084,9 +7084,11 @@ const LV_KIND = { yillik: 'Yıllık izin', mazeret: 'Mazeret izni', rapor: 'Sağ
 const LV_T = { action: ['check', 'Aksiyonlar'], wbs: ['task', 'WBS görevleri'], item: ['list', 'Sorumlu olduğu projeler ve kayıtlar'] };
 const teamProfiles = () => Object.fromEntries(S.profiles.filter((p) => p.is_active && ['admin', 'manager', 'ssgy'].includes(p.role)).map((p) => [p.id, p.full_name || p.email]));
 const lvWork = (a, b) => { let n = 0; for (let d = a, g = 0; d <= b && g < 400; d = addD(d, 1), g++) if (isWork(d, { on: true, off: new Set(), co: null })) n++; return n; };
+const lvHol = (a, b) => { const h = []; for (let d = a, g = 0; d <= b && g < 400; d = addD(d, 1), g++) holOf(d, null).forEach((x) => { if (!isWeekend(d) || x.kind === 'kopru') h.push({ d, x }); }); return h; };
+const lvHolTxt = (a, b) => { const h = lvHol(a, b); return h.length ? `<div class="lv-hol">${ico('star')}<span>İzin içindeki tatiller (izinden düşülmez): ${h.map(({ d, x }) => `<b class="${x.kind === 'kopru' ? 'kp' : ''}">${fD(d).slice(0, 5)}</b> ${esc(x.kind === 'kopru' ? 'köprü izni' : x.half ? 'yarım gün' : 'resmi tatil')}`).join(' · ')}</span></div>` : ''; };
 const lvCan = (l) => isManager() || l.user_id === S.me.id;
 async function lvLoad() {
-  const [{ data: L, error }, { data: H }] = await Promise.all([rawFrom('leaves').select('*').eq('status', 'aktif').order('start_date'), rawFrom('leave_handovers').select('leave_id,obj_type,obj_id,to_id,returned_at')]);
+  const [{ data: L, error }, { data: H }] = await Promise.all([rawFrom('leaves').select('*').eq('status', 'aktif').order('start_date'), rawFrom('leave_handovers').select('leave_id,obj_type,obj_id,to_id,returned_at,applied_at')]);
   if (error) throw error;
   return { L: L || [], H: H || [] };
 }
@@ -7114,21 +7116,23 @@ async function viewLeaves(main, q) {
   const hc = (l) => H.filter((h) => h.leave_id === l.id), open = (l) => hc(l).filter((h) => !h.returned_at);
   const card = (l) => {
     const P = pend[l.id], on = l.start_date <= td && l.end_date >= td, hs = hc(l), op = open(l), wd = lvWork(l.start_date, l.end_date);
+    const plan = op.length && op.every((h) => !h.applied_at);
     const to = [...new Set(op.map((h) => h.to_id))].map(pname).join(', ');
     const st = on ? '<span class="tag lv-on">İzinde</span>' : l.end_date < td ? '<span class="tag">Bitti</span>' : `<span class="tag lv-up">${dDiff(td, l.start_date)} gün sonra</span>`;
-    const dv = P && P.pend ? `<span class="lv-bad">${ico('warn')}${P.pend} iş devredilmedi</span>` : op.length ? `<span class="lv-ok">${ico('check')}${op.length} iş devredildi → ${esc(to)}</span>` : P ? '<span class="muted">Devredilecek iş yok</span>' : hs.length ? `<span class="muted">${hs.length} iş geri döndü</span>` : '';
+    const dv = P && P.pend ? `<span class="lv-bad">${ico('warn')}${P.pend} iş devredilmedi</span>` : plan ? `<span class="lv-pl">${ico('clock')}${op.length} iş ${fD(l.start_date)} sabahı otomatik devredilecek → ${esc(to)}</span>` : op.length ? `<span class="lv-ok">${ico('check')}${op.length} iş devredildi → ${esc(to)}</span>` : P ? '<span class="muted">Devredilecek iş yok</span>' : hs.length ? `<span class="muted">${hs.length} iş geri döndü</span>` : '';
     return `<div class="lv-c ${on ? 'on' : ''}">
       <div class="lv-h"><span class="av">${esc((pname(l.user_id) || '?').split(' ').map((x) => x[0]).slice(0, 2).join(''))}</span><div><b>${esc(pname(l.user_id))}</b> ${st}
         <div class="muted" style="font-size:12.5px">${fD(l.start_date)} – ${fD(l.end_date)} · <b>${wd}</b> iş günü · ${LV_KIND[l.kind] || l.kind}${l.backup_id ? ` · yerine: <b>${esc(pname(l.backup_id))}</b>` : ''}${l.return_back ? '' : ' · işler dönüşte geri dönmez'}</div>
-        ${l.note ? `<div style="font-size:12.5px;margin-top:3px">${esc(l.note)}</div>` : ''}</div></div>
+        ${l.note ? `<div style="font-size:12.5px;margin-top:3px">${esc(l.note)}</div>` : ''}${l.end_date >= td ? lvHolTxt(l.start_date, l.end_date) : ''}</div></div>
       <div class="lv-d">${dv}</div>
       ${lvCan(l) ? `<div class="lv-a">${l.end_date >= td || op.length ? `<button class="btn sm ${P && P.pend ? '' : 'o'}" data-dv="${l.id}">${ico('users')}İşleri Devret</button>` : ''}
-        ${op.length ? `<button class="btn sm o" data-rt="${l.id}" title="Devredilen işleri ${esc(pname(l.user_id))} üzerine geri al">${ico('out')}İşleri Geri Al</button>` : ''}
+        ${op.length ? `<button class="btn sm o" data-rt="${l.id}" data-pl="${plan ? 1 : ''}" title="${plan ? 'Planlanan devri iptal et (işler zaten sizde)' : `Devredilen işleri ${esc(pname(l.user_id))} üzerine geri al`}">${ico('out')}${plan ? 'Devri İptal Et' : 'İşleri Geri Al'}</button>` : ''}
         ${l.end_date >= td ? `<button class="btn sm ghost" data-ed="${l.id}">${ico('edit')}Düzenle</button><button class="btn sm ghost" data-cx="${l.id}">${ico('x')}İptal</button>` : ''}</div>` : ''}
     </div>`;
   };
   main.innerHTML = `<div class="ph"><div><h1>İzin ve İş Devri</h1><p>Ekip izinleri ve izin süresince işlerin kimde olduğu. İzne çıkmadan önce açık aksiyonlarınızı, WBS görevlerinizi ve sorumlu olduğunuz kayıtları devredin; izin bitince işler otomatik size geri döner.</p></div>
     ${S.me.role !== 'kisi' ? `<div class="ph-a"><button class="btn" id="lvNew">${ico('plus')}İzin Gir</button></div>` : ''}</div>
+    ${(() => { const up = HOL.rows.filter((h) => h.day >= td && h.day <= addD(td, 365) && !h.company_id && (!isWeekend(h.day) || h.kind === 'kopru')).sort((a, b) => (a.day < b.day ? -1 : 1)); return up.length ? `<div class="card lv-up-h"><div class="ch">${ico('star')}Önümüzdeki 12 ayın tatil ve köprü izinleri <span class="muted" style="font-weight:500;font-size:12px;margin-left:6px">izin planlarken dikkate alın</span></div><div class="lv-hc">${up.map((h) => `<span class="lv-hd ${h.kind === 'kopru' ? 'kp' : ''}" title="${esc(h.label)}"><b>${fD(h.day).slice(0, 5)}</b><small>${['Paz', 'Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt'][new Date(h.day + 'T12:00').getDay()]}</small><i>${esc(h.kind === 'kopru' ? 'Köprü izni' : h.half ? 'Yarım gün' : h.label.replace(/ \(.*\)$/, '').slice(0, 34))}</i></span>`).join('')}</div></div>` : ''; })()}
     <div class="card"><div class="ch">${ico('users')}Süren ve yaklaşan izinler <span class="muted" style="font-weight:500;font-size:12px;margin-left:6px">${cur.length}</span></div>
       ${cur.length ? `<div class="lv-l">${cur.map(card).join('')}</div>` : '<div class="empty" style="padding:18px">Girilmiş izin yok.</div>'}</div>
     ${past.length ? `<details class="card lv-past"><summary class="ch">${ico('clock')}Geçmiş izinler <span class="muted" style="font-weight:500;font-size:12px;margin-left:6px">${past.length}</span></summary><div class="lv-l">${past.map(card).join('')}</div></details>` : ''}`;
@@ -7138,9 +7142,10 @@ async function viewLeaves(main, q) {
   $$('[data-dv]', main).forEach((b) => (b.onclick = () => leaveHandover(L.find((l) => l.id === b.dataset.dv), re)));
   $$('[data-rt]', main).forEach((b) => (b.onclick = async () => {
     const l = L.find((x) => x.id === b.dataset.rt);
-    if (!confirm(`Devredilen işler ${pname(l.user_id)} üzerine geri alınsın mı?\n\nDevralan kişi bu arada işi başkasına verdiyse o iş olduğu yerde kalır.`)) return;
+    const pl = !!b.dataset.pl;
+    if (!confirm(pl ? 'Planlanan devir iptal edilsin mi?\n\nİşler zaten sizin üzerinizde; izin başladığında kimseye devredilmez.' : `Devredilen işler ${pname(l.user_id)} üzerine geri alınsın mı?\n\nDevralan kişi bu arada işi başkasına verdiyse o iş olduğu yerde kalır.`)) return;
     const { data, error } = await sb.rpc('leave_return', { p_leave: l.id }); if (error) return toast(trErr(error), true);
-    toast(`${data || 0} iş geri alındı.`); re();
+    toast(pl ? 'Planlanan devir iptal edildi.' : `${data || 0} iş geri alındı.`); re();
   }));
   $$('[data-cx]', main).forEach((b) => (b.onclick = async () => {
     const l = L.find((x) => x.id === b.dataset.cx), op = open(l).length;
@@ -7166,7 +7171,7 @@ function leaveForm(l, after) {
       ${fIn('note', 'Not (isteğe bağlı)', l.note || '', { full: true, ph: 'Ör. acil durumda telefonla ulaşılabilir' })}
     </div>
     <div class="form-actions"><span class="sp"></span><button type="button" class="btn o" data-close>Vazgeç</button><button class="btn">${ed ? 'Kaydet' : `Kaydet ve İşleri Devret ${ico('right')}`}</button></div>`, 600);
-  const wdU = () => { const a = f.start_date.value, b = f.end_date.value; $('#lvWd', f).innerHTML = a && b && b >= a ? `${ico('clock')}<b>${lvWork(a, b)}</b> iş günü${(() => { const h = []; for (let d = a, g = 0; d <= b && g < 400; d = addD(d, 1), g++) { const x = holOf(d, null).filter((y) => !y.half); if (x.length && !isWeekend(d)) h.push(fD(d).slice(0, 5)); } return h.length ? ` · tatil düşüldü: ${h.join(', ')}` : ''; })()}` : ''; };
+  const wdU = () => { const a = f.start_date.value, b = f.end_date.value; $('#lvWd', f).innerHTML = a && b && b >= a ? `${ico('clock')}<b>${lvWork(a, b)}</b> iş günü` + lvHolTxt(a, b) : ''; };
   f.start_date.oninput = () => { if (!f.end_date.value || f.end_date.value < f.start_date.value) f.end_date.value = f.start_date.value; wdU(); };
   f.end_date.oninput = wdU; wdU();
   f.onsubmit = async (e) => {
@@ -7196,10 +7201,11 @@ async function leaveHandover(l, after) {
       <select data-to="${r.obj_type}|${r.obj_id}">${opts(ap, r.handed_to || def, 'Devralan seçin…')}</select></div>`).join('')}</div>`; };
   const { f, close } = modal(`${mHead('users', `İşleri Devret · ${esc(pname(l.user_id))}`)}
     <p style="margin-top:0;font-size:13px">İzin: <b>${fD(l.start_date)} – ${fD(l.end_date)}</b> (${lvWork(l.start_date, l.end_date)} iş günü). İzin döneminde son tarihi gelen ya da çalışılması gereken işler işaretli geldi.
+    ${l.start_date > isoToday() ? `<b>Devir izin başladığı gün (${fD(l.start_date)} sabahı) otomatik yapılır;</b> o güne kadar işler sizde kalır, devralan kişiye şimdiden bilgi gider.` : ''}
     ${l.return_back ? 'İzin bitince devredilen işler otomatik geri döner.' : '<b>İşler dönüşte geri dönmeyecek.</b>'}</p>
     ${rows.length ? `<div class="lv-all"><span>Seçilenlerin tümünü</span><select id="lvAll">${opts(ap, def, 'kişi seçin…')}</select><button type="button" class="btn sm o" id="lvAp">Uygula</button><span class="sp"></span><a id="lvSel">Tümünü seç</a> · <a id="lvNo">Hiçbirini</a></div>
       <div class="lv-gs">${['action', 'wbs', 'item'].map(grp).join('')}</div>` : '<div class="empty" style="padding:18px">Bu kişinin üzerinde devredilecek açık iş yok.</div>'}
-    <div class="form-actions"><span class="muted" id="lvCnt" style="font-size:12.5px"></span><span class="sp"></span><button type="button" class="btn o" data-close>Kapat</button>${rows.length ? `<button class="btn">${ico('users')}Seçilenleri Devret</button>` : ''}</div>`, 860);
+    <div class="form-actions"><span class="muted" id="lvCnt" style="font-size:12.5px"></span><span class="sp"></span><button type="button" class="btn o" data-close>Kapat</button>${rows.length ? `<button class="btn">${ico('users')}${l.start_date > isoToday() ? 'Devri Planla' : 'Seçilenleri Devret'}</button>` : ''}</div>`, 860);
   const cnt = () => { const n = $$('[data-k]:checked', f).length; $('#lvCnt', f) && ($('#lvCnt', f).textContent = `${n} iş seçili`); };
   $$('[data-k]', f).forEach((c) => (c.onchange = cnt)); cnt();
   $$('select[data-to]', f).forEach((s) => (s.onchange = () => { const c = f.querySelector(`[data-k="${s.dataset.to}"]`); if (s.value && c) { c.checked = true; cnt(); } }));
@@ -7217,7 +7223,7 @@ async function leaveHandover(l, after) {
     const btn = $('button:not([type=button])', f); btn.disabled = true;
     const { data: n, error: er } = await sb.rpc('leave_handover', { p_leave: l.id, p_items: ch });
     if (er) { btn.disabled = false; return toast(trErr(er), true); }
-    close(); toast(`${n} iş devredildi. Devralan kişilere bildirim gitti.`); after && after();
+    close(); toast(l.start_date > isoToday() ? `${n} işin devri planlandı: ${fD(l.start_date)} sabahı otomatik yapılacak. Devralan kişilere bilgi gitti.` : `${n} iş devredildi. Devralan kişilere bildirim gitti.`); after && after();
   };
 }
 // ---------------------------------------------------------------- TATİL TAKVİMİ

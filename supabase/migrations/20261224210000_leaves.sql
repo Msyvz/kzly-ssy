@@ -50,7 +50,7 @@ language sql stable security invoker set search_path = '' as $$
   with l as (select * from public.leaves where id = p_leave)
   select 'action', a.id, a.title, coalesce(w.ref_code || ' · ' || w.title, 'Bağımsız aksiyon'),
          '#/aksiyonlar', a.due_date, null::date,
-         a.due_date is null or a.due_date <= l.end_date + 3,
+         coalesce(a.due_date between l.start_date and l.end_date + 3, false),
          (select h.to_id from public.leave_handovers h where h.leave_id = l.id and h.obj_type = 'action' and h.obj_id = a.id and h.returned_at is null)
   from l join public.actions a on a.status = 'acik' and (a.assignee_id = l.user_id or exists (select 1 from public.leave_handovers h where h.leave_id = l.id and h.obj_type = 'action' and h.obj_id = a.id))
   left join public.work_items w on w.id = a.work_item_id
@@ -147,7 +147,7 @@ begin
     perform app.leave_return_do(l.id); ret := ret + 1;
   end loop;
   for l in select * from public.leaves where status = 'aktif' and start_date between t and t + 3 loop
-    select count(*) into n from public.actions a where a.assignee_id = l.user_id and a.status = 'acik' and (a.due_date is null or a.due_date <= l.end_date + 3)
+    select count(*) into n from public.actions a where a.assignee_id = l.user_id and a.status = 'acik' and a.due_date between l.start_date and l.end_date + 3
       and not exists (select 1 from public.leave_handovers h where h.leave_id = l.id and h.obj_id = a.id and h.returned_at is null);
     select n + count(*) into n from public.wbs_items b join public.work_items w on w.id = b.work_item_id and not w.is_deleted and w.status not in ('tamamlandi', 'iptal')
       where b.owner_id = l.user_id and coalesce(b.progress, 0) < 100 and b.actual_end is null and b.start_date <= l.end_date + 3 and b.end_date >= l.start_date

@@ -224,11 +224,16 @@ const CO_KEY = 'ssy_co';
 const rawFrom = sb.from.bind(sb);
 // hata dönen, zincirlenebilir sahte sorgu (ör. .insert().select().single())
 const failQ = (message) => { const r = { data: null, error: { message } }; const p = new Proxy(function () {}, { get: (_, k) => (k === 'then' ? (a, b) => Promise.resolve(r).then(a, b) : () => p), apply: () => p }); return p; };
+// Taslak kayıtlar (ve aksiyon, risk, doküman, WBS'leri) yalnızca kayıt/tarihçe/taslaklar sayfalarında okunur; raporlara, panoya, listelere düşmez
+const DRAFT_TABLES = new Set(['work_items', 'actions', 'risks', 'documents', 'wbs_items', 'cost_report']);
+const noDraft = (q) => (S.incDraft ? q : q.eq('is_draft', false));
 sb.from = (t) => {
   const b = rawFrom(t);
-  if (!CO_TABLES.has(t)) return b;
+  const co = CO_TABLES.has(t), dr = DRAFT_TABLES.has(t);
+  if (!co && !dr) return b;
   const sel = b.select.bind(b), ins = b.insert.bind(b), ups = b.upsert.bind(b);
-  b.select = (...a) => { const r = sel(...a); return S.co ? r.eq('company_id', S.co) : r; };
+  b.select = (...a) => { let r = sel(...a); if (co && S.co) r = r.eq('company_id', S.co); return dr ? noDraft(r) : r; };
+  if (!co) return b;
   const fill = (rows) => {
     const arr = Array.isArray(rows) ? rows : [rows];
     for (const r of arr) {
@@ -334,6 +339,7 @@ const MENU = [
   ['task', 'WBS Planları', '#/wbs', '', 'sub'],
   ['cr', 'Talep ve İstekler', '#/kayitlar?tur=cr'],
   ['cart', 'Satın Alma Talepleri', '#/kayitlar?tur=talep'],
+  ['edit', 'Taslaklar', '#/taslaklar', 'draft'],
   ['clip', 'Doküman Arşivi', '#/arsiv'],
   ['chat', 'Bekleyen Öneriler', '#/oneriler', 'sug'],
   ['grp', 'Varlık ve Maliyet'],
@@ -439,7 +445,8 @@ function renderSide() {
     : MENU.filter((m) => (m[3] !== 'admin' || isAdmin()) && (m[3] !== 'mgr' || isManager()) && (m[2] !== '#/grup' || !S.co));
   const isOn = (m) => m[2] === '#/' ? h === '#/' || h === '' || h.startsWith('#/?') : m[2] === '#/tedarikciler' ? h.startsWith('#/tedarikci') : h === m[2] || (m[2] === '#/kayitlar' && h.startsWith('#/kayitlar') && !/tur=(cr|talep|hepsi)/.test(h)) || (h.startsWith(m[2]) && m[2] !== '#/kayitlar' && !(m[2] === '#/raporlar' && h.startsWith('#/raporlar?r=kpi')));
   if (S.sugN === undefined && S.me && !S.sugLoad && !isSirket()) { S.sugLoad = true; sugCount().then((n) => { S.sugN = n; S.sugLoad = false; renderSide(); }, () => { S.sugN = 0; S.sugLoad = false; }); }
-  const badge = (m) => m[3] === 'sug' && S.sugN ? `<span class="n" title="Onay bekleyen öneri">${S.sugN}</span>` : m[3] === 'mine' && mineN ? `<span class="n" title="Bugün / gecikmiş aksiyon ve bekleyen onay">${mineN}</span>` : m[3] === 'blocked' && blocked ? `<span class="n" title="Tıkalı kayıt">${blocked}</span>` : m[3] === 'ctr' && ctrN ? `<span class="n" title="30 gün içinde fesih / yenileme kararı gereken sözleşme">${ctrN}</span>` : '';
+  if (S.draftN === undefined && S.me && !S.draftLoad && !isSirket()) { S.draftLoad = true; rawFrom('work_items').select('id', { count: 'exact', head: true }).eq('is_draft', true).eq('is_deleted', false).then((r) => { S.draftN = r.count || 0; S.draftLoad = false; renderSide(); }, () => { S.draftN = 0; S.draftLoad = false; }); }
+  const badge = (m) => m[3] === 'draft' && S.draftN ? `<span class="n" title="Taslak kayıt">${S.draftN}</span>` : m[3] === 'sug' && S.sugN ? `<span class="n" title="Onay bekleyen öneri">${S.sugN}</span>` : m[3] === 'mine' && mineN ? `<span class="n" title="Bugün / gecikmiş aksiyon ve bekleyen onay">${mineN}</span>` : m[3] === 'blocked' && blocked ? `<span class="n" title="Tıkalı kayıt">${blocked}</span>` : m[3] === 'ctr' && ctrN ? `<span class="n" title="30 gün içinde fesih / yenileme kararı gereken sözleşme">${ctrN}</span>` : '';
   const favs = lsJ('ssy_favs', []), closed = lsJ('ssy_side_closed', []);
   const link = (m) => { const f = favs.includes(m[2]); return `<a href="${m[2]}" class="${isOn(m) ? 'on' : ''}${m[4] === 'sub' ? ' sdsub' : ''}" title="${m[1]}">${ico(m[0])}<span class="sl">${m[1]}</span>${badge(m)}<span class="fav ${f ? 'is' : ''}" data-fav="${m[2]}" role="button" title="${f ? 'Favorilerden çıkar' : 'Favorilere ekle'}">${ico('star')}</span></a>`; };
   const groups = []; let g = null;
@@ -462,6 +469,8 @@ async function route() {
   S.dirty = false;
   const [path, qs] = h.slice(1).split('?');
   const q = new URLSearchParams(qs || '');
+  const inc = /^\/(kayit|tarihce)\//.test(path) || path === '/taslaklar' || path === '/yeni';
+  if (inc !== !!S.incDraft) { S.incDraft = inc; CACHE.clear(); S.allItems = null; }
   const main = $('#main');
   if (!main) return; // uygulama iskeleti henüz çizilmedi (giriş sürüyor); iskelet çizilince route yeniden çağrılır
   $('#side')?.classList.remove('open'); $('#dbg')?.classList.remove('open');
@@ -497,6 +506,7 @@ async function route() {
     else if (path === '/sozlesmeler') await viewContracts(main);
     else if (path === '/arsiv') await viewDocs(main);
     else if (path === '/oneriler') await viewSuggestions(main, q);
+    else if (path === '/taslaklar') await viewDrafts(main);
     else if (path.startsWith('/tarihce/')) await viewHistReport(main, Number(path.split('/')[2]));
     else if (path === '/raporlar') await viewReports(main, q);
     else if (path === '/it-fatura') await viewITF(main, q);
@@ -1154,6 +1164,8 @@ async function viewNew(main, q) {
         ${tur === 'surec' ? fIn('process_name', 'Süreç Adı', '') + fIn('current_step', 'Mevcut Adım', '') : ''}
         ${tur === 'cr' ? crFields() : ''}
         ${tur === 'talep' ? prFields() : ''}
+        ${parent?.is_draft ? `<div class="fld full"><div class="drnote">${ico('edit')}Üst kayıt taslak olduğu için bu kayıt da <b>taslak</b> olarak açılır; üst kayıt yayına alınınca birlikte yayına alınır.</div></div>`
+          : ['proje', 'cr'].includes(tur) ? `<div class="fld full"><label class="chk drchk"><input type="checkbox" name="is_draft"> <span><b>Taslak olarak kaydet</b><small>Raporlarda, panoda, listelerde ve maillerde görünmez; yalnızca siz, sorumlu ve yöneticiler görür. Hazır olunca “Yayına al” ile yayınlanır.</small></span></label></div>` : ''}
       </div>
       <div class="form-actions"><a class="btn o" href="javascript:history.back()">Vazgeç</a><button class="btn" type="submit">${ico('check')}Kaydet</button></div>
     </form>`;
@@ -1178,7 +1190,8 @@ async function viewNew(main, q) {
       let e2 = null;
       if (w.item_type === 'cr') { e2 = (await sb.from('change_requests').insert({ ...cr, work_item_id: data.id })).error; if (!e2) await saveLines(data.id, cr.request_kind, lines).catch((x) => (e2 = x)); }
       if (w.item_type === 'talep') e2 = (await sb.from('procurement_requests').insert({ ...pr, work_item_id: data.id })).error;
-      if (e2) toast('Kayıt açıldı ama ek bilgiler kaydedilemedi: ' + trErr(e2), true); else toast(`${rc(data)} oluşturuldu.`);
+      if (w.is_draft || parent?.is_draft) S.draftN = undefined;
+      if (e2) toast('Kayıt açıldı ama ek bilgiler kaydedilemedi: ' + trErr(e2), true); else toast(`${rc(data)} ${w.is_draft || parent?.is_draft ? 'taslak olarak ' : ''}oluşturuldu.`);
       S.dirty = false;
       location.hash = '#/kayit/' + data.item_no;
     };
@@ -1232,9 +1245,12 @@ async function viewDetail(main, no) {
   }
 
   const asg = (w.work_assignees || []);
+  const drParD = w.is_draft && !!itemAny(w.parent_id)?.is_draft;
+  const drPub = w.is_draft && !drParD && edit && (adm || w.created_by === S.me.id || w.owner_id === S.me.id);
   main.innerHTML = `
+  ${w.is_draft ? `<div class="drbar">${ico('edit')}<div><b>Taslak</b> – Bu kayıt raporlarda, panoda, listelerde ve maillerde görünmez; yalnızca açan kişi, sorumlu ve yöneticiler görür.${drParD ? ' Üst kayıt yayına alınınca bu kayıt da yayına alınır.' : ''}</div>${drPub ? `<button class="btn" id="pubB" type="button">${ico('check')}Yayına al</button>` : ''}</div>` : ''}
   <div class="ph"><div><p class="crumb"><a href="${listOf(w.item_type)[0]}">${listOf(w.item_type)[1]}</a> › ${(() => { const ch = []; let p = itemById(w.parent_id); while (p && ch.length < 6) { ch.unshift(p); p = itemById(p.parent_id); } return ch.map((p) => `<a href="#/kayit/${p.item_no}">${rc(p)} ${esc(p.title)}</a> › `).join(''); })()}${rc(w)}</p>
-    <h1><span class="code">${rc(w)}</span> ${esc(w.title)} ${tagS(w.status)} ${tagP(w.priority)} ${late ? '<span class="tag t-devam">Gecikti</span>' : ''}</h1>
+    <h1><span class="code">${rc(w)}</span> ${esc(w.title)} ${w.is_draft ? '<span class="tag t-draft">Taslak</span> ' : ''}${tagS(w.status)} ${tagP(w.priority)} ${late ? '<span class="tag t-devam">Gecikti</span>' : ''}</h1>
     ${(() => { const pp = itemById(w.parent_id); return pp ? `<a class="dpar" href="#/kayit/${pp.item_no}" title="Bağlı olduğu kaydı aç">${ico('folder')}<span>Bağlı ${pp.item_type === 'proje' ? 'proje' : 'kayıt'}:</span><b class="code">${rc(pp)}</b><span class="dpt">${esc(pp.title)}</span>${tagS(pp.status)}</a>` : ['cr', 'talep'].includes(w.item_type) ? '<span class="dpar none">' + ico('folder') + 'Bir projeye bağlı değil</span>' : ''; })()}
     <div class="meta"><span>Açılış: <b>${fDT(w.created_at)}</b></span><span>Açan: <b>${esc(pname(w.created_by))}</b></span><span>Son güncelleme: <b>${fDT(w.last_update_at)}</b></span>${w.completed_at ? `<span>Tamamlanma: <b>${fDT(w.completed_at)}</b></span>` : ''}</div></div>
     <span class="sp"></span>
@@ -1451,6 +1467,13 @@ async function viewDetail(main, no) {
     const addAsg = async (uid) => { const { error } = await sb.from('work_assignees').insert({ work_item_id: w.id, user_id: uid }); if (error) return toast(trErr(error), true); toast(pname(uid) + ' kayda atandı.'); viewDetail(main, no); };
     $('#addasg').onchange = (e) => { const v = e.target.value; e.target.value = ''; if (!v) return; if (v === '__new') return personForm(addAsg); addAsg(v); };
     $$('#asg [data-del]').forEach((b) => (b.onclick = async () => { const { error } = await sb.from('work_assignees').delete().eq('id', b.dataset.del); if (error) return toast(trErr(error), true); viewDetail(main, no); }));
+    if ($('#pubB')) $('#pubB').onclick = async () => {
+      if (!confirm(`${rc(w)} yayına alınsın mı?\n\nKayıt; raporlarda, panoda, listelerde ve maillerde görünmeye başlar. Aksiyon, risk, WBS ve dokümanları da birlikte yayına alınır. Kayıt tekrar taslağa çevrilemez.`)) return;
+      $('#pubB').disabled = true;
+      const { error } = await sb.rpc('publish_item', { p_id: w.id });
+      if (error) { $('#pubB').disabled = false; return toast(trErr(error), true); }
+      S.draftN = undefined; CACHE.clear(); S.allItems = null; toast(`${rc(w)} yayına alındı.`); route();
+    };
     if ($('#del')) $('#del').onclick = async () => { if (!confirm(`${rc(w)} silinsin mi? (Kayıt arşive alınır, tarihçesi korunur. Gerekirse yönetici “Silinen Kayıtlar” ekranından geri alabilir.)`)) return; S.dirty = false; const { error } = await sb.from('work_items').update({ is_deleted: true }).eq('id', w.id); if (error) return toast(trErr(error), true); toast('Kayıt silindi.'); location.hash = '#/kayitlar'; };
   }
 }
@@ -1911,7 +1934,7 @@ const amtH = (v, cur, rate) => (v == null ? '—' : `${money(v, cur)}${cur && cu
 const loadProducts = async (filter) => { let q = sb.from('vendor_products').select('*, consultancy_logs(quantity,amount,currency,fx_rate)').order('purchase_date', { ascending: false, nullsFirst: false }); if (filter) q = filter(q); const { data, error } = await q; if (error) throw error; return data || []; };
 async function loadAllItems(force) {
   if (S.allItems && !force) return S.allItems;
-  const { data } = await rawFrom('work_items').select('id,item_no,ref_code,title,status,item_type,parent_id,company_id').eq('is_deleted', false);
+  const { data } = await noDraft(rawFrom('work_items').select('id,item_no,ref_code,title,status,item_type,parent_id,company_id,is_draft').eq('is_deleted', false));
   return (S.allItems = data || []);
 }
 const itemAny = (id) => itemById(id) || (S.allItems || []).find((w) => w.id === id);
@@ -4353,6 +4376,22 @@ function sugExtra(s) {
 }
 const sugEv = (s) => (s.evidence ? `<div class="ev">“${esc(s.evidence)}”${s.evidence_src ? `<small>${esc(s.evidence_src)}${s.document_id ? ` · <a data-sdoc="${s.document_id}">e-postayı aç</a>` : ''}</small>` : ''}</div>` : '');
 
+// Taslaklar: yalnızca açan kişi, sorumlu ve yöneticilerin gördüğü, raporlara düşmeyen kayıtlar
+async function viewDrafts(main) {
+  await loadItems();
+  const L = (S.items || []).filter((w) => w.is_draft);
+  const top = L.filter((w) => !L.some((p) => p.id === w.parent_id));
+  const kids = (w) => L.filter((c) => c.parent_id === w.id);
+  const row = (w, d) => `<tr data-no="${w.item_no}" class="clk"><td style="padding-left:${10 + d * 18}px">${d ? '↳ ' : ''}<span class="code">${rc(w)}</span></td><td><b>${esc(w.title)}</b></td><td>${esc(TYPES[w.item_type] || w.item_type)}</td><td>${tagS(w.status)}</td><td>${esc(pname(w.owner_id))}</td><td>${esc(pname(w.created_by))}</td><td>${fD(w.created_at)}</td></tr>`;
+  const tree = (w, d) => row(w, d) + kids(w).map((c) => tree(c, d + 1)).join('');
+  main.innerHTML = `
+  <div class="ph"><div><p class="crumb">Kayıtlar › Taslaklar</p><h1>Taslaklar</h1><p>Raporlarda, panoda, listelerde ve maillerde görünmeyen kayıtlar. Yalnızca açan kişi, sorumlu ve yöneticiler görür. Hazır olan taslağı açıp <b>Yayına al</b> ile yayınlayın.</p></div>
+    <span class="sp"></span><a class="btn" href="#/yeni?tur=proje">${ico('plus')}Yeni Kayıt</a></div>
+  ${L.length ? `<div class="card tw"><table class="t"><thead><tr><th>Kod</th><th>Başlık</th><th>Tür</th><th>Durum</th><th>Sorumlu</th><th>Açan</th><th>Açılış</th></tr></thead><tbody>${top.map((w) => tree(w, 0)).join('')}</tbody></table></div>`
+    : `<div class="card empty">${ico('edit')}<p><b>Taslak kayıt yok.</b></p><p class="muted">Yeni Kayıt formunda proje veya talep açarken “Taslak olarak kaydet” kutusunu işaretleyin.</p></div>`}`;
+  $$('tr[data-no]', main).forEach((r) => (r.onclick = () => { location.hash = '#/kayit/' + r.dataset.no; }));
+  if (S.draftN !== L.length) { S.draftN = L.length; renderSide(); }
+}
 async function viewSuggestions(main, q) {
   const onlyW = q?.get('w') || '';
   const since = new Date(Date.now() - 86400000).toISOString(), mon = new Date(); mon.setDate(1); mon.setHours(0, 0, 0, 0);
@@ -6773,10 +6812,10 @@ async function groupData() {
   const mgr = isManager(), Y = new Date().getFullYear(), t = today(), P = gpPer();
   const all = (q) => q.then((r) => r.data || [], () => []);
   const [wi, ac, rk, cost, pers, ctr, wr, crs] = await Promise.all([
-    all(rawFrom('work_items').select('id,item_no,ref_code,title,company_id,parent_id,item_type,status,is_blocked,due_date,budget_try,completed_at').eq('is_deleted', false)),
-    all(rawFrom('actions').select('company_id,status,due_date,close_status')),
-    all(rawFrom('risks').select('id,ref_code,work_item_id,title,description,category,probability,impact,score,owner_id,response,mitigation,contingency,status,review_date,company_id')),
-    all(rawFrom('cost_report').select('company_id,phase,category,allocated_try,cost_date')),
+    all(rawFrom('work_items').select('id,item_no,ref_code,title,company_id,parent_id,item_type,status,is_blocked,due_date,budget_try,completed_at').eq('is_deleted', false).eq('is_draft', false)),
+    all(rawFrom('actions').select('company_id,status,due_date,close_status').eq('is_draft', false)),
+    all(rawFrom('risks').select('id,ref_code,work_item_id,title,description,category,probability,impact,score,owner_id,response,mitigation,contingency,status,review_date,company_id').eq('is_draft', false)),
+    all(rawFrom('cost_report').select('company_id,phase,category,allocated_try,cost_date').eq('is_draft', false)),
     mgr ? all(rawFrom('itf_periods').select('company_id,period,invoice_total').order('period', { ascending: false })) : [],
     all(rawFrom('contracts').select('*')),
     sb.rpc('weekly_report', { p_company: null }).then((r) => r.data?.projects || [], () => []),
@@ -6937,7 +6976,7 @@ async function setupData() {
   const Y = new Date().getFullYear();
   const [prof, wi, ctr, vp, cc, bud, itf, st, ...mi] = await Promise.all([
     all(rawFrom('profiles').select('id,role,is_active,company_id,expires_at')),
-    all(rawFrom('work_items').select('id,company_id,parent_id,item_type,status,due_date,est_due_date,budget_try,project_team(role)').eq('is_deleted', false)),
+    all(rawFrom('work_items').select('id,company_id,parent_id,item_type,status,due_date,est_due_date,budget_try,project_team(role)').eq('is_deleted', false).eq('is_draft', false)),
     all(rawFrom('contracts').select('id,company_id,status')),
     all(rawFrom('vendor_products').select('id,company_id,is_active')),
     all(rawFrom('cost_centers').select('id,company_id,is_active')),
@@ -7164,7 +7203,7 @@ async function viewCoPick() {
     await loadRefs(); shell(); route();
   }));
   // şirket başına açık proje / iş sayısı (yalnızca bilgi)
-  const { data } = await rawFrom('work_items').select('company_id,parent_id,item_type,status').eq('is_deleted', false);
+  const { data } = await rawFrom('work_items').select('company_id,parent_id,item_type,status').eq('is_deleted', false).eq('is_draft', false);
   const open = (data || []).filter((w) => !['tamamlandi', 'iptal'].includes(w.status));
   const txt = (a) => { const pr = a.filter((w) => !w.parent_id && w.item_type === 'proje').length; return a.length ? `${pr} açık proje · ${a.length} açık kayıt` : 'Henüz kayıt yok'; };
   S.companies.forEach((c) => { const el = ROOT().querySelector(`[data-n="${c.id}"]`); if (el) el.textContent = txt(open.filter((w) => w.company_id === c.id)); });
@@ -7231,7 +7270,7 @@ function wbsTree(rows) {
 // Tüm WBS'ler: proje bazında özet liste + seçilen projenin WBS kartı
 async function viewWbsAll(main, q) {
   await loadItems();
-  const { data, error } = await rawFrom('wbs_items').select('id,work_item_id,parent_id,start_date,end_date,progress,is_milestone,title,base_end,owner_id,owner_text');
+  const { data, error } = await noDraft(rawFrom('wbs_items').select('id,work_item_id,parent_id,start_date,end_date,progress,is_milestone,title,base_end,owner_id,owner_text'));
   if (error) { main.innerHTML = `<div class="card empty">${esc(trErr(error))}</div>`; return; }
   const t0 = isoToday(), par = new Set((data || []).map((r) => r.parent_id).filter(Boolean));
   const P = {};

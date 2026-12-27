@@ -152,10 +152,10 @@ async function groupReport(week?: string | null) {
   const label = `${y} · ${q + 1}. çeyrek (${['Oca–Mar', 'Nis–Haz', 'Tem–Eyl', 'Eki–Ara'][q]})`;
   const all = async (q: P) => { const { data, error } = await q; if (error) throw error; return data || []; };
   const [wi, crs, rk, cost, itf, prof, wr] = await Promise.all([
-    all(admin.from('work_items').select('id,item_no,ref_code,title,company_id,parent_id,item_type,status,due_date').eq('is_deleted', false)),
+    all(admin.from('work_items').select('id,item_no,ref_code,title,company_id,parent_id,item_type,status,due_date').eq('is_deleted', false).eq('is_draft', false)),
     all(admin.from('change_requests').select('work_item_id,request_kind')),
-    all(admin.from('risks').select('id,ref_code,work_item_id,title,description,score,owner_id,mitigation,status,review_date,company_id').in('status', ['acik', 'izleniyor'])),
-    all(admin.from('cost_report').select('company_id,category,allocated_try').eq('phase', 'gerceklesen').gte('cost_date', ps).lt('cost_date', pe)),
+    all(admin.from('risks').select('id,ref_code,work_item_id,title,description,score,owner_id,mitigation,status,review_date,company_id').eq('is_draft', false).in('status', ['acik', 'izleniyor'])),
+    all(admin.from('cost_report').select('company_id,category,allocated_try').eq('is_draft', false).eq('phase', 'gerceklesen').gte('cost_date', ps).lt('cost_date', pe)),
     all(admin.from('itf_periods').select('company_id,invoice_total').gte('period', ps).lt('period', pe)),
     all(admin.from('profiles').select('id,full_name,email')),
     admin.rpc('weekly_report', { p_week: week || null, p_company: null }).then((r: P) => { if (r.error) throw r.error; return r.data; }),

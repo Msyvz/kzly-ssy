@@ -335,6 +335,7 @@ const MENU = [
   ['cr', 'Talep ve İstekler', '#/kayitlar?tur=cr'],
   ['cart', 'Satın Alma Talepleri', '#/kayitlar?tur=talep'],
   ['clip', 'Doküman Arşivi', '#/arsiv'],
+  ['chat', 'Bekleyen Öneriler', '#/oneriler', 'sug'],
   ['grp', 'Varlık ve Maliyet'],
   ['truck', 'Tedarikçiler', '#/tedarikciler'],
   ['key', 'Sistemler ve Lisanslar', '#/sistemler'],
@@ -437,7 +438,8 @@ function renderSide() {
   const vis = isSirket() ? [['grp', 'Şirket Projeleri'], ['home', 'Projelerim', '#/'], ['task', 'Görevlerim', '#/gorevlerim', 'mine'], ['check', 'Aksiyonlar', '#/aksiyonlar'], ['clock', 'Zaman Planı', '#/zaman-plani']]
     : MENU.filter((m) => (m[3] !== 'admin' || isAdmin()) && (m[3] !== 'mgr' || isManager()) && (m[2] !== '#/grup' || !S.co));
   const isOn = (m) => m[2] === '#/' ? h === '#/' || h === '' || h.startsWith('#/?') : m[2] === '#/tedarikciler' ? h.startsWith('#/tedarikci') : h === m[2] || (m[2] === '#/kayitlar' && h.startsWith('#/kayitlar') && !/tur=(cr|talep|hepsi)/.test(h)) || (h.startsWith(m[2]) && m[2] !== '#/kayitlar' && !(m[2] === '#/raporlar' && h.startsWith('#/raporlar?r=kpi')));
-  const badge = (m) => m[3] === 'mine' && mineN ? `<span class="n" title="Bugün / gecikmiş aksiyon ve bekleyen onay">${mineN}</span>` : m[3] === 'blocked' && blocked ? `<span class="n" title="Tıkalı kayıt">${blocked}</span>` : m[3] === 'ctr' && ctrN ? `<span class="n" title="30 gün içinde fesih / yenileme kararı gereken sözleşme">${ctrN}</span>` : '';
+  if (S.sugN === undefined && S.me && !S.sugLoad && !isSirket()) { S.sugLoad = true; sugCount().then((n) => { S.sugN = n; S.sugLoad = false; renderSide(); }, () => { S.sugN = 0; S.sugLoad = false; }); }
+  const badge = (m) => m[3] === 'sug' && S.sugN ? `<span class="n" title="Onay bekleyen öneri">${S.sugN}</span>` : m[3] === 'mine' && mineN ? `<span class="n" title="Bugün / gecikmiş aksiyon ve bekleyen onay">${mineN}</span>` : m[3] === 'blocked' && blocked ? `<span class="n" title="Tıkalı kayıt">${blocked}</span>` : m[3] === 'ctr' && ctrN ? `<span class="n" title="30 gün içinde fesih / yenileme kararı gereken sözleşme">${ctrN}</span>` : '';
   const favs = lsJ('ssy_favs', []), closed = lsJ('ssy_side_closed', []);
   const link = (m) => { const f = favs.includes(m[2]); return `<a href="${m[2]}" class="${isOn(m) ? 'on' : ''}${m[4] === 'sub' ? ' sdsub' : ''}" title="${m[1]}">${ico(m[0])}<span class="sl">${m[1]}</span>${badge(m)}<span class="fav ${f ? 'is' : ''}" data-fav="${m[2]}" role="button" title="${f ? 'Favorilerden çıkar' : 'Favorilere ekle'}">${ico('star')}</span></a>`; };
   const groups = []; let g = null;
@@ -494,6 +496,8 @@ async function route() {
     else if (path === '/kurulum' && isManager()) await viewSetup(main);
     else if (path === '/sozlesmeler') await viewContracts(main);
     else if (path === '/arsiv') await viewDocs(main);
+    else if (path === '/oneriler') await viewSuggestions(main, q);
+    else if (path.startsWith('/tarihce/')) await viewHistReport(main, Number(path.split('/')[2]));
     else if (path === '/raporlar') await viewReports(main, q);
     else if (path === '/it-fatura') await viewITF(main, q);
     else if (path === '/bildirimler') await viewNotifs(main, q);
@@ -1285,7 +1289,8 @@ async function viewDetail(main, no) {
     ${S.actionsReady ? `<div class="card" id="actc" style="margin-bottom:14px"><div class="ch">${ico('task')}Aksiyonlar <span class="muted" style="font-weight:500;font-size:12px">${acts.filter((a) => a.status === 'acik').length} açık</span><span class="sp"></span>${S.me.is_active && !sir ? `<button class="btn sm" id="addAct">${ico('plus')}Aksiyon Ekle</button>` : ''}</div>
       ${acts.length ? acts.map((a) => actRow(a, { showAssignee: true, noLink: true })).join('') : '<div class="empty" style="padding:14px">Bu kayda bağlı aksiyon yok.</div>'}</div>` : ''}
     <div class="card ${secC('hist')}">
-      <div class="ch">${ico('clock')}Tarihçe ve Notlar</div>
+      <div class="ch">${ico('clock')}Tarihçe ve Notlar<span class="sp"></span>${docCanAdd(w) && !sir ? `<button type="button" class="btn o sm" id="mlAdd">${ico('mail')}Yazışma Ekle</button>` : ''}<a class="btn o sm" href="#/tarihce/${w.item_no}">${ico('chart')}Tarihçe Raporu</a></div>
+      <div id="sugbn"></div>
       ${noteOk || (S.actionsReady && S.me.is_active) ? `<form class="addnote" id="nf">
         <div class="kind">${noteOk ? `<label><input type="radio" name="kind" value="not" checked>Not</label>` : ''}${S.actionsReady && !sir ? `<label><input type="radio" name="kind" value="aksiyon" ${noteOk ? '' : 'checked'}>Aksiyon</label><label><input type="radio" name="kind" value="gorev">Görev</label>` : ''}</div>
         <textarea name="body" placeholder="${noteOk ? 'Not yaz… (ör. Tedarikçiyle görüşüldü, yarın dönüş yapacak)' : 'Ne yapılacak?'}"></textarea>
@@ -1299,7 +1304,7 @@ async function viewDetail(main, no) {
           <div class="row"><span class="sp"></span><button class="btn sm" type="submit">${ico('plus')}<span id="nbtn">Aksiyon Ekle</span></button></div>`}
         </div>
       </form>` : ''}
-      <div class="tabs" id="htabs"><a class="on" data-k="all">Tümü</a><a data-k="note">Notlar</a><a data-k="chg">Değişiklikler</a>${wDocs?.length ? '<a data-k="doc">Dokümanlar</a>' : ''}</div>
+      <div class="tabs" id="htabs"><a class="on" data-k="all">Tümü</a><a data-k="note">Notlar</a>${wDocs?.some((d) => d.category === 'eposta') ? `<a data-k="mail">Yazışmalar <span class="cnt">${wDocs.filter((d) => d.category === 'eposta').length}</span></a>` : ''}<a data-k="chg">Değişiklikler</a>${wDocs?.some((d) => d.category !== 'eposta') ? '<a data-k="doc">Dokümanlar</a>' : ''}</div>
       <div class="tl" id="tl"></div>
     </div>
     </div>
@@ -1360,6 +1365,8 @@ async function viewDetail(main, no) {
   };
   drawTl('all');
   $$('#htabs a').forEach((a) => (a.onclick = () => { $$('#htabs a').forEach((x) => x.classList.toggle('on', x === a)); tlN = 15; drawTl(a.dataset.k); }));
+  $('#mlAdd') && ($('#mlAdd').onclick = () => mailAdd(w, () => { SEC.open.add('hist'); viewDetail(main, no); }));
+  sugBanner($('#sugbn'), w).catch(() => {});
 
   const lines = cr ? bindCr($('#df'), crLines, dis) : null;
   bindParentInfo($('#df'), w);
@@ -1475,6 +1482,7 @@ function fmtVal(k, v) {
 function buildHistory(w, notes, audit, docs = []) {
   const ev = [];
   docs.forEach((d) => {
+    if (d.category === 'eposta') { ev.push({ at: d.doc_date, who: 'Yazışma', kind: 'mail', label: d.source === 'asistan' ? 'SSGY Asistan ekledi' : 'ekleyen ' + pname(d.created_by), icon: 'mail', cls: 'd-mail', html: mailBox(d) }); return; }
     const mail = d.category === 'eposta';
     const to = mail && d.mail_to ? d.mail_to.split(/[;,]/).filter((x) => x.trim()) : [];
     ev.push({ at: d.doc_date, who: mail && d.mail_from ? mailName(d.mail_from) : pname(d.created_by), kind: 'doc', label: (DCAT[d.category] || 'Doküman') + (mail && to.length ? ' → ' + mailName(to[0]) + (to.length > 1 ? ' +' + (to.length - 1) : '') : '') + (mail ? ' · ekleyen ' + pname(d.created_by) : ''),
@@ -4160,6 +4168,357 @@ function guessCat(name, mail) {
   return 'diger';
 }
 const safeKey = (name) => { const tr = { ç: 'c', ğ: 'g', ı: 'i', ö: 'o', ş: 's', ü: 'u', Ç: 'C', Ğ: 'G', İ: 'I', Ö: 'O', Ş: 'S', Ü: 'U' }; const s = String(name).replace(/[çğıöşüÇĞİÖŞÜ]/g, (c) => tr[c]).normalize('NFKD').replace(/[^\w.\-]+/g, '_').replace(/_+/g, '_').replace(/^[._]+/, ''); return (s || 'dosya').slice(-120); };
+
+// ---------------------------------------------------------------- YAZIŞMALAR
+// Yazışma = Doküman Arşivi'ndeki "eposta" kaydı. Yanıt zinciri (alıntılanmış eski mesajlar) ayrı yazışmalara bölünür,
+// her biri kendi tarihiyle saklanır; aynı mesaj ikinci kez eklenmez (message_key).
+const MKIND = { bilgi: 'Bilgi', talep: 'Talep', karar: 'Karar', onay: 'Onay', teslim: 'Teslim', gecikme: 'Gecikme', sorun: 'Sorun' };
+const mkTags = (L) => (L || []).map((k) => `<span class="mk k-${k}">${MKIND[k] || k}</span>`).join('');
+const MAIL_COL = (d) => { const k = d.mail_kinds || []; return k.includes('gecikme') || k.includes('sorun') ? 'r' : k.includes('karar') || k.includes('onay') ? 'g' : k.includes('teslim') ? 'n' : 'p'; };
+const TR_MON = { oca: 0, ocak: 0, şub: 1, sub: 1, şubat: 1, subat: 1, mar: 2, mart: 2, nis: 3, nisan: 3, may: 4, mayıs: 4, mayis: 4, haz: 5, haziran: 5, tem: 6, temmuz: 6, ağu: 7, agu: 7, ağustos: 7, agustos: 7, eyl: 8, eylül: 8, eylul: 8, eki: 9, ekim: 9, kas: 10, kasım: 10, kasim: 10, ara: 11, aralık: 11, aralik: 11 };
+function mailDate(s) {
+  s = String(s || '').replace(/\s+/g, ' ').trim(); if (!s) return null;
+  let m = s.toLocaleLowerCase('tr-TR').match(/(\d{1,2})\s+([a-zçğıöşü]+)\.?\s+(\d{4})(?:\s+[a-zçğıöşü]+)?,?\s+(\d{1,2})[:.](\d{2})/);
+  if (m && TR_MON[m[2]] != null) return new Date(+m[3], TR_MON[m[2]], +m[1], +m[4], +m[5]);
+  m = s.match(/(\d{1,2})[./](\d{1,2})[./](\d{4})\s+(\d{1,2})[:.](\d{2})/);
+  if (m) return new Date(+m[3], +m[2] - 1, +m[1], +m[4], +m[5]);
+  const t = Date.parse(s.replace(/^[A-Za-z]+,\s*/, '').replace(/ at /i, ' '));
+  return isNaN(t) ? null : new Date(t);
+}
+// Outlook (TR/EN) ve Gmail biçimindeki alıntı başlıklarından zinciri böler; en üstteki mesaj e-postanın kendi başlıklarını alır
+const HDR_K = { from: /^(from|kimden|gönderen|gonderen)$/i, date: /^(sent|date|gönderildi|gonderildi|tarih|gönderilme tarihi)$/i, to: /^(to|kime|alıcı|alici)$/i, cc: /^(cc|bilgi)$/i, subject: /^(subject|konu)$/i };
+function mailSplit(mail) {
+  const lines = String(mail.body || '').replace(/\r/g, '').split('\n').map((l) => l.replace(/^(\s*>)+\s?/, ''));
+  const starts = [];
+  for (let i = 0; i < lines.length; i++) {
+    const L = lines[i].trim();
+    if (/^-{2,}\s*(original message|özgün ileti|orijinal ileti|forwarded message|iletilen ileti)/i.test(L)) { starts.push({ i, skip: 1 }); continue; }
+    const k = L.match(/^\*?([A-Za-zÇĞİÖŞÜçğıöşü ]{2,22})\*?\s*:\s*(.*)$/);
+    if (k && HDR_K.from.test(k[1].trim()) && lines.slice(i + 1, i + 7).some((x) => { const y = x.trim().match(/^\*?([A-Za-zÇĞİÖŞÜçğıöşü ]{2,22})\*?\s*:/); return y && HDR_K.date.test(y[1].trim()); })) { if (!starts.length || starts[starts.length - 1].i < i - 1) starts.push({ i }); continue; }
+    const g = L.match(/^(on .+ wrote|.+ tarihinde .+ (şunu yazdı|yazdı))\s*:?\s*$/i);
+    if (g) starts.push({ i, gmail: L });
+  }
+  const top = { from: mail.from || '', to: mail.to || '', cc: mail.cc || '', subject: mail.subject || '', date: mail.date || null, body: lines.slice(0, starts.length ? starts[0].i : lines.length).join('\n').trim(), top: true };
+  const out = [top];
+  starts.forEach((st, n) => {
+    const end = n + 1 < starts.length ? starts[n + 1].i : lines.length;
+    let j = st.i + (st.skip || 0), h = { from: '', to: '', cc: '', subject: top.subject.replace(/^((re|fw|fwd|ynt|ilt|yanıt|ilet)\s*:\s*)+/i, ''), date: null };
+    if (st.gmail) {
+      const m = st.gmail.match(/^on (.+?),? (.+?) wrote/i) || st.gmail.match(/^(.+?) tarihinde (.+?) (şunu )?yazdı/i);
+      if (m) { h.date = mailDate(m[1]); h.from = m[2].trim(); }
+      j = st.i + 1;
+    } else {
+      for (let c = 0; j < end && c < 12; j++, c++) {
+        const x = lines[j].trim(); if (!x) { if (h.from && c > 1) { j++; break; } continue; }
+        const y = x.match(/^\*?([A-Za-zÇĞİÖŞÜçğıöşü ]{2,22})\*?\s*:\s*(.*)$/); if (!y) break;
+        const key = Object.keys(HDR_K).find((kk) => HDR_K[kk].test(y[1].trim()));
+        if (!key) break;
+        h[key] = key === 'date' ? mailDate(y[2]) : y[2].trim();
+      }
+    }
+    const body = lines.slice(j, end).join('\n').trim();
+    if (body || h.from) out.push({ ...h, date: h.date ? h.date.toISOString() : null, body });
+  });
+  return out.filter((m) => m.body || m.top);
+}
+const mailAddr = (s) => (String(s || '').match(/[\w.+-]+@[\w-]+\.[\w.-]+/) || [String(s || '').trim()])[0].toLocaleLowerCase('tr-TR');
+function mailKey(m) {
+  const t = String(m.body || '').replace(/\s+/g, '').slice(0, 400), d = m.date ? new Date(m.date).toISOString().slice(0, 16) : '';
+  let h = 2166136261; const s = d + '|' + mailAddr(m.from) + '|' + t;
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return 'm' + (h >>> 0).toString(36) + s.length.toString(36);
+}
+const firstSentence = (b) => { const s = String(b || '').replace(/\s+/g, ' ').trim(); const m = s.match(/^(.{20,240}?[.!?])(\s|$)/); return (m ? m[1] : s.slice(0, 240)) || ''; };
+// basit tür tahmini (yapay zekâ olmadan): kullanıcı pencerede değiştirebilir
+function guessKinds(m) {
+  const t = (m.subject + ' ' + m.body).toLocaleLowerCase('tr-TR'), k = [];
+  if (/gecik|ertelen|kaydı|kayacak|yetişmeyecek|delay|postpone/.test(t)) k.push('gecikme');
+  if (/onaylan|onay ver|uygundur|approved|olur verildi/.test(t)) k.push('onay');
+  if (/karar|kararlaştır|mutabık|decided|agreed/.test(t)) k.push('karar');
+  if (/tamamlandı|teslim edildi|kuruldu|bitti|completed|delivered|devreye alındı/.test(t)) k.push('teslim');
+  if (/sorun|hata|arıza|problem|issue|çalışmıyor|şikayet/.test(t)) k.push('sorun');
+  if (!k.length && /rica|talep|iletebilir|gönderebilir|request|could you|lütfen/.test(t)) k.push('talep');
+  return k.length ? k.slice(0, 2) : ['bilgi'];
+}
+
+async function mailAdd(w, after) {
+  const { f, close } = modal(`${mHead('mail', 'Yazışma Ekle')}
+    <p class="muted" style="margin:-4px 0 12px">${rc(w)} · ${esc(w.title)}</p>
+    <div class="mlsrc">
+      <div class="dzone" id="mlDz">${ico('upload')} Outlook e-postalarını (.msg, .eml) buraya sürükleyin ya da <a id="mlPick">dosya seçin</a><small>Birden fazla e-posta seçebilirsiniz. Yanıt zincirleri ayrı yazışmalara bölünür, aynı mesaj iki kez eklenmez.</small></div>
+      <details class="mlpaste"><summary>${ico('edit')} E-posta metnini yapıştır</summary>
+        <textarea id="mlTxt" rows="6" placeholder="Outlook'ta e-postayı açın, Ctrl+A ve Ctrl+C ile kopyalayıp buraya yapıştırın (Kimden/Gönderildi/Kime/Konu satırlarıyla birlikte)."></textarea>
+        <button type="button" class="btn o sm" id="mlParse">${ico('list')}Ayrıştır</button></details>
+    </div>
+    <div id="mlList"></div>
+    <div class="form-actions"><span class="muted" style="font-size:12px" id="mlInfo"></span><span class="sp"></span><button type="button" class="btn ghost" data-close>Vazgeç</button><button class="btn" id="mlSave" disabled>${ico('plus')}Yazışmaları Ekle</button></div>`, 860);
+  const existing = new Set(); let rows = [];
+  const exP = sb.from('documents').select('message_key').eq('work_item_id', w.id).not('message_key', 'is', null).then(({ data }) => (data || []).forEach((x) => existing.add(x.message_key)));
+  const draw = () => {
+    rows.sort((a, b) => String(a.date || '9').localeCompare(String(b.date || '9')));
+    const n = rows.filter((r) => r.on).length, dup = rows.filter((r) => r.dup).length;
+    $('#mlInfo', f).textContent = rows.length ? `${rows.length} mesaj bulundu${dup ? ` · ${dup} tanesi zaten kayıtlı` : ''} · ${n} eklenecek` : '';
+    $('#mlSave', f).disabled = !n; $('#mlSave', f).innerHTML = `${ico('plus')}${n ? n + ' Yazışmayı Ekle' : 'Yazışmaları Ekle'}`;
+    $('#mlList', f).innerHTML = rows.length ? `<div class="mllist">${rows.map((r, i) => `<div class="mlr ${r.on ? '' : 'off'}" data-i="${i}">
+      <label class="mlc"><input type="checkbox" data-k="on" ${r.on ? 'checked' : ''} ${r.dup ? 'disabled' : ''}></label>
+      <div class="mlb"><div class="mlh"><input type="datetime-local" data-k="date" value="${r.date ? toLocalDT(r.date) : ''}" ${r.date ? '' : 'class="need"'}><b>${esc(mailName(r.from) || 'Gönderen bilinmiyor')}</b>${r.to ? `<small>→ ${esc(mailName(r.to.split(/[;,]/)[0]))}${r.to.split(/[;,]/).filter((x) => x.trim()).length > 1 ? ' +' + (r.to.split(/[;,]/).filter((x) => x.trim()).length - 1) : ''}</small>` : ''}
+        ${r.dup ? '<span class="tag t-tamamlandi">Zaten kayıtlı</span>' : r.split ? '<span class="tag vtag">Zincirden ayrıldı</span>' : ''}${r.file ? `<small class="muted">${ico('clip')}${esc(r.file.name)}</small>` : ''}</div>
+        <input class="mls" data-k="subject" value="${esc(r.subject)}" placeholder="Konu" maxlength="300">
+        <div class="mlk">${Object.keys(MKIND).map((k) => `<a data-kk="${k}" class="mk k-${k} ${r.kinds.includes(k) ? 'on' : ''}">${MKIND[k]}</a>`).join('')}</div>
+        <input class="mlsum" data-k="summary" value="${esc(r.summary)}" placeholder="Kısa özet (isteğe bağlı)" maxlength="600">
+        <details><summary>E-posta metni (${r.body.length.toLocaleString('tr-TR')} karakter)</summary><pre>${esc(r.body.slice(0, 4000))}${r.body.length > 4000 ? '\n…' : ''}</pre></details></div></div>`).join('')}</div>` : '';
+    $$('.mlr', f).forEach((el) => {
+      const r = rows[+el.dataset.i];
+      $$('[data-k]', el).forEach((inp) => (inp.oninput = inp.onchange = () => { const k = inp.dataset.k; if (k === 'on') { r.on = inp.checked; draw(); return; } r[k] = k === 'date' ? (inp.value ? fromLocalDT(inp.value) : null) : inp.value; if (k === 'date') inp.classList.toggle('need', !inp.value); }));
+      $$('[data-kk]', el).forEach((a) => (a.onclick = () => { const k = a.dataset.kk; r.kinds = r.kinds.includes(k) ? r.kinds.filter((x) => x !== k) : [...r.kinds, k]; a.classList.toggle('on'); }));
+    });
+  };
+  const addMail = (mail, file) => {
+    mailSplit(mail).forEach((m, i) => {
+      const key = mailKey(m);
+      if (rows.some((r) => r.key === key)) return;
+      rows.push({ ...m, key, file: i === 0 ? file : null, split: i > 0, dup: existing.has(key), on: !existing.has(key), kinds: guessKinds(m), summary: '', subject: (m.subject || '').slice(0, 300) });
+    });
+  };
+  const take = async (files) => {
+    await exP;
+    for (const file of [...files]) {
+      if (!/\.(msg|eml)$/i.test(file.name)) { toast(`${file.name}: yalnızca .msg ve .eml e-postaları eklenebilir.`, true); continue; }
+      try { addMail(await parseMail(file), file.size <= DOC_MAX ? file : null); } catch (e) { toast(`${file.name}: okunamadı (${e.message})`, true); }
+    }
+    draw();
+  };
+  $('#mlPick', f).onclick = () => pickFiles(take);
+  const dz = $('#mlDz', f);
+  dz.ondragover = (e) => { e.preventDefault(); dz.classList.add('on'); }; dz.ondragleave = () => dz.classList.remove('on');
+  dz.ondrop = (e) => { e.preventDefault(); dz.classList.remove('on'); take(e.dataTransfer.files); };
+  $('#mlParse', f).onclick = async () => {
+    const t = $('#mlTxt', f).value.trim(); if (!t) return;
+    await exP;
+    mailSplit({ body: t, subject: '' }).filter((m) => m.body).forEach((m) => { const key = mailKey(m); if (!rows.some((r) => r.key === key)) rows.push({ ...m, key, file: null, split: false, dup: existing.has(key), on: !existing.has(key), kinds: guessKinds(m), summary: '', subject: (m.subject || '').slice(0, 300) }); });
+    $('#mlTxt', f).value = ''; draw();
+  };
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const todo = rows.filter((r) => r.on && !r.dup);
+    if (todo.some((r) => !r.date)) return toast('Tarihi okunamayan yazışmalar var: lütfen kırmızı çerçeveli tarihleri girin.', true);
+    const b = $('#mlSave', f); b.disabled = true; let ok = 0; const fails = [];
+    for (const r of todo) {
+      b.textContent = `Ekleniyor… ${ok + 1}/${todo.length}`;
+      let path = null;
+      if (r.file) {
+        path = `${w.id}/${crypto.randomUUID()}/${safeKey(r.file.name)}`;
+        const up = await sb.storage.from('belgeler').upload(path, r.file, { contentType: r.file.type || (/\.msg$/i.test(r.file.name) ? 'application/vnd.ms-outlook' : 'message/rfc822'), upsert: false });
+        if (up.error) path = null;
+      }
+      const ins = await sb.from('documents').insert({ work_item_id: w.id, created_by: S.me.id, category: 'eposta', source: 'kullanici', title: (r.subject || firstSentence(r.body) || '(konusuz e-posta)').slice(0, 300), doc_date: r.date,
+        mail_from: r.from || null, mail_to: r.to || null, mail_cc: r.cc || null, body: r.body ? r.body.slice(0, 200000) : (r.subject || '—'), summary: r.summary.trim() || null, mail_kinds: r.kinds, message_key: r.key,
+        file_path: path, file_name: path ? r.file.name.slice(0, 250) : null, file_size: path ? r.file.size : null, mime_type: path ? r.file.type || null : null });
+      if (ins.error) { if (path) await sb.storage.from('belgeler').remove([path]); if (ins.error.code === '23505') { r.dup = true; continue; } fails.push(trErr(ins.error)); continue; }
+      ok++;
+    }
+    if (fails.length) toast('Eklenemeyen yazışmalar: ' + fails.slice(0, 3).join(' · '), true);
+    if (ok) { toast(ok === 1 ? 'Yazışma eklendi.' : `${ok} yazışma eklendi.`); close(); after && after(); } else { b.disabled = false; draw(); }
+  };
+}
+// tarihçedeki yazışma kutusu
+const mailBox = (d) => { const to = d.mail_to ? d.mail_to.split(/[;,]/).filter((x) => x.trim()) : [];
+  return `<div class="ml tdoc" data-doc="${d.id}"><div class="hd"><b>${esc(mailName(d.mail_from) || 'Gönderen bilinmiyor')}</b>${to.length ? `<span>→ ${esc(mailName(to[0]))}${to.length > 1 ? ', +' + (to.length - 1) + ' kişi' : ''}</span>` : ''}${mkTags(d.mail_kinds)}</div>
+  <p>${esc(d.summary || firstSentence(d.body) || d.title)}</p>
+  <div class="ft"><span>Konu: ${esc(d.title)}</span><span class="sp"></span>${d.file_path ? `<span>${ico('clip')}Orijinal e-posta</span>` : '<span>Metni görüntüle</span>'}</div></div>`; };
+
+// ---------------------------------------------------------------- BEKLEYEN ÖNERİLER (SSGY Asistan)
+// Asistan yazışmalardan değişiklik önerir; kullanıcı onaylamadan hiçbir kayıt değişmez. Uygulama suggestion_apply ile kullanıcının kendi yetkisiyle yapılır.
+const SUG_ICO = { wbs_ilerleme: ['list', 'd-solve'], aksiyon_kapat: ['check', 'd-solve'], aksiyon_yeni: ['task', 'd-note'], risk_yeni: ['warn', 'd-block'], bitis_tarihi: ['clock', 'd-new'], durum: ['dots', 'd-new'], eslestir: ['mail', 'd-mail'] };
+async function sugCount() {
+  if (isSirket()) return 0;
+  const { count } = await sb.from('ai_suggestions').select('id', { count: 'exact', head: true }).eq('status', 'bekliyor');
+  return count || 0;
+}
+function sugRefreshBadge() { S.sugN = undefined; renderSide(); }
+function sugChg(s) {
+  const p = s.payload || {};
+  if (s.kind === 'wbs_ilerleme') return `<span class="chg">${p.old_progress != null ? `<s>%${Math.round(p.old_progress)}</s> → ` : ''}<em>%${Math.round(p.progress)}</em>${p.actual_end && p.progress >= 100 ? ` · bitiş ${fD(p.actual_end)}` : ''}</span>`;
+  if (s.kind === 'bitis_tarihi') return `<span class="chg">${p.old_due ? `<s>${fD(p.old_due)}</s> → ` : ''}<input type="date" data-o="due_date" value="${esc(p.due_date || '')}"></span>`;
+  if (s.kind === 'durum') return `<span class="chg">${p.old_status ? `<s>${esc(STATUS[p.old_status] || p.old_status)}</s> → ` : ''}<em>${esc(STATUS[p.status] || (p.is_blocked ? 'Tıkalı' : p.status || ''))}</em></span>`;
+  if (s.kind === 'risk_yeni') return `<span class="chg">· Olasılık ${p.probability || 3} · Etki ${p.impact || 3}</span>`;
+  if (s.kind === 'aksiyon_kapat') return p.assignee_id ? `<span class="chg">· ${esc(pname(p.assignee_id))}</span>` : '';
+  return '';
+}
+function sugExtra(s) {
+  const p = s.payload || {};
+  if (s.kind === 'aksiyon_kapat') return `<div class="nt">Kapanış notu (zorunlu, düzenlenebilir)<input data-o="note" value="${esc(p.note || '')}" maxlength="500"></div>`;
+  if (s.kind === 'aksiyon_yeni') return `<div class="nt sgf"><label>Sorumlu<select data-o="assignee_id">${opts(activeProfiles(), p.assignee_id || S.me.id)}</select></label><label>Son tarih<input type="date" data-o="due_date" value="${esc(p.due_date || '')}"></label></div>`;
+  return '';
+}
+const sugEv = (s) => (s.evidence ? `<div class="ev">“${esc(s.evidence)}”${s.evidence_src ? `<small>${esc(s.evidence_src)}${s.document_id ? ` · <a data-sdoc="${s.document_id}">e-postayı aç</a>` : ''}</small>` : ''}</div>` : '');
+
+async function viewSuggestions(main, q) {
+  const onlyW = q?.get('w') || '';
+  const since = new Date(Date.now() - 86400000).toISOString(), mon = new Date(); mon.setDate(1); mon.setHours(0, 0, 0, 0);
+  const [{ data: L, error }, { count: done }, { count: proc }] = await Promise.all([
+    sb.from('ai_suggestions').select('*').eq('status', 'bekliyor').order('created_at'),
+    sb.from('ai_suggestions').select('id', { count: 'exact', head: true }).eq('status', 'uygulandi').gte('decided_at', mon.toISOString()),
+    sb.from('documents').select('id', { count: 'exact', head: true }).eq('source', 'asistan').gte('created_at', since),
+    loadItems(), loadAllItems().catch(() => {}),
+  ]);
+  if (error) throw error;
+  const all = (L || []).filter((s) => !onlyW || s.work_item_id === onlyW);
+  const un = all.filter((s) => s.kind === 'eslestir' && !s.work_item_id), sug = all.filter((s) => !(s.kind === 'eslestir' && !s.work_item_id));
+  const groups = [...new Set(sug.map((s) => s.work_item_id))].map((id) => ({ w: itemById(id) || (S.allItems || []).find((x) => x.id === id), list: sug.filter((s) => s.work_item_id === id) }));
+  const ow = onlyW && (itemById(onlyW) || (S.allItems || []).find((x) => x.id === onlyW));
+  main.innerHTML = `<div class="ph"><div><h1>Bekleyen Öneriler</h1><p class="sub">SSGY Asistan’ın yazışmalardan çıkardığı değişiklikler. Siz onaylamadan hiçbir kayıt değişmez.</p></div></div>
+    ${ow ? `<div class="sugb">${ico('filter')}<span>Yalnızca <b>${esc(rc(ow))} ${esc(ow.title)}</b> kaydının önerileri gösteriliyor.</span><span class="sp"></span><a class="btn o sm" href="#/oneriler">Tümünü göster</a></div>` : ''}
+    <div class="sumc"><div><b>${proc || 0}</b><span>yazışma işlendi (son 24 saat)</span></div><div><b>${sug.length}</b><span>öneri onay bekliyor</span></div><div><b>${un.length}</b><span>eşleştirilemeyen yazışma</span></div><div><b>${done || 0}</b><span>bu ay uygulanan öneri</span></div></div>
+    ${!all.length ? `<div class="card empty">${ico('check')} Bekleyen öneri yok.<br><small class="muted">SSGY Asistan yazışmaları işledikçe öneriler burada görünür. Yazışmaları kayıtlara elle de ekleyebilirsiniz: kayıt detayı → Tarihçe ve Notlar → Yazışma Ekle.</small></div>` : ''}
+    ${groups.map((g, gi) => `<div class="sg" data-g="${gi}">
+      <div class="sg-h">${g.w ? `<a class="code" href="#/kayit/${g.w.item_no}">${esc(rc(g.w))}</a><b>${esc(g.w.title)}</b>` : '<b>Kayıt</b>'}<span class="muted" style="font-size:12px">· ${g.list.length} öneri</span><span class="sp"></span><label class="sga"><input type="checkbox" data-all> Tümünü seç</label></div>
+      ${g.list.map((s) => `<div class="sr" data-s="${s.id}"><input type="checkbox" data-c ${s.confidence === 'kesin' ? 'checked' : ''}><span class="ic ${SUG_ICO[s.kind][1]}">${ico(SUG_ICO[s.kind][0])}</span><div class="m">
+        <div class="t">${esc(s.title)} ${sugChg(s)}<span class="conf ${s.confidence === 'kesin' ? 'h' : 'm'}">${s.confidence === 'kesin' ? 'Kesin eşleşme' : 'Kontrol edin'}</span></div>
+        ${sugEv(s)}${sugExtra(s)}</div></div>`).join('')}
+      <div class="sg-f"><span class="muted sgn" style="font-size:12px"></span><span class="sp"></span><button type="button" class="btn o sm" data-rej>${ico('x')}Seçilenleri Reddet</button><button type="button" class="btn g sm" data-ok>${ico('check')}Seçilenleri Uygula</button></div>
+    </div>`).join('')}
+    ${un.length ? `<div class="sg"><div class="sg-h">${ico('mail')}<b>Eşleştirilemeyen yazışmalar</b><span class="muted" style="font-size:12px">· Asistan hangi kayda ait olduğundan emin olamadı</span></div>
+      ${un.map((s) => { const p = s.payload || {}; const cand = p.candidate_id && (itemById(p.candidate_id) || (S.allItems || []).find((x) => x.id === p.candidate_id));
+        return `<div class="um" data-s="${s.id}">${ico('mail')}<div style="flex:1;min-width:0"><b>${esc(p.subject || s.title)}</b><div class="muted" style="font-size:12px">${esc(mailName(p.from) || '')}${p.date ? ' · ' + fDT(p.date) : ''}</div>${p.summary ? `<div style="font-size:12.5px;margin-top:3px">${esc(p.summary)}</div>` : ''}</div>
+        <select data-w><option value="">Kayıt seçin…</option>${(S.items || []).filter((w) => OPEN(w)).sort((a, b) => a.item_no - b.item_no).map((w) => `<option value="${w.id}" ${cand && cand.id === w.id ? 'selected' : ''}>${esc(rc(w))} ${esc(w.title.length > 50 ? w.title.slice(0, 50) + '…' : w.title)}</option>`).join('')}</select>
+        <button type="button" class="btn o sm" data-bind>Bağla</button><button type="button" class="btn ghost sm" data-ign>Yok say</button></div>`; }).join('')}</div>` : ''}`;
+  const reload = () => { sugRefreshBadge(); viewSuggestions(main, q); };
+  $$('[data-sdoc]', main).forEach((a) => (a.onclick = async () => { const { data: d } = await sb.from('documents').select('*').eq('id', a.dataset.sdoc).maybeSingle(); d ? docView(d) : toast('E-posta bulunamadı.', true); }));
+  const over = (el) => { const o = {}; $$('[data-o]', el).forEach((i) => { o[i.dataset.o] = i.value; }); return o; };
+  $$('.sg[data-g]', main).forEach((box) => {
+    const cnt = () => { const n = $$('[data-c]:checked', box).length; $('.sgn', box).textContent = n ? `${n} öneri seçili` : 'Öneri seçin'; $('[data-ok]', box).disabled = $('[data-rej]', box).disabled = !n; $('[data-all]', box).checked = n === $$('[data-c]', box).length; };
+    $$('[data-c]', box).forEach((c) => (c.onchange = cnt)); cnt();
+    $('[data-all]', box).onchange = (e) => { $$('[data-c]', box).forEach((c) => (c.checked = e.target.checked)); cnt(); };
+    $('[data-ok]', box).onclick = async (e) => {
+      const sel = $$('[data-c]:checked', box).map((c) => c.closest('.sr')); e.target.disabled = true; let ok = 0; const fails = [];
+      for (const r of sel) { const { error } = await sb.rpc('suggestion_apply', { p_id: r.dataset.s, p_over: over(r) }); if (error) fails.push(trErr(error)); else ok++; }
+      if (fails.length) toast(`${fails.length} öneri uygulanamadı: ${fails[0]}`, true);
+      if (ok) toast(ok === 1 ? 'Öneri uygulandı.' : `${ok} öneri uygulandı.`);
+      reload();
+    };
+    $('[data-rej]', box).onclick = async () => {
+      const ids = $$('[data-c]:checked', box).map((c) => c.closest('.sr').dataset.s);
+      if (!confirm(`${ids.length} öneri reddedilsin mi? Kayıtlarda değişiklik yapılmaz.`)) return;
+      const { error } = await sb.from('ai_suggestions').update({ status: 'reddedildi', decided_by: S.me.id, decided_at: new Date().toISOString() }).in('id', ids);
+      if (error) return toast(trErr(error), true);
+      toast('Öneriler reddedildi.'); reload();
+    };
+  });
+  $$('.um', main).forEach((el) => {
+    $('[data-bind]', el).onclick = async () => {
+      const wid = $('[data-w]', el).value; if (!wid) return toast('Önce yazışmanın ait olduğu kaydı seçin.', true);
+      const { error } = await sb.rpc('suggestion_apply', { p_id: el.dataset.s, p_over: { work_item_id: wid } });
+      if (error) return toast(trErr(error), true);
+      toast('Yazışma kayda eklendi.'); reload();
+    };
+    $('[data-ign]', el).onclick = async () => {
+      const { error } = await sb.from('ai_suggestions').update({ status: 'reddedildi', decided_by: S.me.id, decided_at: new Date().toISOString() }).eq('id', el.dataset.s);
+      if (error) return toast(trErr(error), true); reload();
+    };
+  });
+}
+// kayıt detayındaki öneri şeridi
+async function sugBanner(box, w) {
+  if (!box || isSirket()) return;
+  const { data } = await sb.from('ai_suggestions').select('kind').eq('status', 'bekliyor').eq('work_item_id', w.id);
+  if (!data?.length || !box.isConnected) return;
+  const K = { wbs_ilerleme: 'WBS ilerlemesi', aksiyon_kapat: 'aksiyon kapatma', aksiyon_yeni: 'yeni aksiyon', risk_yeni: 'yeni risk', bitis_tarihi: 'bitiş tarihi', durum: 'durum', eslestir: 'yazışma' };
+  box.innerHTML = `<div class="sugb">${ico('chat')}<span>SSGY Asistan bu kayıt için <b>${data.length} öneri</b> hazırladı: ${[...new Set(data.map((s) => K[s.kind]))].join(', ')}.</span><span class="sp"></span><a class="btn sm sugbtn" href="#/oneriler?w=${w.id}">İncele</a></div>`;
+}
+
+// ---------------------------------------------------------------- TARİHÇE RAPORU
+// Kaydın hayat hikâyesi: durum dönemleri, yazışmalar, aksiyonlar, WBS kilometre taşları tek zaman çizelgesinde + aylık liste
+const HR_CAT = { mail: ['Yazışmalar', '#6D3FE0'], karar: ['Karar / Onay', 'var(--green)'], risk: ['Gecikme / Risk', 'var(--red)'], aksiyon: ['Aksiyonlar', 'var(--navy)'], wbs: ['WBS kilometre taşları', 'var(--amber)'], durum: ['Durum ve tarih değişiklikleri', 'var(--ink3)'], not: ['Notlar', 'var(--mute2)'] };
+const ST_COL = { planlama: 'var(--mute2)', yapilacak: '#64748B', devam: 'var(--navy)', test: '#0F766E', bekliyor: 'var(--amber)', tamamlandi: 'var(--green)', iptal: 'var(--red)' };
+async function viewHistReport(main, no) {
+  const { data: w, error } = await rawFrom('work_items').select('*').eq('item_no', no).maybeSingle();
+  if (error) throw error;
+  if (!w) { main.innerHTML = '<div class="card empty">Kayıt bulunamadı.</div>'; return; }
+  const [auR, docs, acR, riR, wbR, ntR] = await Promise.all([
+    sb.from('audit_logs').select('action,old_data,new_data,changed_at,changed_by').eq('table_name', 'work_items').eq('record_id', w.id).order('changed_at').limit(1000),
+    loadDocs((q) => q.eq('work_item_id', w.id)).catch(() => []),
+    sb.from('actions').select('id,title,status,created_at,completed_at,due_date,assignee_id,close_note').eq('work_item_id', w.id),
+    sb.from('risks').select('id,ref_code,title,score,status,created_at,closed_at').eq('work_item_id', w.id),
+    rawFrom('wbs_items').select('id,parent_id,sort,title,start_date,end_date,progress,is_milestone,actual_end,created_at').eq('work_item_id', w.id),
+    sb.from('work_notes').select('body,note_type,created_at,author_id').eq('work_item_id', w.id),
+    loadItems().catch(() => {}),
+  ]);
+  const au = auR.data || [], acts = acR.data || [], risks = riR.data || [], wbs = wbR.data || [], notes = ntR.data || [];
+  const mails = (docs || []).filter((d) => d.category === 'eposta');
+  // durum dönemleri
+  let st0 = au.find((a) => a.action === 'INSERT')?.new_data?.status || au.find((a) => a.action === 'UPDATE' && a.old_data?.status !== a.new_data?.status)?.old_data?.status || w.status;
+  const stCh = au.filter((a) => a.action === 'UPDATE' && a.old_data && a.new_data && a.old_data.status !== a.new_data.status);
+  const dueCh = au.filter((a) => a.action === 'UPDATE' && a.old_data && a.new_data && (a.old_data.due_date || '') !== (a.new_data.due_date || ''));
+  const t0 = new Date(Math.min(...[w.created_at, w.start_date, ...mails.map((d) => d.doc_date), ...acts.map((a) => a.created_at), ...wbs.map((r) => r.start_date)].filter(Boolean).map((x) => dt(x).getTime())));
+  const tEnd = new Date(Math.max(...[new Date().toISOString(), w.due_date, w.est_due_date, w.completed_at, ...wbs.map((r) => r.end_date), ...acts.map((a) => a.due_date)].filter(Boolean).map((x) => dt(x).getTime())));
+  const A = new Date(t0.getFullYear(), t0.getMonth(), 1), B = new Date(tEnd.getFullYear(), tEnd.getMonth() + 1, 1), span = B - A;
+  const X = (d) => Math.max(0, Math.min(100, ((dt(d) - A) / span) * 100));
+  const months = []; for (let d = new Date(A); d < B; d.setMonth(d.getMonth() + 1)) months.push(new Date(d));
+  const segs = []; let cur = { s: st0, a: w.created_at };
+  stCh.forEach((c) => { segs.push({ ...cur, b: c.changed_at }); cur = { s: c.new_data.status, a: c.changed_at }; });
+  segs.push({ ...cur, b: OPEN(w) ? new Date().toISOString() : w.completed_at || new Date().toISOString() });
+  // aksiyon izleri (çakışmayan satırlar)
+  const tracks = [], aBars = acts.slice().sort((a, b) => (a.created_at < b.created_at ? -1 : 1)).map((a) => {
+    const late = a.status === 'acik' && a.due_date && a.due_date < isoToday(), s = X(a.created_at), e = Math.max(s + 1.2, X(a.status === 'acik' ? (a.due_date && a.due_date > isoToday() ? a.due_date : new Date()) : a.completed_at || a.created_at));
+    let t = tracks.findIndex((end) => end + 0.6 < s); if (t < 0) { tracks.push(0); t = tracks.length - 1; } tracks[t] = Math.max(e, s + 9);
+    return { a, s, e, t, cls: a.status === 'tamamlandi' ? 'ok' : a.status === 'iptal' ? 'cx' : late ? 'late' : 'op' };
+  });
+  const ms = wbs.filter((r) => r.is_milestone).length ? wbs.filter((r) => r.is_milestone) : wbs.filter((r) => !r.parent_id);
+  const mailCat = (d) => { const k = d.mail_kinds || []; return k.includes('gecikme') || k.includes('sorun') ? 'risk' : k.includes('karar') || k.includes('onay') ? 'karar' : 'mail'; };
+  // olaylar
+  const ev = [];
+  mails.forEach((d) => ev.push({ at: d.doc_date, cat: mailCat(d), ico: 'mail', cls: 'd-mail', doc: d.id, t: `<b>${esc(d.summary || d.title)}</b>`, s: `Yazışma · ${esc(mailName(d.mail_from) || '')}${(d.mail_kinds || []).length ? ' · ' + d.mail_kinds.map((k) => MKIND[k]).join(', ') : ''}` }));
+  (docs || []).filter((d) => d.category === 'onay').forEach((d) => ev.push({ at: d.doc_date, cat: 'karar', ico: 'check', cls: 'd-solve', doc: d.id, t: `<b>${esc(d.title)}</b>`, s: `Onay dokümanı${d.approval_status ? ' · ' + DAPPR[d.approval_status] : ''}` }));
+  stCh.forEach((c) => ev.push({ at: c.changed_at, cat: 'durum', ico: 'dots', cls: 'd-chg', t: `Durum: ${esc(STATUS[c.old_data.status] || c.old_data.status)} → <b>${esc(STATUS[c.new_data.status] || c.new_data.status)}</b>`, s: esc(c.changed_by ? pname(c.changed_by) : 'Sistem') }));
+  dueCh.forEach((c) => ev.push({ at: c.changed_at, cat: 'durum', ico: 'clock', cls: 'd-new', t: `Bitiş tarihi: ${fD(c.old_data.due_date)} → <b>${fD(c.new_data.due_date)}</b>`, s: esc(c.changed_by ? pname(c.changed_by) : 'Sistem') }));
+  acts.forEach((a) => { ev.push({ at: a.created_at, cat: 'aksiyon', ico: 'task', cls: 'd-note', t: `Aksiyon açıldı: <b>${esc(a.title)}</b>`, s: `${esc(pname(a.assignee_id))}${a.due_date ? ' · son tarih ' + fD(a.due_date) : ''}` });
+    if (a.status === 'tamamlandi' && a.completed_at) ev.push({ at: a.completed_at, cat: 'aksiyon', ico: 'check', cls: 'd-solve', t: `Aksiyon kapandı: <b>${esc(a.title)}</b>`, s: esc(a.close_note ? (a.close_note.length > 140 ? a.close_note.slice(0, 140) + '…' : a.close_note) : pname(a.assignee_id)) }); });
+  risks.forEach((r) => ev.push({ at: r.created_at, cat: 'risk', ico: 'shield', cls: 'd-block', t: `Risk eklendi: <b>${esc(r.title)}</b>`, s: `${esc(r.ref_code || '')} · skor ${r.score} (${rLvl(r.score)[0]})` }));
+  wbs.filter((r) => r.actual_end && Number(r.progress) >= 100).forEach((r) => ev.push({ at: r.actual_end + 'T12:00:00', cat: 'wbs', ico: 'list', cls: 'd-solve', t: `WBS tamamlandı: <b>${esc(r.title)}</b>`, s: `plan bitiş ${fD(r.end_date)}` }));
+  notes.forEach((n) => ev.push({ at: n.created_at, cat: n.note_type === 'tikanma' ? 'risk' : 'not', ico: 'chat', cls: n.note_type === 'tikanma' ? 'd-block' : 'd-note', t: esc(n.body.length > 220 ? n.body.slice(0, 220) + '…' : n.body), s: `Not · ${esc(NOTE_T[n.note_type] || '')} · ${esc(pname(n.author_id))}` }));
+  ev.push({ at: w.created_at, cat: 'durum', ico: 'plus', cls: 'd-new', t: '<b>Kayıt açıldı</b>', s: esc(w.created_by ? pname(w.created_by) : '') });
+  ev.sort((a, b) => (a.at < b.at ? 1 : -1));
+  // göstergeler
+  const startD = w.start_date || w.created_at, endD = w.completed_at || new Date().toISOString();
+  const est = w.est_due_date || (wbs.length ? wbs.map((r) => r.end_date).sort().pop() : null);
+  const dev = !w.due_date ? null : !OPEN(w) && w.completed_at ? dDiff(w.due_date, w.completed_at.slice(0, 10)) : est ? dDiff(w.due_date, est) : w.due_date < isoToday() ? dDiff(w.due_date, isoToday()) : 0;
+  const nKarar = mails.filter((d) => mailCat(d) === 'karar').length + (docs || []).filter((d) => d.category === 'onay').length;
+  const openA = acts.filter((a) => a.status === 'acik'), openR = risks.filter((r) => ['acik', 'izleniyor'].includes(r.status));
+  const sum = `Kayıt ${fD(w.created_at)} tarihinde açıldı${w.start_date ? `, ${fD(w.start_date)} tarihinde başladı` : ''}. Bugüne kadar ${mails.length} yazışma kaydedildi${nKarar ? `, bunların ${nKarar} tanesi karar veya onay içeriyor` : ''}. ${acts.length ? `${acts.length} aksiyonun ${acts.filter((a) => a.status === 'tamamlandi').length} tanesi kapandı. ` : ''}${w.due_date ? `Plan bitiş ${fD(w.due_date)}${est && est !== w.due_date ? `, tahmini bitiş ${fD(est)}` : ''}${dev ? ` (${dev > 0 ? '+' : ''}${dev} gün sapma)` : ''}.` : 'Bitiş tarihi girilmemiş.'}`;
+  const pt = (d) => `<span class="pt c-${MAIL_COL(d)}" data-cat="${mailCat(d)}" style="left:${X(d.doc_date)}%" title="${esc(fD(d.doc_date) + ' · ' + (d.summary || d.title))}" data-doc="${d.id}"></span>`;
+  const nT = Math.max(1, tracks.length);
+  main.innerHTML = `<div class="hrep">
+    <div class="ph noprint"><a class="btn o sm" href="#/kayit/${w.item_no}">${ico('right')}Kayda dön</a><span class="sp"></span><button type="button" class="btn sm" id="hrPrint">${ico('down')}PDF / Yazdır</button></div>
+    <div class="card">
+      <div class="rh"><div><div><span class="code">${esc(rc(w))}</span> <b style="font-size:17px">${esc(w.title)} · Tarihçe Raporu</b></div>
+        <div class="muted" style="font-size:12px;margin-top:3px">Sorumlu: ${esc(pname(w.owner_id))} · Açılış ${fD(w.created_at)}${w.due_date ? ' · Plan bitiş ' + fD(w.due_date) : ''} · Durum: <span class="tag ${'t-' + w.status}">${esc(STATUS[w.status])}</span>${w.is_blocked ? ' <span class="tag t-iptal">Tıkalı</span>' : ''}</div></div>
+        <span class="sp"></span><small class="muted">Rapor tarihi ${fDT(new Date())}</small></div>
+      <div class="kp"><div><b>${Math.max(0, dDiff(startD.slice(0, 10), endD.slice(0, 10)))} gün</b><span>${OPEN(w) ? 'geçen süre' : 'toplam süre'}</span></div><div><b>${mails.length}</b><span>yazışma</span></div><div><b>${nKarar}</b><span>karar / onay</span></div><div><b>${acts.filter((a) => a.status === 'tamamlandi').length} / ${acts.length}</b><span>aksiyon kapandı</span></div><div><b class="${dev > 0 ? 'late' : ''}">${dev == null ? '—' : (dev > 0 ? '+' : '') + dev + ' gün'}</b><span>plana göre sapma</span></div></div>
+      <div class="hchips noprint">${Object.entries(HR_CAT).map(([k, v]) => `<a class="on" data-cat-t="${k}"><i style="background:${v[1]}"></i>${v[0]}</a>`).join('')}</div>
+      <div class="gt">
+        <div class="ax"><div class="lg"><span class="tdy">│ Bugün</span> <span>┆ Plan bitiş</span></div><div class="axm">${months.map((m) => `<span style="left:${X(m)}%">${m.toLocaleDateString('tr-TR', { month: 'short' })}${m.getMonth() === 0 || +m === +months[0] ? ' ' + m.getFullYear() : ''}</span>`).join('')}</div></div>
+        <div class="ln" data-cat="durum"><b>Durum</b><div class="tr">${segs.map((s) => `<span class="bd" style="left:${X(s.a)}%;width:${Math.max(0.8, X(s.b) - X(s.a))}%;background:${ST_COL[s.s] || 'var(--mute2)'}" title="${esc(STATUS[s.s] || s.s)} · ${fD(s.a)} – ${fD(s.b)}">${esc(STATUS[s.s] || s.s)}</span>`).join('')}</div></div>
+        <div class="ln"><b>Yazışmalar</b><div class="tr">${mails.map(pt).join('') || '<small class="muted ept">Yazışma yok</small>'}</div></div>
+        <div class="ln" data-cat="aksiyon" style="min-height:${nT * 24 + 18}px"><b>Aksiyonlar</b><div class="tr">${aBars.map((x) => `<span class="ab ${x.cls}" style="left:${x.s}%;width:${x.e - x.s}%;top:${9 + x.t * 24}px" title="${esc(x.a.title)} · ${fD(x.a.created_at)} – ${x.a.status === 'tamamlandi' ? fD(x.a.completed_at) : 'açık'}">${esc(x.a.title)}${x.a.status === 'tamamlandi' ? ' ✓' : ''}</span>`).join('') || '<small class="muted ept">Aksiyon yok</small>'}</div></div>
+        <div class="ln" data-cat="wbs"><b>WBS kilometre taşları</b><div class="tr">${ms.map((r) => `<span class="dm ${Number(r.progress) >= 100 ? 'ok' : ''}" style="left:${X(r.actual_end || r.end_date)}%" title="${esc(r.title)} · ${Number(r.progress) >= 100 ? 'tamamlandı ' + fD(r.actual_end || r.end_date) : 'plan ' + fD(r.end_date) + ' · %' + Math.round(r.progress)}"></span>`).join('') || '<small class="muted ept">WBS yok</small>'}</div></div>
+        <div class="tdl" style="left:calc(150px + (100% - 150px) * ${X(new Date()) / 100})"></div>
+        ${w.due_date ? `<div class="pdl" style="left:calc(150px + (100% - 150px) * ${X(w.due_date) / 100})"></div>` : ''}
+      </div>
+      <div class="hgrid">
+        <div id="hrList">${(() => { let m = ''; return ev.map((e) => { const mk = dt(e.at).toLocaleDateString('tr-TR', { month: 'long', year: 'numeric' }); const h = mk !== m ? `<div class="mo">${(m = mk)}</div>` : ''; return h + `<div class="ri" data-cat="${e.cat}" ${e.doc ? `data-doc="${e.doc}"` : ''}><span class="dt">${dt(e.at).toLocaleDateString('tr-TR', { day: '2-digit', month: '2-digit' })}</span><span class="dot ${e.cls}">${ico(e.ico)}</span><div><p>${e.t}</p><small>${e.s}</small></div></div>`; }).join(''); })()}</div>
+        <div><div class="card hsum">
+          <div class="ch">${ico('list')}Özet</div><p>${esc(sum)}</p>
+          <div class="ch" style="margin-top:12px">${ico('warn')}Açık konular</div>
+          ${openA.length || openR.length ? `<ul>${openA.sort((a, b) => String(a.due_date || '9').localeCompare(String(b.due_date || '9'))).slice(0, 8).map((a) => `<li>${esc(a.title)} <small class="${a.due_date && a.due_date < isoToday() ? 'late' : 'muted'}">· ${esc(pname(a.assignee_id))}${a.due_date ? ' · ' + fD(a.due_date) : ''}</small></li>`).join('')}${openR.slice(0, 5).map((r) => `<li>Risk: ${esc(r.title)} <small class="muted">· ${rLvl(r.score)[0]}</small></li>`).join('')}</ul>` : '<p class="muted">Açık aksiyon veya risk yok.</p>'}
+        </div></div>
+      </div>
+    </div></div>`;
+  const rep = $('.hrep', main);
+  $$('[data-cat-t]', main).forEach((c) => (c.onclick = () => { c.classList.toggle('on'); rep.classList.toggle('x-' + c.dataset.catT, !c.classList.contains('on')); }));
+  $('#hrPrint', main).onclick = () => window.print();
+  $$('[data-doc]', main).forEach((el) => (el.onclick = () => { const d = (docs || []).find((x) => x.id === el.dataset.doc); d && docView(d); }));
+}
 
 // Fotoğraflar yüklenmeden önce küçültülür (en uzun kenar 2000 px, JPEG): depolama alanı korunur, ekranda netlik aynı kalır.
 // Galeri için ayrıca 480 px'lik küçük resim üretilir. Fotoğraf dışındaki dosyalara dokunulmaz.

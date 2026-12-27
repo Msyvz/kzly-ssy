@@ -4431,6 +4431,27 @@ async function sugBanner(box, w) {
 // Kaydın hayat hikâyesi: durum dönemleri, yazışmalar, aksiyonlar, WBS kilometre taşları tek zaman çizelgesinde + aylık liste
 const HR_CAT = { mail: ['Yazışmalar', '#6D3FE0'], karar: ['Karar / Onay', 'var(--green)'], risk: ['Gecikme / Risk', 'var(--red)'], aksiyon: ['Aksiyonlar', 'var(--navy)'], wbs: ['WBS kilometre taşları', 'var(--amber)'], durum: ['Durum ve tarih değişiklikleri', 'var(--ink3)'], not: ['Notlar', 'var(--mute2)'] };
 const ST_COL = { planlama: 'var(--mute2)', yapilacak: '#64748B', devam: 'var(--navy)', test: '#0F766E', bekliyor: 'var(--amber)', tamamlandi: 'var(--green)', iptal: 'var(--red)' };
+// rapordaki kilometre taşları: WBS satırlarından önemli olanlar seçilir (plan ve uyarıları etkilemez)
+function msPick(w, wbs, after) {
+  const T = wbsTree(wbs), on = new Set(wbs.filter((r) => r.report_key).map((r) => r.id));
+  const { f, close } = modal(`${mHead('list', 'Kilometre Taşlarını Seç')}
+    <p class="muted" style="margin:-4px 0 10px;font-size:12.5px">Tarihçe raporunun zaman çizelgesinde ve listesinde yalnızca işaretlediğiniz WBS adımları görünür. Bu seçim planı ve uyarıları değiştirmez. ◆ işaretliler WBS’te kilometre taşı olarak tanımlı olanlardır.</p>
+    <div class="mspk">${T.map((r) => `<label class="l${r.lvl}${r.kids ? ' mph' : ''}"><input type="checkbox" value="${r.id}" ${on.has(r.id) ? 'checked' : ''}><span class="no">${r.no}</span><span class="t">${r.is_milestone ? '◆ ' : ''}${esc(r.title)}</span><small>${fD(r.end_date)}${Number(r.progress) >= 100 ? ' · ✓' : ' · %' + Math.round(r.progress || 0)}</small></label>`).join('')}</div>
+    <div class="form-actions"><span class="muted" style="font-size:12px" id="msN"></span><span class="sp"></span><button type="button" class="btn ghost" data-close>Vazgeç</button><button class="btn">${ico('check')}Kaydet</button></div>`, 680);
+  const cnt = () => ($('#msN', f).textContent = `${$$('.mspk input:checked', f).length} adım seçili`);
+  $$('.mspk input', f).forEach((i) => (i.onchange = cnt)); cnt();
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const sel = new Set($$('.mspk input:checked', f).map((i) => i.value));
+    const add = wbs.filter((r) => sel.has(r.id) && !r.report_key).map((r) => r.id), del = wbs.filter((r) => !sel.has(r.id) && r.report_key).map((r) => r.id);
+    for (const [ids, v] of [[add, true], [del, false]]) {
+      if (!ids.length) continue;
+      const { error } = await rawFrom('wbs_items').update({ report_key: v }).in('id', ids);
+      if (error) return toast(trErr(error), true);
+    }
+    toast('Kilometre taşları kaydedildi.'); close(); after();
+  };
+}
 async function viewHistReport(main, no) {
   const { data: w, error } = await rawFrom('work_items').select('*').eq('item_no', no).maybeSingle();
   if (error) throw error;
@@ -4440,7 +4461,7 @@ async function viewHistReport(main, no) {
     loadDocs((q) => q.eq('work_item_id', w.id)).catch(() => []),
     sb.from('actions').select('id,title,status,created_at,completed_at,due_date,assignee_id,close_note').eq('work_item_id', w.id),
     sb.from('risks').select('id,ref_code,title,score,status,created_at,closed_at').eq('work_item_id', w.id),
-    rawFrom('wbs_items').select('id,parent_id,sort,title,start_date,end_date,progress,is_milestone,actual_end,created_at').eq('work_item_id', w.id),
+    rawFrom('wbs_items').select('id,parent_id,sort,title,start_date,end_date,progress,is_milestone,report_key,actual_end,created_at').eq('work_item_id', w.id),
     sb.from('work_notes').select('body,note_type,created_at,author_id').eq('work_item_id', w.id),
     loadItems().catch(() => {}),
   ]);
@@ -4464,7 +4485,7 @@ async function viewHistReport(main, no) {
     let t = tracks.findIndex((end) => end + 0.6 < s); if (t < 0) { tracks.push(0); t = tracks.length - 1; } tracks[t] = Math.max(e, s + 9);
     return { a, s, e, t, cls: a.status === 'tamamlandi' ? 'ok' : a.status === 'iptal' ? 'cx' : late ? 'late' : 'op' };
   });
-  const ms = wbs.filter((r) => r.is_milestone).length ? wbs.filter((r) => r.is_milestone) : wbs.filter((r) => !r.parent_id);
+  const ms = wbs.filter((r) => r.report_key).sort((a, b) => String(a.end_date).localeCompare(String(b.end_date))), msEdit = wbs.length && canEdit(w);
   const mailCat = (d) => { const k = d.mail_kinds || []; return k.includes('gecikme') || k.includes('sorun') ? 'risk' : k.includes('karar') || k.includes('onay') ? 'karar' : 'mail'; };
   // olaylar
   const ev = [];
@@ -4475,7 +4496,7 @@ async function viewHistReport(main, no) {
   acts.forEach((a) => { ev.push({ at: a.created_at, cat: 'aksiyon', ico: 'task', cls: 'd-note', t: `Aksiyon açıldı: <b>${esc(a.title)}</b>`, s: `${esc(pname(a.assignee_id))}${a.due_date ? ' · son tarih ' + fD(a.due_date) : ''}` });
     if (a.status === 'tamamlandi' && a.completed_at) ev.push({ at: a.completed_at, cat: 'aksiyon', ico: 'check', cls: 'd-solve', t: `Aksiyon kapandı: <b>${esc(a.title)}</b>`, s: esc(a.close_note ? (a.close_note.length > 140 ? a.close_note.slice(0, 140) + '…' : a.close_note) : pname(a.assignee_id)) }); });
   risks.forEach((r) => ev.push({ at: r.created_at, cat: 'risk', ico: 'shield', cls: 'd-block', t: `Risk eklendi: <b>${esc(r.title)}</b>`, s: `${esc(r.ref_code || '')} · skor ${r.score} (${rLvl(r.score)[0]})` }));
-  wbs.filter((r) => r.actual_end && Number(r.progress) >= 100).forEach((r) => ev.push({ at: r.actual_end + 'T12:00:00', cat: 'wbs', ico: 'list', cls: 'd-solve', t: `WBS tamamlandı: <b>${esc(r.title)}</b>`, s: `plan bitiş ${fD(r.end_date)}` }));
+  ms.filter((r) => r.actual_end && Number(r.progress) >= 100).forEach((r) => ev.push({ at: r.actual_end + 'T12:00:00', cat: 'wbs', ico: 'list', cls: 'd-solve', t: `WBS tamamlandı: <b>${esc(r.title)}</b>`, s: `plan bitiş ${fD(r.end_date)}` }));
   notes.forEach((n) => ev.push({ at: n.created_at, cat: n.note_type === 'tikanma' ? 'risk' : 'not', ico: 'chat', cls: n.note_type === 'tikanma' ? 'd-block' : 'd-note', t: esc(n.body.length > 220 ? n.body.slice(0, 220) + '…' : n.body), s: `Not · ${esc(NOTE_T[n.note_type] || '')} · ${esc(pname(n.author_id))}` }));
   ev.push({ at: w.created_at, cat: 'durum', ico: 'plus', cls: 'd-new', t: '<b>Kayıt açıldı</b>', s: esc(w.created_by ? pname(w.created_by) : '') });
   ev.sort((a, b) => (a.at < b.at ? 1 : -1));
@@ -4487,7 +4508,8 @@ async function viewHistReport(main, no) {
   const openA = acts.filter((a) => a.status === 'acik'), openR = risks.filter((r) => ['acik', 'izleniyor'].includes(r.status));
   const sum = `Kayıt ${fD(w.created_at)} tarihinde açıldı${w.start_date ? `, ${fD(w.start_date)} tarihinde başladı` : ''}. Bugüne kadar ${mails.length} yazışma kaydedildi${nKarar ? `, bunların ${nKarar} tanesi karar veya onay içeriyor` : ''}. ${acts.length ? `${acts.length} aksiyonun ${acts.filter((a) => a.status === 'tamamlandi').length} tanesi kapandı. ` : ''}${w.due_date ? `Plan bitiş ${fD(w.due_date)}${est && est !== w.due_date ? `, tahmini bitiş ${fD(est)}` : ''}${dev ? ` (${dev > 0 ? '+' : ''}${dev} gün sapma)` : ''}.` : 'Bitiş tarihi girilmemiş.'}`;
   const pt = (d) => `<span class="pt c-${MAIL_COL(d)}" data-cat="${mailCat(d)}" style="left:${X(d.doc_date)}%" title="${esc(fD(d.doc_date) + ' · ' + (d.summary || d.title))}" data-doc="${d.id}"></span>`;
-  const nT = Math.max(1, tracks.length);
+  const nT = Math.max(1, tracks.length), lbT = [];
+  const msL = ms.map((r) => { const x = X(r.actual_end || r.end_date); let k = lbT.findIndex((e) => e < x); if (k < 0) { lbT.push(0); k = lbT.length - 1; } lbT[k] = x + Math.min(24, 1.2 + (r.title.length > 26 ? 26 : r.title.length) * 0.62); return { r, x, k }; });
   main.innerHTML = `<div class="hrep">
     <div class="ph noprint"><a class="btn o sm" href="#/kayit/${w.item_no}">${ico('right')}Kayda dön</a><span class="sp"></span><button type="button" class="btn sm" id="hrPrint">${ico('down')}PDF / Yazdır</button></div>
     <div class="card">
@@ -4501,7 +4523,7 @@ async function viewHistReport(main, no) {
         <div class="ln" data-cat="durum"><b>Durum</b><div class="tr">${segs.map((s) => `<span class="bd" style="left:${X(s.a)}%;width:${Math.max(0.8, X(s.b) - X(s.a))}%;background:${ST_COL[s.s] || 'var(--mute2)'}" title="${esc(STATUS[s.s] || s.s)} · ${fD(s.a)} – ${fD(s.b)}">${esc(STATUS[s.s] || s.s)}</span>`).join('')}</div></div>
         <div class="ln"><b>Yazışmalar</b><div class="tr">${mails.map(pt).join('') || '<small class="muted ept">Yazışma yok</small>'}</div></div>
         <div class="ln" data-cat="aksiyon" style="min-height:${nT * 24 + 18}px"><b>Aksiyonlar</b><div class="tr">${aBars.map((x) => `<span class="ab ${x.cls}" style="left:${x.s}%;width:${x.e - x.s}%;top:${9 + x.t * 24}px" title="${esc(x.a.title)} · ${fD(x.a.created_at)} – ${x.a.status === 'tamamlandi' ? fD(x.a.completed_at) : 'açık'}">${esc(x.a.title)}${x.a.status === 'tamamlandi' ? ' ✓' : ''}</span>`).join('') || '<small class="muted ept">Aksiyon yok</small>'}</div></div>
-        <div class="ln" data-cat="wbs"><b>WBS kilometre taşları</b><div class="tr">${ms.map((r) => `<span class="dm ${Number(r.progress) >= 100 ? 'ok' : ''}" style="left:${X(r.actual_end || r.end_date)}%" title="${esc(r.title)} · ${Number(r.progress) >= 100 ? 'tamamlandı ' + fD(r.actual_end || r.end_date) : 'plan ' + fD(r.end_date) + ' · %' + Math.round(r.progress)}"></span>`).join('') || '<small class="muted ept">WBS yok</small>'}</div></div>
+        <div class="ln" data-cat="wbs" style="min-height:${40 + Math.max(1, lbT.length) * 16}px"><b>Kilometre taşları${msEdit ? `<a class="msed noprint" id="hrMs">${ico('edit')}Seç</a>` : ''}</b><div class="tr">${msL.map(({ r, x, k }) => `<span class="dm ${Number(r.progress) >= 100 ? 'ok' : ''}" style="left:${x}%" title="${esc(r.title)} · ${Number(r.progress) >= 100 ? 'tamamlandı ' + fD(r.actual_end || r.end_date) : 'plan ' + fD(r.end_date) + ' · %' + Math.round(r.progress)}"></span><span class="dml" style="left:${x}%;top:${30 + k * 16}px" title="${esc(r.title)}">${esc(r.title.length > 26 ? r.title.slice(0, 25) + '…' : r.title)}</span>`).join('') || `<small class="muted ept">${wbs.length ? 'Kilometre taşı seçilmedi' + (msEdit ? ': “Seç” ile WBS’ten önemli adımları işaretleyin' : '') : 'WBS yok'}</small>`}</div></div>
         <div class="tdl" style="left:calc(150px + (100% - 150px) * ${X(new Date()) / 100})"></div>
         ${w.due_date ? `<div class="pdl" style="left:calc(150px + (100% - 150px) * ${X(w.due_date) / 100})"></div>` : ''}
       </div>
@@ -4517,6 +4539,7 @@ async function viewHistReport(main, no) {
   const rep = $('.hrep', main);
   $$('[data-cat-t]', main).forEach((c) => (c.onclick = () => { c.classList.toggle('on'); rep.classList.toggle('x-' + c.dataset.catT, !c.classList.contains('on')); }));
   $('#hrPrint', main).onclick = () => window.print();
+  $('#hrMs', main) && ($('#hrMs', main).onclick = () => msPick(w, wbs, () => viewHistReport(main, no)));
   $$('[data-doc]', main).forEach((el) => (el.onclick = () => { const d = (docs || []).find((x) => x.id === el.dataset.doc); d && docView(d); }));
 }
 

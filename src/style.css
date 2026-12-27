@@ -1729,3 +1729,13 @@ html[data-theme=dark] .ev{background:rgba(124,92,255,.08)}
 .hrep .hchips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
 .hrep .hchips a{color:var(--ink)}
 .tabs a.on .cnt{background:rgba(255,255,255,.28);color:#fff}
+.hrep .msed{display:inline-flex;gap:3px;align-items:center;margin-left:6px;font-size:11px;font-weight:600;color:var(--navy);cursor:pointer}
+.hrep .msed svg.i{width:11px;height:11px}
+.hrep .dml{position:absolute;margin-left:-7px;font-size:10.5px;font-weight:600;color:var(--ink3);white-space:nowrap;line-height:14px}
+.hrep .ln[data-cat=wbs]{min-height:58px}.hrep .ln[data-cat=wbs] .dm{top:10px}
+.mspk{display:flex;flex-direction:column;max-height:56vh;overflow:auto;border:1px solid var(--line);border-radius:10px}
+.mspk label{display:grid;grid-template-columns:20px 46px 1fr auto;gap:8px;align-items:center;padding:7px 10px;border-bottom:1px solid var(--line);font-size:13px;cursor:pointer}
+.mspk label:hover{background:var(--soft)}.mspk label.mph{font-weight:700;background:var(--soft)}
+.mspk label.l1 .t{padding-left:12px}.mspk label.l2 .t{padding-left:24px}
+.mspk .no{color:var(--mute);font-size:12px}.mspk small{color:var(--mute);font-size:11.5px}
+.mspk input{width:16px;height:16px;accent-color:var(--navy)}

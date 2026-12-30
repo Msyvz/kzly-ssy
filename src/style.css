@@ -1748,3 +1748,9 @@ html[data-theme=dark] .ev{background:rgba(124,92,255,.08)}
 .drnote{display:flex;gap:8px;align-items:center;background:var(--amber-l);border-radius:10px;padding:10px 12px;font-size:13px}.drnote .i{color:var(--amber-d)}
 @media (max-width:640px){.drbar{flex-wrap:wrap}.drbar .btn{width:100%;justify-content:center}}
 .drchk span{display:block}
+/* WBS öncül → ardıl */
+.wb-r .pd{display:flex;flex-direction:column;justify-content:center;line-height:13px}
+.wb-r .pd i{font-style:normal;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wb-r .pd .wb-su{color:var(--navy,#0B084B);font-weight:600;font-size:10.5px}
+.wb-r.ed .pd{flex-direction:row}.wb-r.ed .pd .wb-su{flex:none;max-width:44px}
+.wb-sul{margin-top:8px}.wb-sul>small{display:block;font-weight:700;color:var(--ink3);margin-bottom:4px}.wb-sul .wb-dp.su{background:var(--soft)}.wb-sul p{font-size:11.5px;margin:4px 0 0}

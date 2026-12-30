@@ -8234,7 +8234,7 @@ async function wbsCopy(w, reload, cur = []) {
   // hedefte WBS varsa: mevcut satırlara dokunmadan sonuna eklenir
   const ap = cur.length > 0, curTops = cur.filter((r) => !r.parent_id), curEnd = ap ? cur.map((r) => r.end_date).sort().pop() : null;
   const curLeaf = ap ? cur.filter((r) => !cur.some((c) => c.parent_id === r.id)).sort((a, b) => (a.end_date === b.end_date ? (b.sort || 0) - (a.sort || 0) : a.end_date < b.end_date ? 1 : -1))[0] : null;
-  const { data, error } = await rawFrom('wbs_items').select('id,work_item_id,parent_id,sort,title,start_date,end_date,is_milestone,owner_id,owner_text');
+  const { data, error } = await rawFrom('wbs_items').select('id,work_item_id,parent_id,sort,title,start_date,end_date,is_milestone,owner_id,owner_text,allow_holiday');
   if (error) return toast(error.message, true);
   const P = {}; (data || []).forEach((r) => (P[r.work_item_id] ||= []).push(r));
   const src = Object.keys(P).filter((id) => id !== w.id).map((id) => itemById(id)).filter(Boolean)
@@ -8265,6 +8265,17 @@ async function wbsCopy(w, reload, cur = []) {
     $$('[data-cs]', f).forEach((c) => (c.onchange = () => { c.checked ? off.delete(c.dataset.cs) : off.add(c.dataset.cs); pv(); }));
     $$('[data-all]', f).forEach((a) => (a.onclick = () => { off.clear(); if (a.dataset.all === '0') R.filter((r) => !r.parent_id).forEach((r) => off.add(r.id)); pv(); }));
   };
+  // iş günü takvimi açıksa: görevler kaynaktaki iş günü aralığı ve iş günü süresiyle yerleşir; hafta sonu/tatile düşmez
+  const shiftW = (R, d0) => {
+    const par = new Set(R.map((r) => r.parent_id).filter(Boolean)), a = R.map((r) => r.start_date).sort()[0];
+    const snap = (d) => (!WC.on || isWork(d) ? d : wAdd(d, 1)), s0 = snap(d0), out = {};
+    R.filter((r) => !par.has(r.id)).forEach((r) => {
+      let s = wAdd(s0, wDiff(a, r.start_date)); if (!r.allow_holiday) s = snap(s);
+      out[r.id] = { s, e: wAdd(s, wDiff(r.start_date, r.end_date, r.allow_holiday), r.allow_holiday) };
+    });
+    const fill = (r) => { if (out[r.id]) return out[r.id]; const k = R.filter((x) => x.parent_id === r.id).map(fill); return (out[r.id] = { s: k.map((x) => x.s).sort()[0], e: k.map((x) => x.e).sort().pop() }); };
+    R.forEach(fill); return out;
+  };
   const skipIds = (R) => { const s = new Set(); off.forEach((id) => subtree(R, id).forEach((x) => s.add(x))); return s; };
   const pv = () => {
     const s = f.src.value, d0 = f.start.value;
@@ -8276,17 +8287,18 @@ async function wbsCopy(w, reload, cur = []) {
     if (!R.length) { $('#wcp', f).innerHTML = '<div class="kc rej">Kopyalanacak satır seçilmedi.</div>'; return; }
     const par = new Set(R.map((r) => r.parent_id).filter(Boolean)), L = R.filter((r) => !par.has(r.id));
     const a = R.map((r) => r.start_date).sort()[0], b = R.map((r) => r.end_date).sort().pop(), sh = dDiff(a, d0);
+    const DW = shiftW(R, d0), n0 = Object.values(DW).map((x) => x.s).sort()[0], n1 = Object.values(DW).map((x) => x.e).sort().pop();
     const ph = R.filter((r) => !r.parent_id).length, ms = L.filter((r) => r.is_milestone).length;
     $('#wcp', f).innerHTML = `<div class="wb-cpv"><div><small>${ap ? 'Eklenecek' : 'Kopyalanacak'}</small><b>${ph} aşama · ${L.length} görev</b>${ms ? `<span>${ms} kilometre taşı</span>` : ''}</div>
       <div><small>Kaynaktaki plan</small><b>${fD(a)} → ${fD(b)}</b><span>${dDiff(a, b) + 1} gün</span></div>
-      <div><small>${ap ? 'Eklenen bölüm' : 'Bu projedeki plan'}</small><b>${fD(d0)} → ${fD(addD(b, sh))}</b><span>${sh === 0 ? 'tarihler aynı' : `${sh > 0 ? '+' : ''}${sh} gün kaydırılır`}</span></div></div>
-      ${ap ? `<p class="muted" style="font-size:12px;margin:8px 0 0">Eklendikten sonra plan: ${fD([cur.map((r) => r.start_date).sort()[0], d0].sort()[0])} → ${fD([curEnd, addD(b, sh)].sort().pop())} · mevcut ${cur.length} satır değişmeyecek.${d0 <= curEnd ? ' <b style="color:#D97706">Başlangıç, mevcut planın bitişinden önce; iki bölüm üst üste binecek.</b>' : ''}</p>` : ''}
+      <div><small>${ap ? 'Eklenen bölüm' : 'Bu projedeki plan'}</small><b>${fD(n0)} → ${fD(n1)}</b><span>${WC.on ? `${wDiff(n0, n1) + 1} iş günü · hafta sonu ve tatiller atlanır` : sh === 0 ? 'tarihler aynı' : `${sh > 0 ? '+' : ''}${sh} gün kaydırılır`}</span></div></div>
+      ${ap ? `<p class="muted" style="font-size:12px;margin:8px 0 0">Eklendikten sonra plan: ${fD([cur.map((r) => r.start_date).sort()[0], n0].sort()[0])} → ${fD([curEnd, n1].sort().pop())} · mevcut ${cur.length} satır değişmeyecek.${n0 <= curEnd ? ' <b style="color:#D97706">Başlangıç, mevcut planın bitişinden önce; iki bölüm üst üste binecek.</b>' : ''}</p>` : ''}
       ${w.status === 'planlama' ? '' : `<p class="muted" style="font-size:12px;margin:8px 0 0">Proje “Planlamada” durumunda olmadığı için ${ap ? 'eklenen satırların' : 'bu'} tarihler${ap ? 'i' : ''} ilk plan (baz) olarak kaydedilir.</p>`}`;
   };
   f.src.onchange = pv; f.start.oninput = pv; f.start.onchange = pv;
   f.onsubmit = async (e) => {
     e.preventDefault(); const b = $('#wcgo', f); b.disabled = true;
-    const { data: n, error } = await sb.rpc('wbs_copy', { p_src: f.src.value, p_dst: w.id, p_start: f.start.value, p_keep_owner: f.keep.checked, p_skip: [...skipIds(P[f.src.value] || [])], p_append: ap, p_link_last: !!(ap && f.link?.checked) });
+    const { data: n, error } = await sb.rpc('wbs_copy', { p_src: f.src.value, p_dst: w.id, p_start: f.start.value, p_keep_owner: f.keep.checked, p_skip: [...skipIds(P[f.src.value] || [])], p_append: ap, p_link_last: !!(ap && f.link?.checked), p_dates: WC.on ? (() => { const sk = skipIds(P[f.src.value] || []); return shiftW((P[f.src.value] || []).filter((r) => !sk.has(r.id)), f.start.value); })() : null });
     if (error) { b.disabled = false; return toast(trErr(error), true); }
     toast(ap ? `${n} WBS satırı planın sonuna eklendi; mevcut satırlar değişmedi.` : `${n} WBS satırı kopyalandı; proje tarihleri ve tamamlanma oranı WBS'ten hesaplandı.`); close(); reload();
   };

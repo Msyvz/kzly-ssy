@@ -8411,7 +8411,7 @@ function wbsSchedule(tree, deps, force = false) {
     let ch = false;
     for (const L of leafs) {
       if (!movable(L)) continue;
-      const n = need(L); if (!n || n.v === cur[L.id].s) continue;
+      const n = need(L); if (!n || n.v <= cur[L.id].s) continue; // yalnız ileri itilir: elle geciktirilen görev öncülüne geri çekilmez
       const d = wDiff(cur[L.id].s, cur[L.id].e, rw(L.id));
       cur[L.id] = { s: n.v, e: wAdd(n.v, d, rw(L.id)) }; why[L.id] = n.why; ch = true;
     }

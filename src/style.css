@@ -1758,3 +1758,14 @@ html[data-theme=dark] .ev{background:rgba(124,92,255,.08)}
 /* mobil/tablet WBS: tablo ekrana sığsın, Gantt altta; öncül-ardıl sütunu dar ekranda gizli */
 @media (max-width:1100px){.wb-g:not(.ed){grid-template-columns:minmax(0,1fr)}.wb-g:not(.ed) .wb-L{border-right:0}}
 @media (max-width:700px){.wb-r .pd,.wb-g.ed .wb-r .pd{display:none}}
+/* Yönetim Raporu */
+.yul{margin:4px 0 2px;padding-left:20px;display:grid;gap:7px;line-height:1.5}
+.yul.sm{font-size:13px;gap:6px}
+.yul b{color:var(--ink2,inherit)}
+.yst{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:4px 0 10px}
+.yst>div{background:var(--bg2,#f3f4f7);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:2px}
+.yst b{font-size:22px;line-height:1.2}
+.yst small{color:var(--mute,#8a91a0);font-size:12px}
+.yn{margin:8px 2px 0;font-size:12.5px}
+.rtab b.ok{color:var(--green,#2e9e5b)}
+@media (max-width:700px){.yst{grid-template-columns:repeat(2,minmax(0,1fr))}}
